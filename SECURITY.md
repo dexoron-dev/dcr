@@ -20,7 +20,7 @@ Please update before reporting (`dcr --update` or `dcrup update`) and check that
 
 Report privately using one of these channels:
 
-1. **GitHub private vulnerability reporting** — the *Security* tab of [dexoron/dcr](https://github.com/dexoron/dcr) → *Report a vulnerability*.
+1. **GitHub private vulnerability reporting** — the *Security* tab of [dexoron-dev/dcr](https://github.com/dexoron-dev/dcr) → *Report a vulnerability*.
 2. **Email** — [main@dexoron.tech](mailto:main@dexoron.tech) with the subject `[SECURITY] dcr: <short summary>`.
 3. **Messengers** (only to ask for a secure channel, without technical details) — Telegram `@dexoron`, Discord `dexoron`.
 
@@ -64,7 +64,7 @@ Out of scope:
 
 ## Safe Usage Tips
 
-- Install DCR only from official sources: the [GitHub releases](https://github.com/dexoron/dcr/releases), `dcrup`, or the package managers listed in the README.
+- Install DCR only from official sources: the [GitHub releases](https://github.com/dexoron-dev/dcr/releases), `dcrup`, or the package managers listed in the README.
 - `dcrup` verifies SHA256 digests when GitHub publishes them for an asset; prefer pinned versions in CI (`dcrup install 0.9.6`).
 - Pin git dependencies with `tag` or `rev`; the exact commit is recorded in `dcr.lock`.
 - Do not run `dcr build` on code you do not trust without sandboxing it.

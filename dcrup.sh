@@ -23,11 +23,11 @@ DCRUP_HOME="${DCRUP_HOME:-$HOME/.dcr}"
 DCRUP_BIN="${DCRUP_BIN:-$DCRUP_HOME/bin}"
 DCRUP_TC="${DCRUP_HOME}/toolchains"
 DCRUP_META="${DCRUP_HOME}/meta"
-REPO_URL="${DCRUP_REPO:-https://github.com/dexoron/dcr}"
+REPO_URL="${DCRUP_REPO:-https://github.com/dexoron-dev/dcr}"
 DCRUP_INSTALL_URL="${DCRUP_INSTALL_URL:-https://sh.dcr-tool.ru}"
 DCRUP_MIRROR="${DCRUP_MIRROR:-auto}"
-API_LATEST="https://api.github.com/repos/dexoron/dcr/releases/latest"
-API_ALL="https://api.github.com/repos/dexoron/dcr/releases"
+API_LATEST="https://api.github.com/repos/dexoron-dev/dcr/releases/latest"
+API_ALL="https://api.github.com/repos/dexoron-dev/dcr/releases"
 FEATURES="${DCR_FEATURES:-archive}"
 
 RED='\033[0;31m'
@@ -85,7 +85,7 @@ Windows (Git Bash / MSYS2 / Cygwin):
 Mirrors (prebuilt download only):
   --mirror auto   try cf → gh → sf → ya, first successful download wins (default)
   --mirror cf     download from cdn-global.dcr-tool.ru
-  --mirror gh     download from github.com/dexoron/dcr
+  --mirror gh     download from github.com/dexoron-dev/dcr
   --mirror sf     download from sourceforge.net/projects/dcr-tool
   --mirror ya     download from cdn-ru.dcr-tool.ru
   DCRUP_MIRROR    env override (default: auto)
@@ -370,7 +370,7 @@ mirror_url() {
   local mirror="$1" tag="$2" asset="$3"
   case "$mirror" in
   cf) printf 'https://cdn-global.dcr-tool.ru/%s/%s' "$tag" "$asset" ;;
-  gh) printf 'https://github.com/dexoron/dcr/releases/download/%s/%s' "$tag" "$asset" ;;
+  gh) printf 'https://github.com/dexoron-dev/dcr/releases/download/%s/%s' "$tag" "$asset" ;;
   sf) printf 'https://sourceforge.net/projects/dcr-tool/files/%s/%s/download' "$tag" "$asset" ;;
   ya) printf 'https://cdn-ru.dcr-tool.ru/%s/%s' "$tag" "$asset" ;;
   *) return 1 ;;
@@ -471,7 +471,7 @@ release_json_for_spec() {
   local tag json first="" tried=""
   while IFS= read -r tag; do
     tried="${tried}${tried:+, }$tag"
-    if json="$(fetch_json "https://api.github.com/repos/dexoron/dcr/releases/tags/$tag" 2>/dev/null)"; then
+    if json="$(fetch_json "https://api.github.com/repos/dexoron-dev/dcr/releases/tags/$tag" 2>/dev/null)"; then
       if [[ -n "$first" ]]; then
         warn "release $first not found; falling back to $tag"
       fi

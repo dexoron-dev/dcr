@@ -23,7 +23,7 @@ The version string is used as-is for registry lookup.
 
 ```toml
 [dependencies]
-dcr-math = { git = "https://github.com/dexoron/dcr-math-lib.git", tag = "v0.1.0" }
+dcr-math = { git = "https://github.com/dexoron-dev/dcr-math-lib.git", tag = "v0.1.0" }
 ```
 
 Fields: `git`, `branch`, `tag`, `rev`, `mode`, `include`, `lib`, `libs`.
@@ -89,7 +89,7 @@ The mode is normally detected automatically. Use `mode = "build"` or `mode = "pr
 
 ```toml
 [dependencies]
-dcr-math = { git = "https://github.com/dexoron/dcr-math-lib.git", tag = "v0.1.0", mode = "prebuild", include = ["include"], lib = ["lib"], libs = ["dcr-math"] }
+dcr-math = { git = "https://github.com/dexoron-dev/dcr-math-lib.git", tag = "v0.1.0", mode = "prebuild", include = ["include"], lib = ["lib"], libs = ["dcr-math"] }
 ```
 
 DCR supports specifying branch/tag/rev for git sources:
@@ -140,7 +140,7 @@ If one repository contains both forms, keep the prebuilt files in `include/` and
 
 ```toml
 [dependencies]
-dcr-math = { git = "https://github.com/dexoron/dcr-math-lib.git", tag = "v0.1.0", mode = "prebuild", include = ["include"], lib = ["lib"], libs = ["dcr-math"] }
+dcr-math = { git = "https://github.com/dexoron-dev/dcr-math-lib.git", tag = "v0.1.0", mode = "prebuild", include = ["include"], lib = ["lib"], libs = ["dcr-math"] }
 ```
 
 For a local copy, replace `git` with `path = "../dcr-math-lib"`. In `prebuild` mode DCR does not run the dependency build, even when `dcr.toml` is present.

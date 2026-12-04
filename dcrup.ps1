@@ -28,10 +28,10 @@ $script:Quiet       = Get-EnvFlag 'DCRUP_QUIET'
 $script:NoModifyPath = Get-EnvFlag 'DCRUP_NO_MODIFY_PATH'
 $script:Mirror      = if ($env:DCRUP_MIRROR) { $env:DCRUP_MIRROR } else { 'auto' }
 $script:TargetPref  = if ($env:DCRUP_TARGET) { $env:DCRUP_TARGET } else { 'auto' }
-$script:RepoUrl     = if ($env:DCRUP_REPO) { $env:DCRUP_REPO } else { 'https://github.com/dexoron/dcr' }
+$script:RepoUrl     = if ($env:DCRUP_REPO) { $env:DCRUP_REPO } else { 'https://github.com/dexoron-dev/dcr' }
 $script:InstallUrl  = if ($env:DCRUP_INSTALL_URL) { $env:DCRUP_INSTALL_URL } else { 'https://ps1.dcr-tool.ru' }
 $script:Features    = if ($env:DCR_FEATURES) { $env:DCR_FEATURES } else { 'archive' }
-$script:ApiBase     = 'https://api.github.com/repos/dexoron/dcr'
+$script:ApiBase     = 'https://api.github.com/repos/dexoron-dev/dcr'
 $script:Mirrors     = @('cf', 'gh', 'sf', 'ya')
 
 function Set-Layout {
@@ -370,7 +370,7 @@ function Get-Release($spec) {
 function Get-MirrorUrl([string]$mirror, [string]$tag, [string]$asset) {
     switch ($mirror) {
         'cf' { return "https://cdn-global.dcr-tool.ru/$tag/$asset" }
-        'gh' { return "https://github.com/dexoron/dcr/releases/download/$tag/$asset" }
+        'gh' { return "https://github.com/dexoron-dev/dcr/releases/download/$tag/$asset" }
         'sf' { return "https://sourceforge.net/projects/dcr-tool/files/$tag/$asset/download" }
         'ya' { return "https://cdn-ru.dcr-tool.ru/$tag/$asset" }
     }

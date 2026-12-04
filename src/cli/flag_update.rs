@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const LATEST_RELEASE_URL: &str = "https://api.github.com/repos/dexoron/dcr/releases/latest";
+const LATEST_RELEASE_URL: &str = "https://api.github.com/repos/dexoron-dev/dcr/releases/latest";
 
 /// Metadata for the latest GitHub release of DCR.
 #[derive(Debug, Deserialize)]

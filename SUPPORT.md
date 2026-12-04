@@ -7,19 +7,19 @@ Thanks for using DCR! This page explains where to get help.
 1. **Read the docs** — [dcr-tool.ru/docs](https://dcr-tool.ru/docs) or the [`docs/`](docs/) directory in this repository.
 2. **Use built-in help** — `dcr --help`, `dcr <command> --help`, `man dcr`, `man dcr-build`.
 3. **Check the [FAQ](FAQ.md)** and the [docs FAQ](docs/faq.mdx).
-4. **Search existing [issues](https://github.com/dexoron/dcr/issues)** — your question may already be answered.
+4. **Search existing [issues](https://github.com/dexoron-dev/dcr/issues)** — your question may already be answered.
 5. **Update DCR** — the problem may be fixed in the latest release (`dcr --update` or `dcrup update`). See the [changelog](CHANGELOG.md).
 
 ## Where to Get Help
 
 | I want to… | Go to |
 |------------|-------|
-| Report a bug | [Open an issue](https://github.com/dexoron/dcr/issues/new) |
-| Request a feature or share an idea | [Open an issue](https://github.com/dexoron/dcr/issues/new) |
-| Ask a usage question | [Open an issue](https://github.com/dexoron/dcr/issues/new) (type: question/help) |
+| Report a bug | [Open an issue](https://github.com/dexoron-dev/dcr/issues/new) |
+| Request a feature or share an idea | [Open an issue](https://github.com/dexoron-dev/dcr/issues/new) |
+| Ask a usage question | [Open an issue](https://github.com/dexoron-dev/dcr/issues/new) (type: question/help) |
 | Report a security vulnerability | **Do not use public issues.** See [SECURITY.md](SECURITY.md) |
 | Contribute code, docs, or translations | [CONTRIBUTING.md](CONTRIBUTING.md) |
-| Report a problem with the website or docs site | [dexoron/dcr-site](https://github.com/dexoron/dcr-site) issues |
+| Report a problem with the website or docs site | [dexoron-dev/dcr-site](https://github.com/dexoron-dev/dcr-site) issues |
 | Contact the maintainer directly | Telegram `@dexoron`, Discord `dexoron`, or [main@dexoron.tech](mailto:main@dexoron.tech) |
 
 Issues can be written in **English or Russian**.

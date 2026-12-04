@@ -348,7 +348,7 @@ jobs:
           PKGVER_ORIG='${{ needs.setup.outputs.version }}'
           PKGVER_CLEAN="${PKGVER_ORIG//-/.}"
           TAG='${{ needs.setup.outputs.tag }}'
-          SRC_URL="https://github.com/dexoron/dcr/archive/refs/tags/${TAG}.tar.gz"
+          SRC_URL="https://github.com/dexoron-dev/dcr/archive/refs/tags/${TAG}.tar.gz"
           SHA256="$(curl -fsSL "$SRC_URL" | sha256sum | awk '{print $1}')"
           mkdir -p arch-build
           cat > arch-build/PKGBUILD <<PKG
@@ -357,7 +357,7 @@ jobs:
           pkgrel=1
           pkgdesc="Cargo-like utility to manage C/C++ projects"
           arch=('x86_64')
-          url="https://github.com/dexoron/dcr"
+          url="https://github.com/dexoron-dev/dcr"
           license=('GPL-3.0-or-later')
           depends=('gcc-libs')
           makedepends=('cargo')
@@ -625,7 +625,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          SRC_URL="https://github.com/dexoron/dcr/archive/refs/tags/${{ needs.setup.outputs.tag }}.tar.gz"
+          SRC_URL="https://github.com/dexoron-dev/dcr/archive/refs/tags/${{ needs.setup.outputs.tag }}.tar.gz"
           SHA256="$(curl -fsSL "$SRC_URL" | sha256sum | awk '{print $1}')"
           echo "source_url=$SRC_URL" >> "$GITHUB_OUTPUT"
           echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
@@ -646,7 +646,7 @@ jobs:
           pkgrel=1
           pkgdesc="Cargo-like utility to manage C/C++ projects"
           arch=('x86_64' 'aarch64')
-          url="https://github.com/dexoron/dcr"
+          url="https://github.com/dexoron-dev/dcr"
           license=('GPL-3.0-or-later')
           depends=('gcc-libs')
           makedepends=('cargo')
@@ -680,7 +680,7 @@ jobs:
             pkgdesc = Cargo-like utility to manage C/C++ projects
             pkgver = ${PKGVER_CLEAN}
             pkgrel = 1
-            url = https://github.com/dexoron/dcr
+            url = https://github.com/dexoron-dev/dcr
             arch = x86_64
             arch = aarch64
             license = GPL-3.0-or-later
@@ -751,7 +751,7 @@ jobs:
           set -euo pipefail
           TAG="${{ needs.setup.outputs.tag }}"
           VER="${{ needs.setup.outputs.version }}"
-          BASE_URL="https://github.com/dexoron/dcr/releases/download/${TAG}"
+          BASE_URL="https://github.com/dexoron-dev/dcr/releases/download/${TAG}"
           for arch in x86_64 aarch64 i686 armv7h riscv64; do
             case "$arch" in
               x86_64)  triple="x86_64-unknown-linux-musl" ;;
@@ -779,7 +779,7 @@ jobs:
           pkgrel=1
           pkgdesc="Cargo-like utility to manage C/C++ projects (pre-compiled musl binary)"
           arch=('x86_64' 'aarch64' 'i686' 'armv7h' 'riscv64')
-          url="https://github.com/dexoron/dcr"
+          url="https://github.com/dexoron-dev/dcr"
           license=('GPL-3.0-or-later')
           provides=('dcr')
           conflicts=('dcr')
@@ -808,7 +808,7 @@ jobs:
             pkgdesc = Cargo-like utility to manage C/C++ projects (pre-compiled musl binary)
             pkgver = ${PKGVER_CLEAN}
             pkgrel = 1
-            url = https://github.com/dexoron/dcr
+            url = https://github.com/dexoron-dev/dcr
             arch = x86_64
             arch = aarch64
             arch = i686
@@ -888,7 +888,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          SRC_URL="https://github.com/dexoron/dcr/archive/refs/tags/${{ needs.setup.outputs.tag }}.tar.gz"
+          SRC_URL="https://github.com/dexoron-dev/dcr/archive/refs/tags/${{ needs.setup.outputs.tag }}.tar.gz"
           SHA256="$(curl -fsSL "$SRC_URL" | sha256sum | awk '{print $1}')"
           echo "source_url=$SRC_URL" >> "$GITHUB_OUTPUT"
           echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
@@ -909,7 +909,7 @@ jobs:
           pkgrel=1
           pkgdesc="Cargo-like utility to manage C/C++ projects (development release)"
           arch=('x86_64' 'aarch64')
-          url="https://github.com/dexoron/dcr"
+          url="https://github.com/dexoron-dev/dcr"
           license=('GPL-3.0-or-later')
           depends=('gcc-libs')
           makedepends=('cargo')
@@ -945,7 +945,7 @@ jobs:
             pkgdesc = Cargo-like utility to manage C/C++ projects (development release)
             pkgver = ${PKGVER_CLEAN}
             pkgrel = 1
-            url = https://github.com/dexoron/dcr
+            url = https://github.com/dexoron-dev/dcr
             arch = x86_64
             arch = aarch64
             license = GPL-3.0-or-later
@@ -1018,7 +1018,7 @@ jobs:
           set -euo pipefail
           TAG="${{ needs.setup.outputs.tag }}"
           VER="${{ needs.setup.outputs.version }}"
-          BASE_URL="https://github.com/dexoron/dcr/releases/download/${TAG}"
+          BASE_URL="https://github.com/dexoron-dev/dcr/releases/download/${TAG}"
           for arch in x86_64 aarch64 i686 armv7h riscv64; do
             case "$arch" in
               x86_64)  triple="x86_64-unknown-linux-musl" ;;
@@ -1046,7 +1046,7 @@ jobs:
           pkgrel=1
           pkgdesc="Cargo-like utility to manage C/C++ projects (pre-compiled musl binary dev release)"
           arch=('x86_64' 'aarch64' 'i686' 'armv7h' 'riscv64')
-          url="https://github.com/dexoron/dcr"
+          url="https://github.com/dexoron-dev/dcr"
           license=('GPL-3.0-or-later')
           provides=('dcr')
           conflicts=('dcr')
@@ -1075,7 +1075,7 @@ jobs:
             pkgdesc = Cargo-like utility to manage C/C++ projects (pre-compiled musl binary dev release)
             pkgver = ${PKGVER_CLEAN}
             pkgrel = 1
-            url = https://github.com/dexoron/dcr
+            url = https://github.com/dexoron-dev/dcr
             arch = x86_64
             arch = aarch64
             arch = i686
@@ -1174,7 +1174,7 @@ jobs:
         id: sha
         run: |
           VERSION="${{ needs.setup.outputs.version }}"
-          BASE="https://github.com/dexoron/dcr/releases/download/v${VERSION}"
+          BASE="https://github.com/dexoron-dev/dcr/releases/download/v${VERSION}"
 
           download_sha() {
             curl -fsSL "${BASE}/$1" | sha256sum | awk '{print $1}'
@@ -1204,30 +1204,30 @@ jobs:
 
             on_macos do
               on_intel do
-                url "https://github.com/dexoron/dcr/releases/download/v${VERSION}/dcr-x86_64-apple-darwin-${VERSION}"
+                url "https://github.com/dexoron-dev/dcr/releases/download/v${VERSION}/dcr-x86_64-apple-darwin-${VERSION}"
                 sha256 "${{ steps.sha.outputs.macos_x86 }}"
               end
 
               on_arm do
-                url "https://github.com/dexoron/dcr/releases/download/v${VERSION}/dcr-aarch64-apple-darwin-${VERSION}"
+                url "https://github.com/dexoron-dev/dcr/releases/download/v${VERSION}/dcr-aarch64-apple-darwin-${VERSION}"
                 sha256 "${{ steps.sha.outputs.macos_arm }}"
               end
             end
 
             on_linux do
               on_intel do
-                url "https://github.com/dexoron/dcr/releases/download/v${VERSION}/dcr-x86_64-unknown-linux-gnu-${VERSION}"
+                url "https://github.com/dexoron-dev/dcr/releases/download/v${VERSION}/dcr-x86_64-unknown-linux-gnu-${VERSION}"
                 sha256 "${{ steps.sha.outputs.linux_x86 }}"
               end
 
               on_arm do
-                url "https://github.com/dexoron/dcr/releases/download/v${VERSION}/dcr-aarch64-unknown-linux-gnu-${VERSION}"
+                url "https://github.com/dexoron-dev/dcr/releases/download/v${VERSION}/dcr-aarch64-unknown-linux-gnu-${VERSION}"
                 sha256 "${{ steps.sha.outputs.linux_arm }}"
               end
             end
 
             resource "man-pages" do
-              url "https://github.com/dexoron/dcr/releases/download/v${VERSION}/dcr-man-pages-${VERSION}.tar.gz"
+              url "https://github.com/dexoron-dev/dcr/releases/download/v${VERSION}/dcr-man-pages-${VERSION}.tar.gz"
               sha256 "${{ steps.sha.outputs.man_pages }}"
             end
 

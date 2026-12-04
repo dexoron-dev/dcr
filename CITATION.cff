@@ -18,8 +18,8 @@ authors:
 version: 0.9.6
 date-released: "2026-11-15"
 license: GPL-3.0-or-later
-repository-code: "https://github.com/dexoron/dcr"
-repository-artifact: "https://github.com/dexoron/dcr/releases"
+repository-code: "https://github.com/dexoron-dev/dcr"
+repository-artifact: "https://github.com/dexoron-dev/dcr/releases"
 url: "https://dcr-tool.ru"
 keywords:
   - c

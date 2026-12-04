@@ -3,15 +3,15 @@
 <p align="center"><strong>A Cargo-style build tool for C/C++ projects</strong></p>
 
 <p align="center">
-  <a href="https://github.com/dexoron/dcr/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/dexoron/dcr/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://github.com/dexoron/dcr/releases/latest"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/dexoron/dcr"></a>
-  <a href="https://github.com/dexoron/dcr/releases"><img alt="Platform" src="https://img.shields.io/badge/platform-linux%20%7C%20macos%20%7C%20windows-lightgrey"></a>
+  <a href="https://github.com/dexoron-dev/dcr/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/dexoron-dev/dcr/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/dexoron-dev/dcr/releases/latest"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/dexoron-dev/dcr"></a>
+  <a href="https://github.com/dexoron-dev/dcr/releases"><img alt="Platform" src="https://img.shields.io/badge/platform-linux%20%7C%20macos%20%7C%20windows-lightgrey"></a>
   <br>
   <a href="https://aur.archlinux.org/packages/dcr"><img alt="AUR" src="https://img.shields.io/aur/version/dcr"></a>
   <a href="https://crates.io/crates/dcr"><img alt="Crates.io" src="https://img.shields.io/crates/v/dcr"></a>
   <a href="https://github.com/dexoron/homebrew-dexoron"><img alt="Homebrew" src="https://img.shields.io/badge/homebrew-dexoron%2Fdexoron-orange"></a>
   <br>
-  <a href="https://github.com/dexoron/dcr/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/dexoron/dcr?style=flat"></a>
+  <a href="https://github.com/dexoron-dev/dcr/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/dexoron-dev/dcr?style=flat"></a>
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-blue.svg"></a>
 </p>
 
@@ -62,9 +62,9 @@ brew install dcr
 <td>
 
 ```sh
-nix run github:dexoron/dcr
+nix run github:dexoron-dev/dcr
 # or install to profile:
-nix profile install github:dexoron/dcr
+nix profile install github:dexoron-dev/dcr
 ```
 
 </td>
@@ -115,7 +115,7 @@ dcrup install stable                 # auto: cf → gh → sf → ya
 <td>
 
 > Snap Store publishing temporarily disabled — see [#51671](https://forum.snapcraft.io/t/classic-confinement-request-for-dcrup/51671).
-> Download the `.snap` from [GitHub Releases](https://github.com/dexoron/dcr/releases/latest) and install manually:
+> Download the `.snap` from [GitHub Releases](https://github.com/dexoron-dev/dcr/releases/latest) and install manually:
 
 ```sh
 sudo snap install --classic --dangerous dcrup_*.snap
@@ -128,7 +128,7 @@ sudo snap install --classic --dangerous dcrup_*.snap
 <td>
 
 ```sh
-git clone https://github.com/dexoron/dcr.git
+git clone https://github.com/dexoron-dev/dcr.git
 cd dcr && cargo build --release --features archive
 ln -sf "$PWD/target/release/dcr" ~/.local/bin/dcr
 ```
@@ -229,7 +229,7 @@ The primary repository is hosted on GitHub. Source and release mirrors:
 
 | Region | Mirror | Contents |
 |---|---|---|
-| Worldwide | [GitHub](https://github.com/dexoron/dcr) | Source code and releases |
+| Worldwide | [GitHub](https://github.com/dexoron-dev/dcr) | Source code and releases |
 | Worldwide | [SourceForge](https://sourceforge.net/projects/dcr-tool/) | Source code and releases |
 | Russia | [GitVerse](https://gitverse.ru/dcr_labs/dcr) | Source code |
 | Russia | [SourceCraft](https://sourcecraft.dev/dexoron-dev/dcr) | Source code |

@@ -86,7 +86,7 @@ Prebuilt installs try **cf → gh → sf → ya** unless you pin a host.
 | Code | URL | Notes |
 |------|-----|--------|
 | `cf` | `https://cdn-global.dcr-tool.ru/<tag>/<asset>` | CloudFlare CDN (worldwide) |
-| `gh` | `https://github.com/dexoron/dcr/releases/download/<tag>/<asset>` | GitHub Releases |
+| `gh` | `https://github.com/dexoron-dev/dcr/releases/download/<tag>/<asset>` | GitHub Releases |
 | `sf` | `https://sourceforge.net/projects/dcr-tool/files/<tag>/<asset>/download` | SourceForge |
 | `ya` | `https://cdn-ru.dcr-tool.ru/<tag>/<asset>` | Yandex CDN (RU fallback) |
 
@@ -116,13 +116,13 @@ brew install dcr
 sudo snap install dcrup
 ```
 
-> If classic Snap Store publishing is unavailable, install the `.snap` from [GitHub Releases](https://github.com/dexoron/dcr/releases/latest) with `--dangerous`.
+> If classic Snap Store publishing is unavailable, install the `.snap` from [GitHub Releases](https://github.com/dexoron-dev/dcr/releases/latest) with `--dangerous`.
 
 ## Nix (flake)
 
 ```sh
-nix run github:dexoron/dcr
-nix profile install github:dexoron/dcr
+nix run github:dexoron-dev/dcr
+nix profile install github:dexoron-dev/dcr
 ```
 
 ## Cargo (crates.io)
@@ -140,7 +140,7 @@ cargo install dcr --features archive
 ## From source
 
 ```sh
-git clone https://github.com/dexoron/dcr.git
+git clone https://github.com/dexoron-dev/dcr.git
 cd dcr
 cargo build --release --features archive
 ln -sf "$PWD/target/release/dcr" ~/.local/bin/dcr
