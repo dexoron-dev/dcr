@@ -1,5 +1,25 @@
 # Changelog
 
+## [v0.9.8] - 2026-12-11 "Registry resolution and shared cache paths"
+
+### RU
+
+**Исправлено:**
+
+- Registry URL теперь загружает `index.json`, а индексы кэшируются отдельно по registry.
+- Приоритеты registry разрешаются детерминированно.
+- `dcr --output json setup` показывает активные пути и registry.
+- `dcr setup` и resolver используют одинаковые правила `DCR_HOME` и `XDG_CACHE_HOME`.
+
+### EN
+
+**Fixed:**
+
+- Registry URLs now load `index.json`, with indexes cached per registry.
+- Registry priorities are resolved deterministically.
+- `dcr --output json setup` reports active paths and registries.
+- `dcr setup` and dependency resolution use the same `DCR_HOME` and `XDG_CACHE_HOME` rules.
+
 ## [v0.9.7] - 2026-12-11 "Надёжные зависимости и платформенные библиотеки / Reliable Dependencies & Platform Libraries"
 
 ### RU
@@ -12,6 +32,7 @@
 - **Платформенные имена библиотек** — `build.filename = "sct"` и `build.filename = "libsct"` получают расширение платформы без двойного `lib`.
 - **Регрессионные тесты** — добавлены проверки stale Git-кэша, конфликтующих refs и имён библиотечных артефактов.
 - **AI-агенты** — добавлен `docs/ai-agent.md` с устойчивым workflow, правилами зависимостей и контрактом для будущего MCP-сервера.
+- **Registry resolution** — registry URLs теперь реально загружают `index.json`, индексы кэшируются отдельно, приоритеты разрешаются детерминированно, а `dcr --output json setup` показывает активные пути и registry.
 
 ### EN
 
@@ -23,6 +44,7 @@
 - **Platform library names** — `build.filename = "sct"` and `build.filename = "libsct"` receive the platform extension without a duplicate `lib` prefix.
 - **Regression coverage** — added tests for stale Git caches, conflicting refs, and library artifact names.
 - **AI agents** — added `docs/ai-agent.md` with a stable workflow, dependency rules, and a contract for a future MCP server.
+- **Registry resolution** — registry URLs now load `index.json`, indexes are cached per registry, priorities are deterministic, and `dcr --output json setup` reports active paths and registries.
 
 ## [v0.9.6] - 2026-11-15 "Исправления dcrup и имён библиотечных артефактов / dcrup & Library Artifact Fixes"
 

@@ -39,22 +39,16 @@ pub struct RegistryManager {
     pub path: PathBuf,
 }
 
-/// Returns the user's home directory path, used to locate the config file.
-fn home_dir() -> Option<PathBuf> {
-    crate::utils::fs::home_dir()
-}
-
 impl RegistryManager {
     /// Loads the registry configuration from ~/.dcr/config.toml.
     /// Returns an error if the config file is missing.
     pub fn load() -> Result<Self, Box<dyn std::error::Error>> {
-        let dcr_dir = home_dir()
-            .ok_or("Cannot determine home directory")?
-            .join(".dcr");
+        let dcr_dir =
+            crate::utils::fs::dcr_config_dir().ok_or("Cannot determine DCR config directory")?;
         let config_path = dcr_dir.join("config.toml");
 
         if !config_path.exists() {
-            return Err("Config file ~/.dcr/config.toml not found".into());
+            return Err(format!("Config file {} not found", config_path.display()).into());
         }
 
         let content = fs::read_to_string(&config_path)?;

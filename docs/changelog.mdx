@@ -4,6 +4,11 @@ sidebar_label: Changelog
 
 # Changelog
 
+## 0.9.8 (2026-12-11)
+
+- **Registry resolution** — configured registry URLs now load `index.json`, indexes are cached per registry, priorities are deterministic, and `dcr --output json setup` reports active paths and registries.
+- **Shared DCR directories** — registry setup and dependency resolution use the same `DCR_HOME` and `XDG_CACHE_HOME` rules.
+
 ## 0.9.7 (2026-12-11)
 
 - **Надёжные Git-зависимости** — кэшированные ветки обновляются из `origin`, выбранный `branch`, `tag` или `rev` сохраняется в `dcr.lock`, а конфликтующие refs отклоняются.
@@ -12,6 +17,7 @@ sidebar_label: Changelog
 - **Платформенные имена библиотек** — `build.filename = "sct"` и `build.filename = "libsct"` получают корректное расширение платформы без повторного префикса `lib`.
 - **Тесты и документация** — добавлены регрессионные тесты для stale Git-кэша, refs и имён библиотечных артефактов.
 - **AI-агенты** — добавлен `docs/ai-agent.md` с устойчивым workflow, правилами зависимостей и контрактом для будущего MCP-сервера.
+- **Registry resolution** — registry URLs теперь реально загружают `index.json`, индексы кэшируются отдельно, приоритеты разрешаются детерминированно, а `dcr --output json setup` показывает активные пути и registry.
 
 ## 0.9.6 (2026-11-15)
 

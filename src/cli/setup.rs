@@ -28,6 +28,35 @@ pub fn setup(args: &[String]) -> i32 {
     // Load and process the registries, returning 0 on success or 1 on error
     match crate::core::registry::RegistryManager::load() {
         Ok(manager) => {
+            if crate::utils::output::mode() == crate::utils::output::Mode::Json {
+                let mut registries = manager
+                    .config
+                    .registry
+                    .iter()
+                    .map(|(name, registry)| {
+                        serde_json::json!({
+                            "name": name,
+                            "url": registry.url,
+                            "priority": registry.priority,
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                registries.sort_by(|left, right| {
+                    left["name"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .cmp(right["name"].as_str().unwrap_or_default())
+                });
+                let value = serde_json::json!({
+                    "schema_version": 1,
+                    "config_dir": manager.path,
+                    "index_path": crate::core::deps::register::get_index_path(),
+                    "cache_root": crate::core::deps::register::get_registry_cache_root(),
+                    "registries": registries,
+                });
+                crate::utils::output::write_stdout_raw(&format!("{value}\n"));
+                return 0;
+            }
             let mut lines = vec![format!(
                 "Loaded {} registries (configured)",
                 manager.config.registry.len()

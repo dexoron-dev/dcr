@@ -37,26 +37,9 @@ pub struct DcrConfig {
 }
 
 /// Helper function to get the user's home directory path.
-fn home_dir() -> Option<PathBuf> {
-    crate::utils::fs::home_dir()
-}
-
 /// Helper to get the DCR config directory path.
 fn dcr_config_dir() -> Option<PathBuf> {
-    if let Ok(dir) = std::env::var("DCR_HOME") {
-        let dir = dir.trim();
-        if !dir.is_empty() {
-            return Some(PathBuf::from(dir));
-        }
-    }
-    #[cfg(not(windows))]
-    if let Ok(cache) = std::env::var("XDG_CACHE_HOME") {
-        let cache = cache.trim();
-        if !cache.is_empty() {
-            return Some(PathBuf::from(cache).join("dcr"));
-        }
-    }
-    home_dir().map(|h| h.join(".dcr"))
+    crate::utils::fs::dcr_config_dir()
 }
 
 /// Loads DCR registry configuration from the TOML file in the user's home directory.
@@ -70,7 +53,7 @@ pub fn get_registry_config() -> Option<DcrConfig> {
     toml::from_str(&content).ok()
 }
 
-/// Returns the path to the registry index file, preferring the DCR_INDEX_PATH env var or falling back to ~/.dcr/index.json.
+/// Returns the local index override path or the default DCR cache index path.
 pub fn get_index_path() -> PathBuf {
     std::env::var("DCR_INDEX_PATH")
         .map(PathBuf::from)
@@ -95,6 +78,60 @@ pub fn get_registry_cache_root() -> PathBuf {
     } else {
         PathBuf::from(".")
     }
+}
+
+fn registry_index_cache_path(registry_url: &str) -> PathBuf {
+    let mut hasher = Sha256::new();
+    hasher.update(registry_url.trim().as_bytes());
+    let key = format!("{:x}", hasher.finalize());
+    get_registry_cache_root()
+        .join("registry")
+        .join(format!("{key}.json"))
+}
+
+fn registry_index_url(registry_url: &str) -> String {
+    let url = registry_url.trim().trim_end_matches('/');
+    if url.to_ascii_lowercase().ends_with(".json") {
+        url.to_string()
+    } else {
+        format!("{url}/index.json")
+    }
+}
+
+fn read_registry_index(registry_url: &str) -> Result<JsonValue, String> {
+    let url = registry_index_url(registry_url);
+    let cache = registry_index_cache_path(registry_url);
+    let content = if let Some(path) = url.strip_prefix("file://") {
+        fs::read_to_string(registry_path_to_pathbuf(path))
+            .map_err(|e| format!("failed to read registry index {url}: {e}"))?
+    } else if url.starts_with("http://") || url.starts_with("https://") {
+        match ureq::get(&url)
+            .set("User-Agent", "dcr-registry-client")
+            .call()
+        {
+            Ok(response) => response
+                .into_string()
+                .map_err(|e| format!("failed to read registry response {url}: {e}"))?,
+            Err(_error) if cache.is_file() => fs::read_to_string(&cache).map_err(|e| {
+                format!("registry request failed for {url}, and cache could not be read: {e}")
+            })?,
+            Err(error) => return Err(format!("registry request failed for {url}: {error}")),
+        }
+    } else {
+        return Err(format!("unsupported registry URL `{registry_url}`"));
+    };
+
+    let index: JsonValue = serde_json::from_str(&content)
+        .map_err(|e| format!("invalid registry index from {url}: {e}"))?;
+    if !url.starts_with("file://") {
+        if let Some(parent) = cache.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create registry cache: {e}"))?;
+        }
+        fs::write(&cache, content)
+            .map_err(|e| format!("failed to cache registry index {}: {e}", cache.display()))?;
+    }
+    Ok(index)
 }
 
 /// Extracts the package root path from registry info. If the path points to a dcr.toml manifest, returns its parent directory.
@@ -296,7 +333,7 @@ fn checkout_git_ref(
     Ok(root.to_path_buf())
 }
 
-/// Looks up `name` in the local package index (`DCR_INDEX_PATH` / `~/.dcr/index.json`).
+/// Looks up `name` in configured registry indexes or the `DCR_INDEX_PATH` override.
 ///
 /// Configured registries are sorted by priority, but the lookup currently always reads the
 /// same local index path (per-registry URLs are unused).
@@ -309,28 +346,59 @@ fn checkout_git_ref(
 pub fn resolve_package_from_registry(name: &str) -> Result<JsonValue, String> {
     let config = get_registry_config().ok_or("No registry config found")?;
     let mut registries: Vec<(&String, &Registry)> = config.registry.iter().collect();
-    registries.sort_by_key(|b| std::cmp::Reverse(b.1.priority));
+    registries.sort_by(|(left_name, left), (right_name, right)| {
+        right
+            .priority
+            .cmp(&left.priority)
+            .then_with(|| left_name.cmp(right_name))
+    });
+    let mut errors = Vec::new();
 
-    for (_name_reg, _reg) in registries {
-        let index_path = get_index_path();
-        if index_path.exists() {
-            let index_content = fs::read_to_string(&index_path).map_err(|e| e.to_string())?;
-            let index: JsonValue =
-                serde_json::from_str(&index_content).map_err(|e| e.to_string())?;
-            if let Some(pkgs) = index.get("packages").and_then(|v| v.as_array()) {
-                for pkg in pkgs {
-                    if pkg.get("name").and_then(|v| v.as_str()) == Some(name) {
-                        return Ok(pkg.clone());
+    for (_registry_name, registry) in registries {
+        let index = if std::env::var_os("DCR_INDEX_PATH").is_some() {
+            let index_path = get_index_path();
+            fs::read_to_string(&index_path)
+                .map_err(|e| {
+                    format!(
+                        "failed to read registry index {}: {e}",
+                        index_path.display()
+                    )
+                })
+                .and_then(|content| {
+                    serde_json::from_str(&content).map_err(|e| {
+                        format!("invalid registry index {}: {e}", index_path.display())
+                    })
+                })
+        } else {
+            read_registry_index(&registry.url)
+        };
+        match index {
+            Ok(index) => {
+                if let Some(pkgs) = index.get("packages").and_then(|v| v.as_array()) {
+                    for pkg in pkgs {
+                        if pkg.get("name").and_then(|v| v.as_str()) == Some(name) {
+                            let mut pkg = pkg.clone();
+                            if let Some(object) = pkg.as_object_mut() {
+                                object
+                                    .entry("registry_url")
+                                    .or_insert_with(|| JsonValue::String(registry.url.clone()));
+                            }
+                            return Ok(pkg);
+                        }
                     }
                 }
             }
+            Err(error) => errors.push(error),
         }
     }
-    Err(format!(
-        "Package {} not found in registry (checked: {:?})",
-        name,
-        get_index_path()
-    ))
+    if errors.is_empty() {
+        Err(format!("Package {name} not found in configured registries"))
+    } else {
+        Err(format!(
+            "Package {name} not found in configured registries: {}",
+            errors.join("; ")
+        ))
+    }
 }
 
 /// True if the TOML value is a registry-style dependency.
@@ -461,5 +529,39 @@ mod tests {
         let p3 = registry_path_to_pathbuf("file:///D:/cache/mylib");
         let s3 = p3.to_string_lossy().replace('\\', "/");
         assert_eq!(s3, "D:/cache/mylib");
+    }
+
+    #[test]
+    fn registry_index_url_accepts_directory_and_json_urls() {
+        assert_eq!(
+            registry_index_url("https://registry.example.test"),
+            "https://registry.example.test/index.json"
+        );
+        assert_eq!(
+            registry_index_url("https://registry.example.test/index.json"),
+            "https://registry.example.test/index.json"
+        );
+    }
+
+    #[test]
+    fn file_registry_index_is_loaded_from_configured_url() {
+        let root = std::env::temp_dir().join(format!(
+            "dcr_registry_url_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let index = root.join("index.json");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            &index,
+            r#"{"packages":[{"name":"from-file","version":"1.0.0","path":"/tmp/from-file"}]}"#,
+        )
+        .unwrap();
+        let value = read_registry_index(&format!("file://{}", index.display())).unwrap();
+        assert_eq!(value["packages"][0]["name"].as_str(), Some("from-file"));
+        std::fs::remove_dir_all(root).ok();
     }
 }

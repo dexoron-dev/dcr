@@ -72,7 +72,7 @@ url = "https://index.dcr.dexoron.tech"
 priority = 1
 ```
 
-Registry priority: order in `config.toml`. The `DCR_INDEX_PATH` variable overrides the path to `index.json`.
+Registry entries are tried by descending `priority`, with registry name as a deterministic tie-breaker. Each configured URL may point to an `index.json` file or to a registry directory containing `index.json`. The `DCR_INDEX_PATH` variable overrides remote registry loading with one local index file.
 
 ## Git dependencies
 
@@ -154,6 +154,6 @@ Created during `dcr build` for resolved registry, path, and Git dependencies. No
 ## Resolution process
 
 1. Resolve dependency sources (registry → git → path)
-2. Fetch git dependencies into `~/.dcr/git/` and check out the requested ref
+2. Fetch git dependencies into the configured DCR cache and check out the requested ref
 3. Build DCR package dependencies recursively
 4. Collect `include_dirs`, `lib_dirs`, `libs` for the compiler
