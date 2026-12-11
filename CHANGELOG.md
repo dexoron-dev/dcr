@@ -1,5 +1,29 @@
 # Changelog
 
+## [v0.9.7] - 2026-12-11 "Надёжные зависимости и платформенные библиотеки / Reliable Dependencies & Platform Libraries"
+
+### RU
+
+**Добавлено:**
+
+- **Надёжные Git-зависимости** — кэшированные ветки обновляются из `origin`, а выбранный `branch`, `tag` или `rev` записывается в `dcr.lock` вместе с commit.
+- **Кэш зависимостей** — добавлены `DCR_HOME` и `XDG_CACHE_HOME`.
+- **Диагностика prebuilt-зависимостей** — ошибки перечисляют отсутствующие `include`, `lib` и `libs`.
+- **Платформенные имена библиотек** — `build.filename = "sct"` и `build.filename = "libsct"` получают расширение платформы без двойного `lib`.
+- **Регрессионные тесты** — добавлены проверки stale Git-кэша, конфликтующих refs и имён библиотечных артефактов.
+- **AI-агенты** — добавлен `docs/ai-agent.md` с устойчивым workflow, правилами зависимостей и контрактом для будущего MCP-сервера.
+
+### EN
+
+**Added:**
+
+- **Reliable Git dependencies** — cached branches refresh from `origin`, and the selected `branch`, `tag`, or `rev` is recorded in `dcr.lock` with the commit.
+- **Dependency cache configuration** — added `DCR_HOME` and `XDG_CACHE_HOME`.
+- **Prebuilt dependency diagnostics** — errors list missing `include`, `lib`, and `libs` fields.
+- **Platform library names** — `build.filename = "sct"` and `build.filename = "libsct"` receive the platform extension without a duplicate `lib` prefix.
+- **Regression coverage** — added tests for stale Git caches, conflicting refs, and library artifact names.
+- **AI agents** — added `docs/ai-agent.md` with a stable workflow, dependency rules, and a contract for a future MCP server.
+
 ## [v0.9.6] - 2026-11-15 "Исправления dcrup и имён библиотечных артефактов / dcrup & Library Artifact Fixes"
 
 ### RU

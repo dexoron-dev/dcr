@@ -184,8 +184,9 @@ pub fn resolve_deps(
                     push_package_output_dirs(&mut resolved, &dep_root);
                 } else if !has_complete_prebuilt_layout(value) {
                     return Err(format!(
-                        "Path dependency `{}` has no dcr.toml; specify include, lib, and libs for a prebuilt library",
-                        name
+                        "Path dependency `{}` has no dcr.toml; prebuilt mode requires {}",
+                        name,
+                        prebuilt_missing_fields(value).join(", ")
                     ));
                 }
 
@@ -195,7 +196,7 @@ pub fn resolve_deps(
                     checksum: String::new(),
                     source: format!("path+{}", dep_root.display()),
                 });
-            } else if let Some(git_info) = git_dep(value) {
+            } else if let Some(git_info) = git_dep(value)? {
                 let dep_root = register::fetch_git_dependency(
                     git_info.url,
                     git_info.branch.as_deref(),
@@ -229,16 +230,18 @@ pub fn resolve_deps(
                         .push(dep_root.to_string_lossy().to_string());
                 } else if !(has_include && has_lib && has_libs) {
                     return Err(format!(
-                        "Git dependency `{}` has no dcr.toml; specify include, lib, and libs for a prebuilt library",
-                        name
+                        "Git dependency `{}` has no dcr.toml; prebuilt mode requires {}",
+                        name,
+                        prebuilt_missing_fields(value).join(", ")
                     ));
                 }
                 let commit = register::git_commit(&dep_root)?;
+                let source = git_source(&git_info, &commit);
                 lock_packages.push(DepLock {
                     name: name.clone(),
                     version: git_info.version.unwrap_or(commit.clone()),
                     checksum: commit.clone(),
-                    source: format!("git+{}#{}", git_info.url, commit),
+                    source,
                 });
             }
         }
@@ -264,8 +267,25 @@ struct GitDep<'a> {
     rev: Option<String>,
 }
 
+fn git_source(git: &GitDep<'_>, commit: &str) -> String {
+    let reference = git
+        .rev
+        .as_deref()
+        .map(|rev| format!("rev={rev}"))
+        .or_else(|| git.tag.as_deref().map(|tag| format!("tag={tag}")))
+        .or_else(|| {
+            git.branch
+                .as_deref()
+                .map(|branch| format!("branch={branch}"))
+        });
+    match reference {
+        Some(reference) => format!("git+{}?{}#{}", git.url, reference, commit),
+        None => format!("git+{}#{}", git.url, commit),
+    }
+}
+
 /// Parses a git dependency from a TOML value table.
-fn git_dep(value: &toml::Value) -> Option<GitDep<'_>> {
+fn git_dep(value: &toml::Value) -> Result<Option<GitDep<'_>>, String> {
     if let Some(table) = value.as_table()
         && let Some(url) = table.get("git").and_then(|v| v.as_str())
     {
@@ -285,15 +305,24 @@ fn git_dep(value: &toml::Value) -> Option<GitDep<'_>> {
             .get("rev")
             .and_then(|v| v.as_str())
             .map(str::to_string);
-        return Some(GitDep {
+        let refs = [branch.is_some(), tag.is_some(), rev.is_some()]
+            .into_iter()
+            .filter(|selected| *selected)
+            .count();
+        if refs > 1 {
+            return Err(
+                "Git dependency may specify only one of `branch`, `tag`, or `rev`".to_string(),
+            );
+        }
+        return Ok(Some(GitDep {
             url,
             version,
             branch,
             tag,
             rev,
-        });
+        }));
     }
-    None
+    Ok(None)
 }
 
 /// Extracts one or more pkg-config package names from a dependency table.
@@ -411,6 +440,19 @@ fn has_complete_prebuilt_layout(value: &toml::Value) -> bool {
                 .is_some_and(|values| !values.is_empty())
         })
     })
+}
+
+fn prebuilt_missing_fields(value: &toml::Value) -> Vec<&'static str> {
+    ["include", "lib", "libs"]
+        .into_iter()
+        .filter(|field| {
+            !value
+                .as_table()
+                .and_then(|table| table.get(*field))
+                .and_then(|value| value.as_array())
+                .is_some_and(|values| !values.is_empty())
+        })
+        .collect()
 }
 
 /// Selects automatic, forced-build, or forced-prebuilt dependency resolution.
@@ -621,6 +663,15 @@ mod tests {
         assert!(Config::open(&root.join("dcr.toml").to_string_lossy()).is_err());
         assert_eq!(package_name(&root).as_deref(), Some("manifest-name"));
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn git_dependency_rejects_multiple_refs() {
+        let value: Value = toml::from_str(
+            "git = \"https://example.test/repo.git\"\nbranch = \"main\"\ntag = \"v1\"",
+        )
+        .unwrap();
+        assert!(git_dep(&value).is_err());
     }
 
     /// Tests that path_dep_path correctly handles both TOML table and legacy string inputs for path dependencies.

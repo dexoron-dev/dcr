@@ -4,7 +4,18 @@ sidebar_label: Changelog
 
 # Changelog
 
+## 0.9.7 (2026-12-11)
+
+- **Надёжные Git-зависимости** — кэшированные ветки обновляются из `origin`, выбранный `branch`, `tag` или `rev` сохраняется в `dcr.lock`, а конфликтующие refs отклоняются.
+- **Кэш зависимостей** — добавлены `DCR_HOME` и `XDG_CACHE_HOME`, чтобы размещать конфигурацию, индекс и Git-кэш в заданном каталоге.
+- **Диагностика prebuilt-зависимостей** — сообщение об ошибке перечисляет отсутствующие `include`, `lib` и `libs`; манифест распознаётся отдельно от полной валидации проекта.
+- **Платформенные имена библиотек** — `build.filename = "sct"` и `build.filename = "libsct"` получают корректное расширение платформы без повторного префикса `lib`.
+- **Тесты и документация** — добавлены регрессионные тесты для stale Git-кэша, refs и имён библиотечных артефактов.
+- **AI-агенты** — добавлен `docs/ai-agent.md` с устойчивым workflow, правилами зависимостей и контрактом для будущего MCP-сервера.
+
 ## 0.9.6 (2026-11-15)
+
+- **Dependency cache and library names** — Git refs refresh cached branches, dependency cache location supports `DCR_HOME` and `XDG_CACHE_HOME`, and library `filename` values such as `sct` or `libsct` receive the correct platform extension without a duplicate `lib` prefix.
 
 - **Library artifact names** — `build.filename` / `build.extension` now apply to `staticlib` and `sharedlib`: `filename = "sct"` produces `libsct.a` (`libsct.lib` on Windows), while an explicit `extension` sets the name exactly.
 - **Non-conventional library linking** — dependencies whose artifact cannot be expressed as `-l<name>` (`libfoo.a` / `foo.lib`) are passed to the linker by exact path, including libraries built as workspace members.

@@ -43,13 +43,25 @@ fn home_dir() -> Option<PathBuf> {
 
 /// Helper to get the DCR config directory path.
 fn dcr_config_dir() -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("DCR_HOME") {
+        let dir = dir.trim();
+        if !dir.is_empty() {
+            return Some(PathBuf::from(dir));
+        }
+    }
+    #[cfg(not(windows))]
+    if let Ok(cache) = std::env::var("XDG_CACHE_HOME") {
+        let cache = cache.trim();
+        if !cache.is_empty() {
+            return Some(PathBuf::from(cache).join("dcr"));
+        }
+    }
     home_dir().map(|h| h.join(".dcr"))
 }
 
 /// Loads DCR registry configuration from the TOML file in the user's home directory.
 pub fn get_registry_config() -> Option<DcrConfig> {
-    let home = home_dir()?;
-    let config_path = home.join(".dcr/config.toml");
+    let config_path = dcr_config_dir()?.join("config.toml");
     if !config_path.exists() {
         return None;
     }

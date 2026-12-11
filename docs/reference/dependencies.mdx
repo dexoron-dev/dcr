@@ -76,7 +76,7 @@ Registry priority: order in `config.toml`. The `DCR_INDEX_PATH` variable overrid
 
 ## Git dependencies
 
-Git dependencies are cloned into `~/.dcr/git/`; their exact checked-out commit is written to `dcr.lock`.
+Git dependencies are cloned into `$DCR_HOME/git/` when `DCR_HOME` is set. Otherwise DCR uses `XDG_CACHE_HOME/dcr/git` on Unix-like systems and `%USERPROFILE%/.dcr/git` on Windows. The selected ref and exact checked-out commit are written to `dcr.lock`.
 
 Both Git and path dependencies have two modes:
 

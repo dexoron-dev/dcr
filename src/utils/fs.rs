@@ -21,8 +21,7 @@ use std::path::{Path, PathBuf};
 
 /// Resolves the path to the user's home directory across different operating systems.
 ///
-/// Checks the `HOME` environment variable (Unix-like systems) first,
-/// then falls back to `USERPROFILE` (Windows).
+/// Resolves the native user home directory across Unix-like systems and Windows.
 pub fn home_dir() -> Option<PathBuf> {
     // On Windows, Git Bash may expose HOME as a POSIX path such as `/c/...`.
     // USERPROFILE is the native path and is safe for Rust filesystem APIs.

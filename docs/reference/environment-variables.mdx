@@ -56,7 +56,17 @@ Overrides the path to the registry `index.json`.
 export DCR_INDEX_PATH=/custom/path/index.json
 ```
 
-Default: `~/.dcr/index.json`.
+## DCR_HOME
+
+Overrides the directory used for DCR's registry configuration, index, and Git dependency cache.
+
+```sh
+export DCR_HOME=/custom/path/dcr
+```
+
+On Unix-like systems, `XDG_CACHE_HOME/dcr` is used when `DCR_HOME` is not set. Windows uses the native `USERPROFILE` location.
+
+Default: `$DCR_HOME/index.json`, `XDG_CACHE_HOME/dcr/index.json`, or `~/.dcr/index.json` depending on the configured environment.
 
 ## DCRUP_MIRROR
 

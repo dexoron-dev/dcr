@@ -504,6 +504,26 @@ mod tests {
         assert_eq!(p, expected.to_string_lossy());
     }
 
+    #[test]
+    fn resolve_staticlib_custom_filename_uses_platform_extension() {
+        for filename in ["sct", "libsct"] {
+            let p = resolve_artifact_path(
+                "staticlib",
+                "debug",
+                "pkg",
+                Some("dist"),
+                Some(filename),
+                None,
+            )
+            .unwrap();
+            let suffix = if cfg!(windows) { ".lib" } else { ".a" };
+            assert!(p.ends_with(&format!("{filename}{suffix}")), "{p}");
+            if !cfg!(windows) && filename == "libsct" {
+                assert!(!p.ends_with("liblibsct.a"), "{p}");
+            }
+        }
+    }
+
     /// An explicit extension gives full control over the artifact name.
     #[test]
     fn resolve_staticlib_custom_extension() {
