@@ -30,13 +30,8 @@ use std::path::Path;
 
 /// Returns the version string from a dependency's dcr.toml file, or an empty string if missing.
 fn dep_version(path: &Path) -> String {
-    Config::open(&path.join("dcr.toml").to_string_lossy())
-        .ok()
-        .and_then(|c| {
-            c.get("package.version")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-        })
+    manifest_value(path)
+        .and_then(|manifest| manifest_field(&manifest, "version"))
         .unwrap_or_default()
 }
 
@@ -576,20 +571,57 @@ fn linkable_library_name(file: &str) -> Option<String> {
 
 /// Reads a DCR package name when the dependency has a manifest.
 fn package_name(path: &Path) -> Option<String> {
-    Config::open(&path.join("dcr.toml").to_string_lossy())
-        .ok()
-        .and_then(|config| {
-            config
-                .get("package.name")
-                .and_then(|value| value.as_str())
-                .map(str::to_string)
-        })
+    manifest_value(path).and_then(|manifest| manifest_field(&manifest, "name"))
+}
+
+/// Reads only the manifest structure needed to classify a dependency.
+///
+/// Dependency discovery must not run the full project validation here. A
+/// package can have target-specific or otherwise build-only settings that are
+/// rejected by the current host, while its manifest is still present and the
+/// dependency should be reported as a DCR package rather than as a prebuilt
+/// library with a missing `dcr.toml`.
+fn manifest_value(path: &Path) -> Option<toml::Value> {
+    let content = std::fs::read_to_string(path.join("dcr.toml")).ok()?;
+    toml::from_str(&content).ok()
+}
+
+fn manifest_field(manifest: &toml::Value, field: &str) -> Option<String> {
+    manifest
+        .as_table()?
+        .get("package")?
+        .as_table()?
+        .get(field)?
+        .as_str()
+        .map(str::to_string)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use toml::Value;
+
+    #[test]
+    fn package_name_uses_manifest_even_when_full_config_validation_fails() {
+        let root = std::env::temp_dir().join(format!(
+            "dcr_dep_manifest_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("dcr.toml"),
+            "[package]\nname = \"manifest-name\"\nversion = \"1.0.0\"\n\n[build]\nlanguage = \"c\"\nkind = \"invalid-kind\"\n",
+        )
+        .unwrap();
+
+        assert!(Config::open(&root.join("dcr.toml").to_string_lossy()).is_err());
+        assert_eq!(package_name(&root).as_deref(), Some("manifest-name"));
+        std::fs::remove_dir_all(root).ok();
+    }
 
     /// Tests that path_dep_path correctly handles both TOML table and legacy string inputs for path dependencies.
     #[test]

@@ -225,7 +225,51 @@ fn checkout_git_ref(
     tag: Option<&str>,
     rev: Option<&str>,
 ) -> Result<PathBuf, String> {
-    let selected = rev.or(tag).or(branch);
+    if let Some(branch) = branch
+        && tag.is_none()
+        && rev.is_none()
+    {
+        // A normal `checkout branch` keeps an existing local branch at its
+        // old commit. Recreate it from the fetched remote branch so a cached
+        // checkout cannot hide newly added files such as dcr.toml.
+        let remote = format!("origin/{branch}");
+        let status = Command::new("git")
+            .args(["checkout", "--force", "-B", branch, &remote])
+            .current_dir(root)
+            .status()
+            .map_err(|e| format!("failed to execute git checkout: {e}"))?;
+        if !status.success() {
+            return Err(format!("git checkout failed for ref `{branch}`"));
+        }
+        return Ok(root.to_path_buf());
+    }
+
+    if tag.is_none() && rev.is_none() {
+        // No ref means the repository's default branch. Refresh the checked
+        // out local branch as well, otherwise `git fetch` leaves an old HEAD.
+        let branch = Command::new("git")
+            .args(["symbolic-ref", "--quiet", "--short", "HEAD"])
+            .current_dir(root)
+            .output()
+            .map_err(|e| format!("failed to inspect git branch: {e}"))?;
+        if branch.status.success() {
+            let branch = String::from_utf8_lossy(&branch.stdout).trim().to_string();
+            if !branch.is_empty() {
+                let remote = format!("origin/{branch}");
+                let status = Command::new("git")
+                    .args(["checkout", "--force", "-B", &branch, &remote])
+                    .current_dir(root)
+                    .status()
+                    .map_err(|e| format!("failed to execute git checkout: {e}"))?;
+                if !status.success() {
+                    return Err(format!("git checkout failed for ref `{branch}`"));
+                }
+            }
+        }
+        return Ok(root.to_path_buf());
+    }
+
+    let selected = rev.or(tag);
     let Some(reference) = selected else {
         return Ok(root.to_path_buf());
     };

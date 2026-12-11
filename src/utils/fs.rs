@@ -24,6 +24,12 @@ use std::path::{Path, PathBuf};
 /// Checks the `HOME` environment variable (Unix-like systems) first,
 /// then falls back to `USERPROFILE` (Windows).
 pub fn home_dir() -> Option<PathBuf> {
+    // On Windows, Git Bash may expose HOME as a POSIX path such as `/c/...`.
+    // USERPROFILE is the native path and is safe for Rust filesystem APIs.
+    #[cfg(windows)]
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        return Some(PathBuf::from(profile));
+    }
     if let Ok(home) = std::env::var("HOME") {
         return Some(PathBuf::from(home));
     }
