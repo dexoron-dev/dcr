@@ -985,10 +985,12 @@ fn build_project_at_inner(
         if cancel.load(Ordering::SeqCst) {
             return Err("Build interrupted".to_string());
         }
-        write_build_fingerprint(&ctx, &fingerprint)?;
     }
     if ctx.package_type == Some("lib") || ctx.kind == "staticlib" || ctx.kind == "sharedlib" {
         package_library(&ctx, &headers, project_root)?;
+    }
+    if !skip {
+        write_build_fingerprint(&ctx, &fingerprint)?;
     }
     let mut post_steps_dirty = build_steps_need_run(&build_post_steps, &step_vars)?;
     if force {
@@ -1094,7 +1096,7 @@ fn find_target_root(dir: &str, fallback: &Path) -> PathBuf {
 /// Packages the built library by copying headers and libs to the target include and lib directories.
 fn package_library(
     ctx: &BuildContext,
-    headers: &[PathBuf],
+    headers: &super::cache::Headers,
     project_root: &Path,
 ) -> Result<(), String> {
     let target_root = if let Some(dir) = ctx.target_dir {
@@ -1106,15 +1108,24 @@ fn package_library(
     let include_dir = target_root.join("include");
     let lib_dir = target_root.join("lib");
 
+    // `target/include` is generated output. Remove headers from an older
+    // layout before copying the current tree so renamed or moved headers do
+    // not remain as stale files alongside the packaged headers.
+    if include_dir.exists() {
+        fs::remove_dir_all(&include_dir)
+            .map_err(|e| format!("Failed to clean header directory {:?}: {}", include_dir, e))?;
+    }
     fs::create_dir_all(&include_dir).map_err(|e| e.to_string())?;
     fs::create_dir_all(&lib_dir).map_err(|e| e.to_string())?;
 
-    for header in headers {
-        if let Some(name) = header.file_name() {
-            let dest = include_dir.join(name);
-            fs::copy(header, dest)
-                .map_err(|e| format!("Failed to copy header {:?}: {}", header, e))?;
+    for (header, relative) in headers {
+        let dest = include_dir.join(relative);
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create header directory {:?}: {}", parent, e))?;
         }
+        fs::copy(header, &dest)
+            .map_err(|e| format!("Failed to copy header {:?}: {}", header, e))?;
     }
 
     let mut outputs = Vec::new();

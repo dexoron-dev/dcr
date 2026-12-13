@@ -200,6 +200,28 @@ pub fn registry_lib_dir(dep_root: &Path) -> PathBuf {
     dep_root.join("target").join("lib")
 }
 
+/// Computes the checkout path without fetching or changing the selected ref.
+pub(crate) fn git_cache_path(
+    url: &str,
+    branch: Option<&str>,
+    tag: Option<&str>,
+    rev: Option<&str>,
+) -> PathBuf {
+    let mut hasher = Sha256::new();
+    hasher.update(url.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(branch.unwrap_or("").as_bytes());
+    hasher.update(b"\0");
+    hasher.update(tag.unwrap_or("").as_bytes());
+    hasher.update(b"\0");
+    hasher.update(rev.unwrap_or("").as_bytes());
+    let key = format!("{:x}", hasher.finalize());
+    dcr_config_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("git")
+        .join(key)
+}
+
 /// Fetches a git dependency into the DCR cache and returns its working tree.
 /// The URL and selected ref determine the cache key; an existing checkout is reused.
 pub fn fetch_git_dependency(
@@ -211,19 +233,7 @@ pub fn fetch_git_dependency(
     if !crate::utils::git::is_git_available() {
         return Err("git executable not found in PATH".to_string());
     }
-    let mut hasher = Sha256::new();
-    hasher.update(url.as_bytes());
-    hasher.update(b"\0");
-    hasher.update(branch.unwrap_or("").as_bytes());
-    hasher.update(b"\0");
-    hasher.update(tag.unwrap_or("").as_bytes());
-    hasher.update(b"\0");
-    hasher.update(rev.unwrap_or("").as_bytes());
-    let key = format!("{:x}", hasher.finalize());
-    let root = dcr_config_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("git")
-        .join(&key);
+    let root = git_cache_path(url, branch, tag, rev);
     if root.join(".git").is_dir() {
         let status = Command::new("git")
             .args(["fetch", "--all", "--tags", "--prune"])

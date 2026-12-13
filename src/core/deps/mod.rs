@@ -211,9 +211,9 @@ pub fn resolve_deps(
                     .unwrap_or((false, false, false));
                 if !has_include {
                     push_if_exists(&mut resolved.include_dirs, &dep_root.join("include"));
-                    if use_dcr_package {
-                        push_package_output_dirs(&mut resolved, &dep_root);
-                    }
+                }
+                if use_dcr_package {
+                    push_package_output_dirs(&mut resolved, &dep_root);
                 }
                 if !has_lib {
                     push_default_lib_dirs(&mut resolved.lib_dirs, &dep_root);

@@ -100,12 +100,26 @@ fn dcr_builds_lib_package() {
 
     let toml = std::fs::read_to_string(dir.join("dcr.toml")).unwrap();
     let updated_toml = toml
-        .replace("kind = \"bin\"", "kind = \"staticlib\"")
+        .replace(
+            "kind = \"bin\"",
+            "kind = \"staticlib\"\ninclude = [\"include\", \"api\"]",
+        )
         .replace("type = \"none\"", "type = \"lib\"");
-    std::fs::write(dir.join("dcr.toml"), updated_toml).expect("failed to write toml");
+    std::fs::write(dir.join("dcr.toml"), updated_toml).unwrap();
 
-    std::fs::write(dir.join("src").join("my_lib.h"), "void hello();")
-        .expect("failed to write header");
+    let headers = [
+        ("src/my_lib.h", "my_lib.h"),
+        ("src/internal/detail.h", "internal/detail.h"),
+        ("include/SCT/types.h", "SCT/types.h"),
+        ("api/other/nested/types.h", "other/nested/types.h"),
+    ];
+    for (source, _) in headers {
+        let path = dir.join(source);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, source).unwrap();
+    }
+    std::fs::create_dir_all(dir.join("target/include")).unwrap();
+    std::fs::write(dir.join("target/include/stale.h"), "stale").unwrap();
 
     let envs = [("DCR_COMPILER", compiler)];
     let out = run_dcr_env(&["build"], &dir, &envs);
@@ -116,10 +130,12 @@ fn dcr_builds_lib_package() {
     assert!(out.status.success(), "dcr build should succeed");
 
     let target_dir = dir.join("target");
-    assert!(
-        target_dir.join("include").join("my_lib.h").is_file(),
-        "include/my_lib.h missing"
-    );
+    for (source, relative) in headers {
+        let dest = target_dir.join("include").join(relative);
+        assert_eq!(std::fs::read_to_string(dest).unwrap(), source);
+    }
+    assert!(!target_dir.join("include/types.h").exists());
+    assert!(!target_dir.join("include/stale.h").exists());
     assert!(target_dir.join("lib").exists(), "lib directory missing");
 }
 
@@ -449,7 +465,7 @@ fn git_dcr_dependency_is_cloned_built_and_locked() {
     let origin_url = origin.to_string_lossy().replace('\\', "/");
     std::fs::write(
         app.join("dcr.toml"),
-        format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[build]\nlanguage = \"c\"\ncompiler = \"clang\"\nkind = \"bin\"\n\n[dependencies]\ngitmath = {{ git = \"{origin_url}\", tag = \"v0.1.0\" }}\n"),
+        format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[build]\nlanguage = \"c\"\ncompiler = \"clang\"\nkind = \"bin\"\n\n[dependencies]\ngitmath = {{ git = \"{origin_url}\", tag = \"v0.1.0\", include = [\"include\"] }}\n"),
     )
     .unwrap();
     std::fs::write(
@@ -471,6 +487,24 @@ fn git_dcr_dependency_is_cloned_built_and_locked() {
     let lock = std::fs::read_to_string(app.join("dcr.lock")).unwrap();
     assert!(lock.contains("git+"));
     assert!(!lock.contains("checksum = \"\""));
+    let out = run_dcr_env(&["gen", "compile-commands"], &app, &[("HOME", &home_s)]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let db: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(app.join(".dcr/compile_commands.json")).unwrap())
+            .unwrap();
+    assert!(
+        db[0]["arguments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|arg| arg.as_str()?.strip_prefix("-I"))
+            .any(|dir| std::path::Path::new(dir).join("gitmath.h").is_file())
+    );
+    assert_eq!(std::fs::read_to_string(app.join("dcr.lock")).unwrap(), lock);
 }
 
 #[test]

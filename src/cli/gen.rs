@@ -23,6 +23,7 @@ use crate::core::build::builder::collect_sources;
 use crate::core::build::common;
 use crate::core::build::resolve::get_string_with_profile_and_target;
 use crate::core::build_config::Config;
+use crate::core::deps::register::git_cache_path;
 use crate::core::workspace::parse_workspace;
 use crate::utils::build::{
     default_target_triple, get_bool_with_profile, get_config_opt, get_config_str,
@@ -36,10 +37,9 @@ use crate::utils::fs::{
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Path-dep include/lib/libs metadata for `dcr gen` (project may not be built yet).
+/// Local and cached Git dependency include/lib/libs metadata for `dcr gen` (project may not be built yet).
 ///
-/// Explicit include/lib lists may point at missing paths; default `include`/`lib`
-/// candidates are added only when those directories exist.
+/// Git paths can be emitted before the first checkout.
 struct GenDeps {
     include_dirs: Vec<String>,
     lib_dirs: Vec<String>,
@@ -50,8 +50,7 @@ struct GenDeps {
 
 /// Collects dependency metadata from `dcr.toml` for code generation.
 ///
-/// Resolves path layouts and pkg-config flags while skipping system deps. Falls back to common include/lib
-/// directory names only when those directories exist.
+/// Resolves path and Git layouts and pkg-config flags while skipping system deps.
 fn resolve_deps_for_gen(config: &Config, profile: &str, project_root: &Path) -> GenDeps {
     let deps_val = match config.get("dependencies") {
         Some(v) => v,
@@ -116,17 +115,18 @@ fn resolve_deps_for_gen(config: &Config, profile: &str, project_root: &Path) -> 
         if tbl.get("system").and_then(|v| v.as_bool()).unwrap_or(false) {
             continue;
         }
-        let path_raw = match tbl.get("path").and_then(|v| v.as_str()) {
-            Some(p) => p.replace("{profile}", profile),
-            None => continue,
-        };
-        let dep_path = {
-            let p = Path::new(&path_raw);
-            if p.is_absolute() {
-                p.to_path_buf()
+        let field = |key: &str| tbl.get(key).and_then(|v| v.as_str());
+        let dep_path = if let Some(path) = field("path") {
+            let path = PathBuf::from(path.replace("{profile}", profile));
+            if path.is_absolute() {
+                path
             } else {
-                project_root.join(p)
+                project_root.join(path)
             }
+        } else if let Some(url) = field("git") {
+            git_cache_path(url, field("branch"), field("tag"), field("rev"))
+        } else {
+            continue;
         };
 
         // include dirs — use explicit list or fall back to <dep>/include if it exists
@@ -150,8 +150,21 @@ fn resolve_deps_for_gen(config: &Config, profile: &str, project_root: &Path) -> 
             }
         } else {
             let candidate = dep_path.join("include");
-            if candidate.exists() {
+            if candidate.exists() || field("git").is_some() {
                 include_dirs.push(candidate.to_string_lossy().to_string());
+            }
+        }
+
+        // A fresh checkout may acquire these headers only after the first build.
+        if field("mode") != Some("prebuild")
+            && (field("git").is_some() || dep_path.join("dcr.toml").is_file())
+        {
+            let packaged = dep_path
+                .join("target/include")
+                .to_string_lossy()
+                .into_owned();
+            if !include_dirs.contains(&packaged) {
+                include_dirs.push(packaged);
             }
         }
 
