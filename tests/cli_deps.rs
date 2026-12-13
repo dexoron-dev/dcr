@@ -505,6 +505,39 @@ fn git_dcr_dependency_is_cloned_built_and_locked() {
             .any(|dir| std::path::Path::new(dir).join("gitmath.h").is_file())
     );
     assert_eq!(std::fs::read_to_string(app.join("dcr.lock")).unwrap(), lock);
+
+    let out = run_dcr_env(
+        &["build", "--offline", "--frozen"],
+        &app,
+        &[("DCR_COMPILER", compiler), ("HOME", home_s.as_str())],
+    );
+    assert!(
+        out.status.success(),
+        "offline frozen build should use the cached checkout: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(std::fs::read_to_string(app.join("dcr.lock")).unwrap(), lock);
+
+    let changed_lock = lock.replacen("checksum = \"", "checksum = \"changed-", 1);
+    std::fs::write(app.join("dcr.lock"), changed_lock).unwrap();
+    let out = run_dcr_env(
+        &["build", "--frozen"],
+        &app,
+        &[("DCR_COMPILER", compiler), ("HOME", home_s.as_str())],
+    );
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("dcr.lock does not match"));
+    std::fs::write(app.join("dcr.lock"), &lock).unwrap();
+
+    std::fs::remove_file(app.join("dcr.lock")).unwrap();
+    let out = run_dcr_env(
+        &["build", "--frozen"],
+        &app,
+        &[("DCR_COMPILER", compiler), ("HOME", home_s.as_str())],
+    );
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Failed to read dcr.lock"));
+    std::fs::write(app.join("dcr.lock"), lock).unwrap();
 }
 
 #[test]
@@ -717,4 +750,90 @@ fn registry_dependency_is_built_from_cache() {
         dep.join("target").join("lib").exists(),
         "registry dependency library directory missing"
     );
+}
+
+#[test]
+fn registries_use_urls_priorities_and_fallback() {
+    let root = unique_sandbox_dir("registry_priority");
+    let app = root.join("app");
+    let home = root.join("home");
+    let dcr_home = home.join(".dcr");
+    let high = root.join("high");
+    let low = root.join("low");
+    std::fs::create_dir_all(&dcr_home).expect("failed to create dcr home");
+    std::fs::create_dir_all(&app).expect("failed to create app directory");
+    std::fs::create_dir_all(&high).expect("failed to create high-priority registry");
+    std::fs::create_dir_all(&low).expect("failed to create low-priority registry");
+
+    let out = run_dcr(&["init"], &app);
+    assert!(out.status.success(), "app init should succeed");
+
+    let file_url = |path: &std::path::Path| {
+        let mut value = path
+            .canonicalize()
+            .unwrap_or_else(|_| path.to_path_buf())
+            .to_string_lossy()
+            .replace('\\', "/");
+        if let Some(rest) = value.strip_prefix("//?/") {
+            value = rest.to_string();
+        }
+        format!("file://{value}")
+    };
+    let high_url = file_url(&high);
+    let low_url = file_url(&low);
+
+    std::fs::write(
+        dcr_home.join("config.toml"),
+        format!(
+            "[registry.high]\nurl = \"{high_url}\"\npriority = 20\n\n[registry.low]\nurl = \"{low_url}\"\npriority = 10\n"
+        ),
+    )
+    .expect("failed to write registry config");
+    std::fs::write(
+        high.join("index.json"),
+        r#"{"packages":[{"name":"shared","latest_version":"2.0.0","path":"/tmp/shared-high"}]}"#,
+    )
+    .expect("failed to write high-priority registry index");
+    std::fs::write(
+        low.join("index.json"),
+        r#"{"packages":[{"name":"shared","latest_version":"1.0.0","path":"/tmp/shared-low"},{"name":"fallback","latest_version":"3.0.0","path":"/tmp/fallback"}]}"#,
+    )
+    .expect("failed to write low-priority registry index");
+
+    let home_s = home.to_string_lossy().to_string();
+    let dcr_home_s = dcr_home.to_string_lossy().to_string();
+    let envs = [("HOME", home_s.as_str()), ("DCR_HOME", dcr_home_s.as_str())];
+
+    let out = run_dcr_env(&["add", "shared"], &app, &envs);
+    assert!(
+        out.status.success(),
+        "high-priority registry lookup should succeed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = run_dcr_env(&["add", "fallback"], &app, &envs);
+    assert!(
+        out.status.success(),
+        "lookup should fall back to the lower-priority registry: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let manifest = std::fs::read_to_string(app.join("dcr.toml")).unwrap();
+    assert!(manifest.contains("shared = \"2.0.0\""));
+    assert!(manifest.contains("fallback = \"3.0.0\""));
+
+    let out = run_dcr_env(&["--output", "json", "setup"], &app, &envs);
+    assert!(
+        out.status.success(),
+        "JSON registry setup should succeed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let setup: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let registries = setup["registries"].as_array().unwrap();
+    assert_eq!(registries.len(), 2);
+    assert!(registries.iter().any(|entry| {
+        entry["name"] == "high" && entry["url"] == high_url && entry["priority"] == 20
+    }));
+    assert!(registries.iter().any(|entry| {
+        entry["name"] == "low" && entry["url"] == low_url && entry["priority"] == 10
+    }));
 }

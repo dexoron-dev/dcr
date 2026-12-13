@@ -8,6 +8,8 @@ dcr-run \- Build and run a DCR project
 [\fB\-\-force\fR]
 [\fB\-\-clean\fR]
 [\fB\-\-verbose\fR]
+[\fB\-\-offline\fR]
+[\fB\-\-frozen\fR]
 [\fB\-\-\fR \fI<args>...\fR]
 .SH DESCRIPTION
 Builds and runs the project. Only available for projects with
@@ -34,6 +36,12 @@ Clean before building.
 .TP
 .B \-\-verbose
 Print detailed build output.
+.TP
+.B \-\-offline
+Resolve dependencies without network access, using only local caches.
+.TP
+.B \-\-frozen
+Require an existing dcr.lock that matches dependency resolution and do not rewrite it.
 .TP
 .B \-\- \fI<args>...\fR
 Arguments passed to the built binary.

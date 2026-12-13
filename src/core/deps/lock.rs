@@ -15,6 +15,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+use serde::Deserialize;
 use std::{fs, path::Path};
 
 /// Represents a locked dependency entry containing its name, version, source, and checksum.
@@ -24,6 +25,44 @@ pub struct DepLock {
     pub version: String,
     pub checksum: String,
     pub source: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct LockDocument {
+    package: Vec<LockPackage>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LockPackage {
+    name: String,
+    version: String,
+    source: Option<String>,
+    checksum: Option<String>,
+}
+
+/// Reads dependency entries from an existing lockfile.
+pub fn read_lock(project_root: &Path) -> Result<Vec<DepLock>, String> {
+    let path = project_root.join("dcr.lock");
+    let content = fs::read_to_string(&path)
+        .map_err(|err| format!("Failed to read dcr.lock at {}: {err}", path.display()))?;
+    let document: LockDocument =
+        toml::from_str(&content).map_err(|err| format!("Failed to parse dcr.lock: {err}"))?;
+    if document.package.is_empty() {
+        return Err("dcr.lock has no package entries".to_string());
+    }
+    document
+        .package
+        .into_iter()
+        .skip(1)
+        .map(|package| {
+            Ok(DepLock {
+                name: package.name,
+                version: package.version,
+                checksum: package.checksum.unwrap_or_default(),
+                source: package.source.unwrap_or_default(),
+            })
+        })
+        .collect()
 }
 
 /// Writes the dcr.lock file in a Cargo-like format. The project entry comes first, followed by dependency entries.

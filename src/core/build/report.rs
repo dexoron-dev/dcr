@@ -27,6 +27,8 @@ pub struct BuildRequest {
     pub target: Option<String>,
     pub force: bool,
     pub verbose: bool,
+    pub offline: bool,
+    pub frozen: bool,
     pub workspace: Option<String>,
     pub cancel: Arc<AtomicBool>,
 }

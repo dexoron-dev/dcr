@@ -70,7 +70,7 @@ fn get_run_cmd(
 pub fn run(args: &[String]) -> i32 {
     if args.first().is_some_and(|a| a == "--help") {
         let mut help = crate::utils::help::HelpBuilder::new("dcr run");
-        help.section("USAGE").example("dcr run [--debug | --release] [--target <triple>] [--force] [--clean] [--verbose] [-- <args>...]");
+        help.section("USAGE").example("dcr run [--debug | --release] [--target <triple>] [--force] [--clean] [--verbose] [--offline] [--frozen] [-- <args>...]");
         help.description("Builds and runs the project. Only available for kind = \"bin\".")
             .note("Arguments after `--` are passed to the built binary (cargo-style).");
         help.section("OPTIONS")
@@ -80,6 +80,8 @@ pub fn run(args: &[String]) -> i32 {
             .item("--force", "Force a full rebuild")
             .item("--clean", "Clean before building")
             .item("--verbose", "Print detailed build output")
+            .item("--offline", "Resolve dependencies without network access")
+            .item("--frozen", "Require dcr.lock and do not update it")
             .item("-- <args>...", "Arguments forwarded to the binary");
         help.render();
         return 0;
@@ -326,6 +328,12 @@ fn args_for_build(flags: &crate::cli::flags::BuildRunFlags) -> Vec<String> {
     if flags.verbose {
         args.push("--verbose".to_string());
     }
+    if flags.offline {
+        args.push("--offline".to_string());
+    }
+    if flags.frozen {
+        args.push("--frozen".to_string());
+    }
     args
 }
 
@@ -350,6 +358,12 @@ fn args_for_workspace_build(
     }
     if flags.verbose {
         args.push("--verbose".to_string());
+    }
+    if flags.offline {
+        args.push("--offline".to_string());
+    }
+    if flags.frozen {
+        args.push("--frozen".to_string());
     }
     args
 }

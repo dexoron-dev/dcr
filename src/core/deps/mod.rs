@@ -23,8 +23,8 @@ pub mod register;
 use crate::core::build::builder::artifact::custom_artifact_file_name;
 use crate::core::build::resolve::get_string_with_profile_and_target;
 use crate::core::build_config::Config;
-use crate::core::deps::common::ResolvedDeps;
-use crate::core::deps::lock::{DepLock, write_lock};
+use crate::core::deps::common::{ResolveOptions, ResolvedDeps};
+use crate::core::deps::lock::{DepLock, read_lock, write_lock};
 use crate::utils::build::{resolve_pkg_config_flags, run_pkg_config};
 use std::path::Path;
 
@@ -45,6 +45,7 @@ fn dep_version(path: &Path) -> String {
 /// - `profile` / `target`: Active build profile and target, used for per-profile/target
 ///   `filename` / `extension` overrides.
 /// - `project_root`: Root used to resolve path deps and write `dcr.lock`.
+/// - `options`: Controls network access and whether the existing lockfile must be preserved.
 ///
 /// # Returns
 /// Aggregated include/lib/libs, or an error string on resolve/lock failure.
@@ -53,6 +54,7 @@ pub fn resolve_deps(
     profile: &str,
     target: Option<&str>,
     project_root: &Path,
+    options: ResolveOptions,
 ) -> Result<ResolvedDeps, String> {
     let mut resolved = ResolvedDeps::default();
     let project_name = config
@@ -68,6 +70,11 @@ pub fn resolve_deps(
 
     let deps_table = config.get("dependencies").and_then(|v| v.as_table());
     let mut lock_packages: Vec<DepLock> = Vec::new();
+    let locked_packages = if options.frozen {
+        Some(read_lock(project_root)?)
+    } else {
+        None
+    };
 
     if let Some(deps) = deps_table {
         // Process each dependency declaration in the TOML table
@@ -88,7 +95,10 @@ pub fn resolve_deps(
                     source: format!("pkg-config+{}", packages.join(",")),
                 });
             } else if register::is_registry_dep(value) {
-                let pkg_info = register::resolve_package_from_registry(name)?;
+                let pkg_info = register::resolve_package_from_registry_with_options(
+                    name,
+                    options.offline || options.frozen,
+                )?;
                 let dep_root = register::package_root_from_registry_info(&pkg_info)?;
 
                 resolved.include_dirs.push(
@@ -197,11 +207,26 @@ pub fn resolve_deps(
                     source: format!("path+{}", dep_root.display()),
                 });
             } else if let Some(git_info) = git_dep(value)? {
-                let dep_root = register::fetch_git_dependency(
+                let locked_commit = locked_packages.as_ref().and_then(|packages| {
+                    packages
+                        .iter()
+                        .find(|package| package.name == *name)
+                        .and_then(|package| {
+                            package.source.rsplit_once('#').map(|(_, commit)| commit)
+                        })
+                });
+                if options.frozen && locked_commit.is_none() {
+                    return Err(format!(
+                        "frozen mode: Git dependency `{name}` is missing from dcr.lock"
+                    ));
+                }
+                let dep_root = register::fetch_git_dependency_with_options(
                     git_info.url,
                     git_info.branch.as_deref(),
                     git_info.tag.as_deref(),
                     git_info.rev.as_deref(),
+                    options.offline || options.frozen,
+                    locked_commit,
                 )?;
                 let dcr_package_name = package_name(&dep_root);
                 let use_dcr_package = use_dcr_package(value, dcr_package_name.is_some(), name)?;
@@ -248,12 +273,26 @@ pub fn resolve_deps(
     }
 
     // Write the lock file with all resolved dependencies
-    write_lock(
-        project_root,
-        &project_name,
-        &project_version,
-        &lock_packages,
-    )?;
+    if options.frozen {
+        let locked = locked_packages.as_deref().unwrap_or_default();
+        if locked.len() != lock_packages.len()
+            || locked.iter().zip(&lock_packages).any(|(expected, actual)| {
+                expected.name != actual.name
+                    || expected.version != actual.version
+                    || expected.checksum != actual.checksum
+                    || expected.source != actual.source
+            })
+        {
+            return Err("frozen mode: dcr.lock does not match resolved dependencies".to_string());
+        }
+    } else {
+        write_lock(
+            project_root,
+            &project_name,
+            &project_version,
+            &lock_packages,
+        )?;
+    }
 
     Ok(resolved)
 }

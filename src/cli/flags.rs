@@ -33,6 +33,10 @@ pub struct BuildRunFlags {
     pub clean: bool,
     /// Enable verbose logging during the build or run.
     pub verbose: bool,
+    /// Do not access the network while resolving dependencies.
+    pub offline: bool,
+    /// Require the lockfile to match dependency resolution exactly.
+    pub frozen: bool,
     /// Print the final artifact path to the user.
     pub print_artifact_path: bool,
     /// Arguments forwarded to the binary after a `--` separator.
@@ -58,7 +62,7 @@ pub fn split_double_dash(args: &[String]) -> (&[String], &[String]) {
 
 /// Parses build/run flags from a list of CLI arguments.
 ///
-/// Recognizes boolean flags (`--force`, `--clean`, `--verbose`,
+/// Recognizes boolean flags (`--force`, `--clean`, `--verbose`, `--offline`, `--frozen`,
 /// `--print-artifact-path`), value flags (`--workspace`, `--target`), and
 /// profile names registered via [`flags`]. Arguments after `--` become
 /// [`BuildRunFlags::bin_args`].
@@ -77,6 +81,8 @@ pub fn parse_build_run_flags(args: &[String]) -> Result<BuildRunFlags, i32> {
     let mut force = false;
     let mut clean = false;
     let mut verbose = false;
+    let mut offline = false;
+    let mut frozen = false;
     let mut print_artifact_path = false;
     let mut iter = dcr_args.iter();
 
@@ -97,6 +103,14 @@ pub fn parse_build_run_flags(args: &[String]) -> Result<BuildRunFlags, i32> {
         }
         if candidate == "verbose" {
             verbose = true;
+            continue;
+        }
+        if candidate == "offline" {
+            offline = true;
+            continue;
+        }
+        if candidate == "frozen" {
+            frozen = true;
             continue;
         }
         if candidate == "print-artifact-path" {
@@ -141,6 +155,8 @@ pub fn parse_build_run_flags(args: &[String]) -> Result<BuildRunFlags, i32> {
         force,
         clean,
         verbose,
+        offline,
+        frozen,
         print_artifact_path,
         bin_args: bin_args_slice.to_vec(),
     })
@@ -179,5 +195,12 @@ mod tests {
         let flags = parse_build_run_flags(&s(&["--release", "--", "--test_help"])).unwrap();
         assert_eq!(flags.profile, "release");
         assert_eq!(flags.bin_args, s(&["--test_help"]));
+    }
+
+    #[test]
+    fn parse_reproducible_dependency_flags() {
+        let flags = parse_build_run_flags(&s(&["--offline", "--frozen"])).unwrap();
+        assert!(flags.offline);
+        assert!(flags.frozen);
     }
 }

@@ -153,8 +153,13 @@ fn run_testsuite(profile: &str) -> Result<i32, String> {
     let pkg_configs =
         get_list_with_profile_and_target(&config, "pkg_config", profile, Some(&lookup_target))?;
     let (mut cflags, mut ldflags) = resolve_pkg_config_flags(&pkg_configs, &cflags, &ldflags)?;
-    let deps =
-        crate::core::deps::resolve_deps(&config, profile, Some(&lookup_target), Path::new("."))?;
+    let deps = crate::core::deps::resolve_deps(
+        &config,
+        profile,
+        Some(&lookup_target),
+        Path::new("."),
+        crate::core::deps::common::ResolveOptions::default(),
+    )?;
     cflags.extend(deps.cflags);
     ldflags.extend(deps.ldflags);
     let mut includes = test_include_dirs(&config, profile);

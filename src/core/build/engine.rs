@@ -35,6 +35,7 @@ use crate::core::build::steps::{
     get_build_steps_with_profile, run_build_steps, verify_expectations,
 };
 use crate::core::build_config::Config;
+use crate::core::deps::common::ResolveOptions;
 use crate::core::deps::resolve_deps;
 use crate::core::workspace::parse_workspace;
 use crate::utils::build::{
@@ -115,6 +116,10 @@ pub fn run_build(
         req.force,
         req.verbose,
         req.workspace.as_deref(),
+        ResolveOptions {
+            offline: req.offline,
+            frozen: req.frozen,
+        },
         &req.cancel,
         rep,
     )
@@ -131,6 +136,7 @@ fn build_all(
     force: bool,
     verbose: bool,
     workspace: Option<&str>,
+    resolve_options: ResolveOptions,
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
 ) -> Result<f64, String> {
@@ -161,6 +167,7 @@ fn build_all(
                 force,
                 verbose,
                 Some(root),
+                resolve_options,
                 cancel,
                 &mut *rep,
             )?;
@@ -241,6 +248,7 @@ fn build_all(
                         force,
                         verbose,
                         Some(root),
+                        resolve_options,
                         cancel,
                         &mut *rep,
                     )?;
@@ -254,6 +262,7 @@ fn build_all(
                     force,
                     verbose,
                     Some(root),
+                    resolve_options,
                     cancel,
                     &mut *rep,
                 )?;
@@ -268,6 +277,7 @@ fn build_all(
                     force,
                     verbose,
                     None,
+                    resolve_options,
                     cancel,
                     &mut *rep,
                 )?;
@@ -282,6 +292,7 @@ fn build_all(
                 force,
                 verbose,
                 None,
+                resolve_options,
                 cancel,
                 &mut *rep,
             )?;
@@ -302,6 +313,7 @@ fn build_workspace(
     force: bool,
     verbose: bool,
     workspace_root: Option<&Path>,
+    resolve_options: ResolveOptions,
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
 ) -> Result<(), String> {
@@ -315,6 +327,7 @@ fn build_workspace(
             force,
             verbose,
             workspace_root,
+            resolve_options,
             cancel,
             &mut *rep,
         )?;
@@ -333,6 +346,7 @@ fn build_project_at(
     force: bool,
     verbose: bool,
     workspace_root: Option<&Path>,
+    resolve_options: ResolveOptions,
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
 ) -> Result<(), String> {
@@ -346,6 +360,7 @@ fn build_project_at(
         force,
         verbose,
         workspace_root,
+        resolve_options,
         cancel,
         rep,
         &mut dependency_stack,
@@ -363,6 +378,7 @@ fn build_project_at_with_stack(
     force: bool,
     verbose: bool,
     workspace_root: Option<&Path>,
+    resolve_options: ResolveOptions,
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
     dependency_stack: &mut Vec<PathBuf>,
@@ -388,6 +404,7 @@ fn build_project_at_with_stack(
         force,
         verbose,
         workspace_root,
+        resolve_options,
         cancel,
         rep,
         dependency_stack,
@@ -407,6 +424,7 @@ fn build_project_at_inner(
     force: bool,
     verbose: bool,
     workspace_root: Option<&Path>,
+    resolve_options: ResolveOptions,
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
     dependency_stack: &mut Vec<PathBuf>,
@@ -748,7 +766,13 @@ fn build_project_at_inner(
         }
     }
 
-    let mut resolved = resolve_deps(&config, profile, build_target, project_root)?;
+    let mut resolved = resolve_deps(
+        &config,
+        profile,
+        build_target,
+        project_root,
+        resolve_options,
+    )?;
     resolved.include_dirs.extend(ws_include_dirs);
     resolved.lib_dirs.extend(ws_lib_dirs);
     resolved.libs.extend(ws_libs);
@@ -783,6 +807,7 @@ fn build_project_at_inner(
             force,
             verbose,
             None,
+            resolve_options,
             cancel,
             &mut *rep,
             dependency_stack,
@@ -798,6 +823,7 @@ fn build_project_at_inner(
             build_target,
             &mut resolved,
             &mut transitive_roots,
+            resolve_options,
         )?;
     }
 
@@ -1034,6 +1060,7 @@ fn extend_transitive_link_deps(
     target: Option<&str>,
     consumer_deps: &mut crate::core::deps::common::ResolvedDeps,
     visited: &mut std::collections::HashSet<PathBuf>,
+    resolve_options: ResolveOptions,
 ) -> Result<(), String> {
     let root = package_root
         .canonicalize()
@@ -1043,7 +1070,7 @@ fn extend_transitive_link_deps(
     }
     let config =
         Config::open(&root.join("dcr.toml").to_string_lossy()).map_err(|err| err.to_string())?;
-    let deps = resolve_deps(&config, profile, target, &root)?;
+    let deps = resolve_deps(&config, profile, target, &root, resolve_options)?;
     consumer_deps.include_dirs.extend(deps.include_dirs);
     consumer_deps.lib_dirs.extend(deps.lib_dirs);
     consumer_deps.libs.extend(deps.libs);
@@ -1056,6 +1083,7 @@ fn extend_transitive_link_deps(
             target,
             consumer_deps,
             visited,
+            resolve_options,
         )?;
     }
     Ok(())

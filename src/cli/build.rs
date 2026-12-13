@@ -170,6 +170,8 @@ pub fn build(args: &[String]) -> i32 {
             .item("--force", "Force a full rebuild")
             .item("--clean", "Clean before building")
             .item("--verbose", "Print detailed build output")
+            .item("--offline", "Resolve dependencies without network access")
+            .item("--frozen", "Require dcr.lock and do not update it")
             .item("--workspace <name>", "Build a specific workspace member")
             .item(
                 "--print-artifact-path",
@@ -232,6 +234,8 @@ pub fn build(args: &[String]) -> i32 {
         target: flags.target.clone(),
         force: flags.force,
         verbose: flags.verbose,
+        offline: flags.offline,
+        frozen: flags.frozen,
         workspace: flags.workspace.clone(),
         cancel,
     };

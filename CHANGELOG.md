@@ -10,6 +10,9 @@
 - Приоритеты registry разрешаются детерминированно.
 - `dcr --output json setup` показывает активные пути и registry.
 - `dcr setup` и resolver используют одинаковые правила `DCR_HOME` и `XDG_CACHE_HOME`.
+- **Упаковка заголовков библиотек** — вложенная структура каталогов сохраняется при копировании в `target/include`; устаревшие заголовки от предыдущей раскладки удаляются.
+- **Интеграция с clangd** — `dcr gen compile-commands` добавляет исходные и упакованные каталоги заголовков DCR-зависимостей, включая path- и Git-зависимости.
+- **Воспроизводимые сборки** — `dcr build` и `dcr run` поддерживают `--offline` для работы только с локальными кэшами и `--frozen` для обязательной проверки `dcr.lock` без его перезаписи.
 
 ### EN
 
@@ -19,6 +22,9 @@
 - Registry priorities are resolved deterministically.
 - `dcr --output json setup` reports active paths and registries.
 - `dcr setup` and dependency resolution use the same `DCR_HOME` and `XDG_CACHE_HOME` rules.
+- **Library header packaging** — nested directory structure is preserved when copying headers to `target/include`, and stale headers from the previous layout are removed.
+- **clangd integration** — `dcr gen compile-commands` adds source and packaged header directories for DCR dependencies, including path and Git dependencies.
+- **Reproducible builds** — `dcr build` and `dcr run` support `--offline` for local-cache-only resolution and `--frozen` to require and verify `dcr.lock` without rewriting it.
 
 ## [v0.9.7] - 2026-12-11 "Надёжные зависимости и платформенные библиотеки / Reliable Dependencies & Platform Libraries"
 

@@ -8,3 +8,10 @@ pub struct ResolvedDeps {
     pub ldflags: Vec<String>,
     pub package_roots: Vec<String>,
 }
+
+/// Controls network access and lockfile updates during dependency resolution.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ResolveOptions {
+    pub offline: bool,
+    pub frozen: bool,
+}

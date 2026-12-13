@@ -98,13 +98,21 @@ fn registry_index_url(registry_url: &str) -> String {
     }
 }
 
-fn read_registry_index(registry_url: &str) -> Result<JsonValue, String> {
+fn read_registry_index(registry_url: &str, offline: bool) -> Result<JsonValue, String> {
     let url = registry_index_url(registry_url);
     let cache = registry_index_cache_path(registry_url);
     let content = if let Some(path) = url.strip_prefix("file://") {
         fs::read_to_string(registry_path_to_pathbuf(path))
             .map_err(|e| format!("failed to read registry index {url}: {e}"))?
     } else if url.starts_with("http://") || url.starts_with("https://") {
+        if offline {
+            return fs::read_to_string(&cache)
+                .map_err(|_| format!("offline mode: registry index is not cached for {url}"))
+                .and_then(|content| {
+                    serde_json::from_str(&content)
+                        .map_err(|e| format!("invalid cached registry index from {url}: {e}"))
+                });
+        }
         match ureq::get(&url)
             .set("User-Agent", "dcr-registry-client")
             .call()
@@ -112,10 +120,28 @@ fn read_registry_index(registry_url: &str) -> Result<JsonValue, String> {
             Ok(response) => response
                 .into_string()
                 .map_err(|e| format!("failed to read registry response {url}: {e}"))?,
+            Err(ureq::Error::Status(code, _response)) if cache.is_file() => {
+                fs::read_to_string(&cache).map_err(|e| {
+                    format!(
+                        "registry HTTP request for {url} returned status {code}, and cached index could not be read: {e}"
+                    )
+                })?
+            }
+            Err(ureq::Error::Status(code, _response)) => {
+                return Err(format!(
+                    "registry HTTP request for {url} returned status {code}"
+                ));
+            }
             Err(_error) if cache.is_file() => fs::read_to_string(&cache).map_err(|e| {
-                format!("registry request failed for {url}, and cache could not be read: {e}")
+                format!(
+                    "registry network request for {url} failed, and cached index could not be read: {e}"
+                )
             })?,
-            Err(error) => return Err(format!("registry request failed for {url}: {error}")),
+            Err(error) => {
+                return Err(format!(
+                    "registry network request for {url} failed: {error}"
+                ));
+            }
         }
     } else {
         return Err(format!("unsupported registry URL `{registry_url}`"));
@@ -222,28 +248,34 @@ pub(crate) fn git_cache_path(
         .join(key)
 }
 
-/// Fetches a git dependency into the DCR cache and returns its working tree.
-/// The URL and selected ref determine the cache key; an existing checkout is reused.
-pub fn fetch_git_dependency(
+/// Fetches a Git dependency while optionally restricting network access and ref selection.
+pub(crate) fn fetch_git_dependency_with_options(
     url: &str,
     branch: Option<&str>,
     tag: Option<&str>,
     rev: Option<&str>,
+    offline: bool,
+    locked_commit: Option<&str>,
 ) -> Result<PathBuf, String> {
     if !crate::utils::git::is_git_available() {
         return Err("git executable not found in PATH".to_string());
     }
     let root = git_cache_path(url, branch, tag, rev);
     if root.join(".git").is_dir() {
-        let status = Command::new("git")
-            .args(["fetch", "--all", "--tags", "--prune"])
-            .current_dir(&root)
-            .status()
-            .map_err(|e| format!("failed to execute git fetch: {e}"))?;
-        if !status.success() {
-            eprintln!("Warning: git fetch failed for {url}; using the cached checkout");
+        if !offline {
+            let status = Command::new("git")
+                .args(["fetch", "--all", "--tags", "--prune"])
+                .current_dir(&root)
+                .status()
+                .map_err(|e| format!("failed to execute git fetch: {e}"))?;
+            if !status.success() {
+                eprintln!("Warning: git fetch failed for {url}; using the cached checkout");
+            }
         }
-        return checkout_git_ref(&root, branch, tag, rev);
+        return checkout_git_ref(&root, branch, tag, locked_commit.or(rev));
+    }
+    if offline {
+        return Err(format!("offline mode: Git dependency is not cached: {url}"));
     }
     if root.exists() {
         return Err(format!(
@@ -345,15 +377,24 @@ fn checkout_git_ref(
 
 /// Looks up `name` in configured registry indexes or the `DCR_INDEX_PATH` override.
 ///
-/// Configured registries are sorted by priority, but the lookup currently always reads the
-/// same local index path (per-registry URLs are unused).
+/// Configured registries are sorted by descending priority. Each registry URL is
+/// queried in that order until the package is found; `DCR_INDEX_PATH` replaces
+/// the configured indexes with one explicit local index.
 ///
 /// # Parameters
 /// - `name`: Package name as in the index.
 ///
 /// # Returns
 /// Package JSON object, or an error if config/index is missing or the name is absent.
+/// Looks up a registry package while optionally restricting access to local caches.
 pub fn resolve_package_from_registry(name: &str) -> Result<JsonValue, String> {
+    resolve_package_from_registry_with_options(name, false)
+}
+
+pub(crate) fn resolve_package_from_registry_with_options(
+    name: &str,
+    offline: bool,
+) -> Result<JsonValue, String> {
     let config = get_registry_config().ok_or("No registry config found")?;
     let mut registries: Vec<(&String, &Registry)> = config.registry.iter().collect();
     registries.sort_by(|(left_name, left), (right_name, right)| {
@@ -380,7 +421,7 @@ pub fn resolve_package_from_registry(name: &str) -> Result<JsonValue, String> {
                     })
                 })
         } else {
-            read_registry_index(&registry.url)
+            read_registry_index(&registry.url, offline)
         };
         match index {
             Ok(index) => {
@@ -570,8 +611,52 @@ mod tests {
             r#"{"packages":[{"name":"from-file","version":"1.0.0","path":"/tmp/from-file"}]}"#,
         )
         .unwrap();
-        let value = read_registry_index(&format!("file://{}", index.display())).unwrap();
+        let value = read_registry_index(&format!("file://{}", index.display()), false).unwrap();
         assert_eq!(value["packages"][0]["name"].as_str(), Some("from-file"));
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn invalid_file_registry_index_reports_json_error() {
+        let root = std::env::temp_dir().join(format!(
+            "dcr_registry_invalid_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let index = root.join("index.json");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(&index, "{invalid json").unwrap();
+
+        let error = read_registry_index(&format!("file://{}", index.display()), false).unwrap_err();
+        assert!(error.starts_with("invalid registry index from file://"));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn http_registry_status_error_is_reported_separately() {
+        use std::io::Write;
+        use std::net::TcpListener;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .write_all(
+                    b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .unwrap();
+        });
+
+        let error = read_registry_index(&format!("http://{address}"), false).unwrap_err();
+        assert_eq!(
+            error,
+            format!("registry HTTP request for http://{address}/index.json returned status 503")
+        );
+        server.join().unwrap();
     }
 }
