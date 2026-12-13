@@ -309,6 +309,10 @@ fn path_dcr_dependency_is_built_before_consumer() {
         "custom dependency filename should be packaged as {lib_name}"
     );
     let canonical_dep = dep.canonicalize().unwrap();
+    let canonical_dep_string = canonical_dep.to_string_lossy();
+    let canonical_dep_string = canonical_dep_string
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&canonical_dep_string);
     let lock = std::fs::read_to_string(app.join("dcr.lock")).unwrap();
     let document: toml::Value = toml::from_str(&lock).unwrap();
     let source = document["package"]
@@ -318,7 +322,7 @@ fn path_dcr_dependency_is_built_before_consumer() {
         .find(|package| package["name"].as_str() == Some("renamed"))
         .and_then(|package| package["source"].as_str())
         .unwrap();
-    assert_eq!(source, format!("path+{}", canonical_dep.to_string_lossy()));
+    assert_eq!(source, format!("path+{canonical_dep_string}"));
 }
 
 #[test]
