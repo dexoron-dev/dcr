@@ -310,7 +310,15 @@ fn path_dcr_dependency_is_built_before_consumer() {
     );
     let canonical_dep = dep.canonicalize().unwrap();
     let lock = std::fs::read_to_string(app.join("dcr.lock")).unwrap();
-    assert!(lock.contains(&format!("source = \"path+{}\"", canonical_dep.display())));
+    let document: toml::Value = toml::from_str(&lock).unwrap();
+    let source = document["package"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|package| package["name"].as_str() == Some("renamed"))
+        .and_then(|package| package["source"].as_str())
+        .unwrap();
+    assert_eq!(source, format!("path+{}", canonical_dep.to_string_lossy()));
 }
 
 #[test]
