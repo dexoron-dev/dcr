@@ -26,6 +26,7 @@ use crate::core::build_config::Config;
 use crate::core::deps::common::{ResolveOptions, ResolvedDeps};
 use crate::core::deps::lock::{DepLock, read_lock, write_lock};
 use crate::utils::build::{resolve_pkg_config_flags, run_pkg_config};
+use crate::utils::fs::canonicalize_path;
 use std::path::Path;
 
 /// Returns the version string from a dependency's dcr.toml file, or an empty string if missing.
@@ -136,16 +137,22 @@ pub fn resolve_deps(
                     ),
                 });
             } else if let Some(path) = path_dep_path(value) {
-                let dep_root = project_root.join(path);
+                let dep_root = canonicalize_path(&project_root.join(path));
                 let dcr_package_name = package_name(&dep_root);
                 let use_dcr_package = use_dcr_package(value, dcr_package_name.is_some(), name)?;
                 if let Some(table) = value.as_table() {
                     if let Some(includes) = table.get("include").and_then(|v| v.as_array()) {
                         for inc in includes {
                             if let Some(inc_str) = inc.as_str() {
-                                resolved
-                                    .include_dirs
-                                    .push(dep_root.join(inc_str).to_string_lossy().to_string());
+                                let include_dir = dep_root.join(inc_str);
+                                if !use_dcr_package {
+                                    require_dependency_dir(name, "include", inc_str, &include_dir)?;
+                                }
+                                resolved.include_dirs.push(
+                                    canonicalize_path(&include_dir)
+                                        .to_string_lossy()
+                                        .to_string(),
+                                );
                             }
                         }
                     } else {
@@ -156,9 +163,13 @@ pub fn resolve_deps(
                     if let Some(lib_dirs) = table.get("lib").and_then(|v| v.as_array()) {
                         for lib_dir in lib_dirs {
                             if let Some(lib_dir_str) = lib_dir.as_str() {
-                                resolved
-                                    .lib_dirs
-                                    .push(dep_root.join(lib_dir_str).to_string_lossy().to_string());
+                                let lib_dir = dep_root.join(lib_dir_str);
+                                if !use_dcr_package {
+                                    require_dependency_dir(name, "lib", lib_dir_str, &lib_dir)?;
+                                }
+                                resolved.lib_dirs.push(
+                                    canonicalize_path(&lib_dir).to_string_lossy().to_string(),
+                                );
                             }
                         }
                     } else {
@@ -232,7 +243,16 @@ pub fn resolve_deps(
                 let use_dcr_package = use_dcr_package(value, dcr_package_name.is_some(), name)?;
                 let (has_include, has_lib, has_libs) = value
                     .as_table()
-                    .map(|table| push_explicit_layout(&mut resolved, &dep_root, table))
+                    .map(|table| {
+                        push_explicit_layout(
+                            &mut resolved,
+                            &dep_root,
+                            table,
+                            name,
+                            !use_dcr_package,
+                        )
+                    })
+                    .transpose()?
                     .unwrap_or((false, false, false));
                 if !has_include {
                     push_if_exists(&mut resolved.include_dirs, &dep_root.join("include"));
@@ -421,6 +441,23 @@ fn push_if_exists(paths: &mut Vec<String>, path: &Path) {
     }
 }
 
+/// Rejects an explicitly declared dependency directory before compiler invocation.
+fn require_dependency_dir(
+    dependency_name: &str,
+    field: &str,
+    declared_path: &str,
+    path: &Path,
+) -> Result<(), String> {
+    if path.is_dir() {
+        Ok(())
+    } else {
+        Err(format!(
+            "Path dependency `{dependency_name}` declares {field} directory `{declared_path}`, but it does not exist at {}",
+            path.display()
+        ))
+    }
+}
+
 /// Adds common library directory candidates to the list if they exist.
 fn push_default_lib_dirs(paths: &mut Vec<String>, dep_root: &Path) {
     for dir in ["lib", "lib64"] {
@@ -434,7 +471,9 @@ fn push_explicit_layout(
     resolved: &mut ResolvedDeps,
     dep_root: &Path,
     table: &toml::map::Map<String, toml::Value>,
-) -> (bool, bool, bool) {
+    dependency_name: &str,
+    validate_dirs: bool,
+) -> Result<(bool, bool, bool), String> {
     let mut has_include = false;
     let mut has_lib = false;
     let mut has_libs = false;
@@ -442,9 +481,15 @@ fn push_explicit_layout(
         has_include = true;
         for inc in includes {
             if let Some(path) = inc.as_str() {
-                resolved
-                    .include_dirs
-                    .push(dep_root.join(path).to_string_lossy().to_string());
+                let include_dir = dep_root.join(path);
+                if validate_dirs {
+                    require_dependency_dir(dependency_name, "include", path, &include_dir)?;
+                }
+                resolved.include_dirs.push(
+                    canonicalize_path(&include_dir)
+                        .to_string_lossy()
+                        .to_string(),
+                );
             }
         }
     }
@@ -452,9 +497,13 @@ fn push_explicit_layout(
         has_lib = true;
         for path in lib_dirs {
             if let Some(path) = path.as_str() {
+                let lib_dir = dep_root.join(path);
+                if validate_dirs {
+                    require_dependency_dir(dependency_name, "lib", path, &lib_dir)?;
+                }
                 resolved
                     .lib_dirs
-                    .push(dep_root.join(path).to_string_lossy().to_string());
+                    .push(canonicalize_path(&lib_dir).to_string_lossy().to_string());
             }
         }
     }
@@ -466,7 +515,7 @@ fn push_explicit_layout(
             }
         }
     }
-    (has_include, has_lib, has_libs)
+    Ok((has_include, has_lib, has_libs))
 }
 
 /// Reports whether a source without a DCR manifest fully describes its prebuilt layout.

@@ -181,6 +181,35 @@ fn path_prebuilt_dependency_without_manifest_links() {
 }
 
 #[test]
+fn path_prebuilt_dependency_reports_missing_declared_directory() {
+    let Some(compiler) = available_compiler() else {
+        eprintln!("no compiler found; skipping prebuilt path dependency validation test");
+        return;
+    };
+
+    let root = unique_sandbox_dir("path_prebuilt_missing_dir");
+    let dep = root.join("dep");
+    let app = root.join("app");
+    std::fs::create_dir_all(dep.join("lib")).unwrap();
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("dcr.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[build]\nlanguage = \"c\"\ncompiler = \"clang\"\nkind = \"bin\"\n\n[dependencies]\nprebuilt = { path = \"../dep\", include = [\"missing\"], lib = [\"lib\"], libs = [\"prebuilt\"] }\n",
+    )
+    .unwrap();
+    std::fs::write(app.join("src/main.c"), "int main(void) { return 0; }\n").unwrap();
+
+    let out = run_dcr_env(&["build"], &app, &[("DCR_COMPILER", compiler)]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("declares include directory `missing`")
+            && stderr.contains("does not exist"),
+        "unexpected missing-directory diagnostic: {stderr}"
+    );
+}
+
+#[test]
 fn pkg_config_dependency_resolves_system_library() {
     let Some(compiler) = available_compiler() else {
         eprintln!("no compiler found; skipping pkg-config dependency test");
@@ -279,6 +308,9 @@ fn path_dcr_dependency_is_built_before_consumer() {
         dep.join("target/lib").join(lib_name).is_file(),
         "custom dependency filename should be packaged as {lib_name}"
     );
+    let canonical_dep = dep.canonicalize().unwrap();
+    let lock = std::fs::read_to_string(app.join("dcr.lock")).unwrap();
+    assert!(lock.contains(&format!("source = \"path+{}\"", canonical_dep.display())));
 }
 
 #[test]
