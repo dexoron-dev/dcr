@@ -637,7 +637,7 @@ mod tests {
 
     #[test]
     fn http_registry_status_error_is_reported_separately() {
-        use std::io::Write;
+        use std::io::{Read, Write};
         use std::net::TcpListener;
         use std::thread;
 
@@ -645,11 +645,16 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
+            // Read the request before closing the socket. Windows may reset a
+            // connection when the peer closes while its request is unread.
+            let mut request = [0_u8; 1024];
+            let _ = stream.read(&mut request);
             stream
                 .write_all(
                     b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
                 )
                 .unwrap();
+            stream.flush().unwrap();
         });
 
         let error = read_registry_index(&format!("http://{address}"), false).unwrap_err();
