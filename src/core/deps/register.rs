@@ -18,10 +18,69 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use sha2::{Digest, Sha256};
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use toml::Value as TomlValue;
+
+const GIT_CACHE_LOCK_TIMEOUT: Duration = Duration::from_secs(30);
+
+struct GitCacheLock {
+    path: PathBuf,
+}
+
+impl GitCacheLock {
+    fn acquire(root: &Path) -> Result<Self, String> {
+        let parent = root
+            .parent()
+            .ok_or_else(|| format!("Git cache path has no parent: {}", root.display()))?;
+        fs::create_dir_all(parent).map_err(|error| {
+            format!(
+                "failed to create git cache directory {}: {error}",
+                parent.display()
+            )
+        })?;
+        let name = root
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("cache");
+        let path = parent.join(format!(".{name}.lock"));
+        let deadline = Instant::now() + GIT_CACHE_LOCK_TIMEOUT;
+
+        loop {
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut file) => {
+                    let _ = writeln!(file, "{}", std::process::id());
+                    return Ok(Self { path });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if Instant::now() >= deadline {
+                        return Err(format!(
+                            "timed out waiting for Git cache lock {}",
+                            path.display()
+                        ));
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
+                Err(error) => {
+                    return Err(format!(
+                        "failed to create Git cache lock {}: {error}",
+                        path.display()
+                    ));
+                }
+            }
+        }
+    }
+}
+
+impl Drop for GitCacheLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
 
 /// Represents a registry configuration entry with its URL and priority.
 #[derive(Debug, Serialize, Deserialize)]
@@ -261,6 +320,7 @@ pub(crate) fn fetch_git_dependency_with_options(
         return Err("git executable not found in PATH".to_string());
     }
     let root = git_cache_path(url, branch, tag, rev);
+    let _cache_lock = GitCacheLock::acquire(&root)?;
     if root.join(".git").is_dir() {
         if !offline {
             let status = Command::new("git")
@@ -286,13 +346,34 @@ pub(crate) fn fetch_git_dependency_with_options(
     if let Some(parent) = root.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("failed to create git cache: {e}"))?;
     }
+    let cache_name = root
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("cache");
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let temporary_root = root.with_file_name(format!(
+        ".{cache_name}.tmp.{}.{}",
+        std::process::id(),
+        timestamp
+    ));
     let status = Command::new("git")
         .args(["clone", "--", url])
-        .arg(&root)
+        .arg(&temporary_root)
         .status()
         .map_err(|e| format!("failed to execute git clone: {e}"))?;
     if !status.success() {
+        let _ = fs::remove_dir_all(&temporary_root);
         return Err(format!("git clone failed for {url}"));
+    }
+    if let Err(error) = fs::rename(&temporary_root, &root) {
+        let _ = fs::remove_dir_all(&temporary_root);
+        return Err(format!(
+            "failed to install Git cache for {url} at {}: {error}",
+            root.display()
+        ));
     }
     checkout_git_ref(&root, branch, tag, rev)
 }
@@ -592,6 +673,26 @@ mod tests {
             registry_index_url("https://registry.example.test/index.json"),
             "https://registry.example.test/index.json"
         );
+    }
+
+    #[test]
+    fn git_cache_lock_is_removed_after_release() {
+        let root = std::env::temp_dir().join(format!(
+            "dcr_git_lock_{}_{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let lock_path = root.parent().unwrap().join(format!(
+            ".{}.lock",
+            root.file_name().unwrap().to_string_lossy()
+        ));
+        let lock = GitCacheLock::acquire(&root).unwrap();
+        assert!(lock_path.is_file());
+        drop(lock);
+        assert!(!lock_path.exists());
     }
 
     #[test]

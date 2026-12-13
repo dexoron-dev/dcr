@@ -14,6 +14,7 @@
 - **Интеграция с clangd** — `dcr gen compile-commands` добавляет исходные и упакованные каталоги заголовков DCR-зависимостей, включая path- и Git-зависимости.
 - **Воспроизводимые сборки** — `dcr build` и `dcr run` поддерживают `--offline` для работы только с локальными кэшами и `--frozen` для обязательной проверки `dcr.lock` без его перезаписи.
 - **Path-зависимости** — пути в `dcr.lock` сохраняются в каноническом абсолютном виде, а явно объявленные `include` и `lib` каталоги проверяются до сборки prebuilt-зависимостей.
+- **Git-кэш** — новые checkout-операции выполняются во временном каталоге и устанавливаются атомарно; параллельные операции для одного кэша сериализуются lock-файлом.
 
 ### EN
 
@@ -27,6 +28,7 @@
 - **clangd integration** — `dcr gen compile-commands` adds source and packaged header directories for DCR dependencies, including path and Git dependencies.
 - **Reproducible builds** — `dcr build` and `dcr run` support `--offline` for local-cache-only resolution and `--frozen` to require and verify `dcr.lock` without rewriting it.
 - **Path dependencies** — `dcr.lock` records canonical absolute paths, and explicitly declared `include` and `lib` directories are validated before building prebuilt dependencies.
+- **Git cache** — new checkouts use a temporary directory and are installed atomically; concurrent operations for the same cache are serialized with a lock file.
 
 ## [v0.9.7] - 2026-12-11 "Надёжные зависимости и платформенные библиотеки / Reliable Dependencies & Platform Libraries"
 
