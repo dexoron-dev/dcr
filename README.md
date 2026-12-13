@@ -289,4 +289,5 @@ GPL-3.0 — see [LICENSE](LICENSE)<br/>
 DCR is a build tool, not a library. The GPL applies only to DCR's own source code, not to projects built with it.<br/>
 Made with ❤️ by [Dexoron](https://github.com/dexoron) and contributors.
 
+[![OpenRepos](https://img.shields.io/endpoint?url=https://openrepos.org/status/dcr.openrepos.org.json&style=flat-square)](https://dcr.openrepos.org/) [![Crowdin](https://badges.crowdin.net/dcr_site/localized.svg)](https://crowdin.com/project/dcr_site)
 </div>
