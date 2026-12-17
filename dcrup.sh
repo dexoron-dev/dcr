@@ -1,15 +1,33 @@
 #!/usr/bin/env bash
+# dcrup needs bash. `curl ... | sh` may start dash/ash, so re-run under bash.
+# This block must stay POSIX sh.
+if [ -z "${BASH_VERSION:-}" ]; then
+  if ! command -v bash >/dev/null 2>&1; then
+    echo "[error] dcrup needs bash (install bash and retry)" >&2
+    exit 1
+  fi
+  if [ -f "$0" ] && grep -q 'DCRUP_HOME' "$0" 2>/dev/null; then
+    exec bash "$0" "$@"
+  fi
+  _dcrup_tmp="$(mktemp "${TMPDIR:-/tmp}/dcrup.XXXXXX")" || exit 1
+  if ! curl -fsSL --proto '=https' --tlsv1.2 "${DCRUP_INSTALL_URL:-https://sh.dcr-tool.ru}" -o "$_dcrup_tmp"; then
+    rm -f "$_dcrup_tmp"
+    echo "[error] could not download dcrup to re-run it under bash" >&2
+    exit 1
+  fi
+  exec bash -c 'f=$1; shift; bash "$f" "$@"; r=$?; rm -f "$f"; exit $r' dcrup "$_dcrup_tmp" "$@"
+fi
 set -Eeuo pipefail
 
 DCRUP_HOME="${DCRUP_HOME:-$HOME/.dcr}"
 DCRUP_BIN="${DCRUP_BIN:-$DCRUP_HOME/bin}"
 DCRUP_TC="${DCRUP_HOME}/toolchains"
 DCRUP_META="${DCRUP_HOME}/meta"
-REPO_URL="${DCRUP_REPO:-https://github.com/dexoron/dcr}"
+REPO_URL="${DCRUP_REPO:-https://github.com/dexoron-dev/dcr}"
 DCRUP_INSTALL_URL="${DCRUP_INSTALL_URL:-https://sh.dcr-tool.ru}"
 DCRUP_MIRROR="${DCRUP_MIRROR:-auto}"
-API_LATEST="https://api.github.com/repos/dexoron/dcr/releases/latest"
-API_ALL="https://api.github.com/repos/dexoron/dcr/releases"
+API_LATEST="https://api.github.com/repos/dexoron-dev/dcr/releases/latest"
+API_ALL="https://api.github.com/repos/dexoron-dev/dcr/releases"
 FEATURES="${DCR_FEATURES:-archive}"
 
 RED='\033[0;31m'
@@ -18,9 +36,12 @@ YELLOW='\033[1;33m'
 CYAN='\033[0;36m'
 NC='\033[0m'
 
-log() { printf "${CYAN}[dcrup]${NC} %s\n" "$*"; }
-ok() { printf "${GREEN}[ok]${NC} %s\n" "$*"; }
-warn() { printf "${YELLOW}[warn]${NC} %s\n" "$*"; }
+DCRUP_QUIET="${DCRUP_QUIET:-0}"
+log() { [[ "$DCRUP_QUIET" == "1" ]] || printf "${CYAN}[dcrup]${NC} %s\n" "$*"; }
+ok() { [[ "$DCRUP_QUIET" == "1" ]] || printf "${GREEN}[ok]${NC} %s\n" "$*"; }
+# Warnings go to stderr: callers capture stdout with $(...), and a warning
+# must never become part of a tag, JSON body, or other captured value.
+warn() { printf "${YELLOW}[warn]${NC} %s\n" "$*" >&2; }
 die() {
   printf "${RED}[error]${NC} %s\n" "$*" >&2
   exit 1
@@ -31,7 +52,7 @@ usage() {
 dcrup — install and switch DCR versions
 
 Usage:
-  dcrup install <spec> [--build|--release] [--force] [--libc gnu|musl|auto] [--mirror auto|cf|gh|sf|ya]
+  dcrup install <spec> [--build|--release] [--force] [-q] [--libc gnu|musl|auto] [--mirror auto|cf|gh|sf|ya]
   dcrup default <spec>
   dcrup update
   dcrup list
@@ -58,10 +79,13 @@ Linux libc (prebuilt triple only):
   --libc musl   x86_64-unknown-linux-musl
   --libc auto   musl if host ldd/libc is musl, else gnu
 
+Windows (Git Bash / MSYS2 / Cygwin):
+  prebuilt assets and bin entries carry the .exe suffix; --libc is ignored.
+
 Mirrors (prebuilt download only):
   --mirror auto   try cf → gh → sf → ya, first successful download wins (default)
   --mirror cf     download from cdn-global.dcr-tool.ru
-  --mirror gh     download from github.com/dexoron/dcr
+  --mirror gh     download from github.com/dexoron-dev/dcr
   --mirror sf     download from sourceforge.net/projects/dcr-tool
   --mirror ya     download from cdn-ru.dcr-tool.ru
   DCRUP_MIRROR    env override (default: auto)
@@ -73,6 +97,8 @@ Env:
   DCRUP_REPO      git/GitHub repo URL
   DCRUP_LIBC      gnu|musl|auto (default: gnu)
   DCRUP_MIRROR    auto|cf|gh|sf|ya (default: auto)
+  DCRUP_VERSION   spec used when no spec is given (default: stable)
+  DCRUP_QUIET=1   only warnings and errors
 EOF
 }
 
@@ -160,8 +186,8 @@ detect_triple() {
   MINGW* | MSYS* | CYGWIN*)
     case "$arch" in
     x86_64 | amd64) echo "x86_64-pc-windows-gnu" ;;
-    aarch64 | arm64) echo "aarch64-pc-windows-gnullvm" ;;
-    i686 | i386) echo "i686-pc-windows-gnu" ;;
+    aarch64 | arm64) echo "aarch64-pc-windows-msvc" ;;
+    i686 | i386) echo "i686-pc-windows-msvc" ;;
     *) die "unsupported Windows arch under MSYS: $arch" ;;
     esac
     ;;
@@ -173,6 +199,20 @@ normalize_version() {
   local v="$1"
   v="${v#v}"
   printf '%s' "$v"
+}
+
+exe_suffix_for_triple() {
+  case "$1" in
+  *windows*) echo ".exe" ;;
+  *) echo "" ;;
+  esac
+}
+
+host_exe_suffix() {
+  case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*) echo ".exe" ;;
+  *) echo "" ;;
+  esac
 }
 
 parse_spec() {
@@ -205,6 +245,9 @@ parse_spec() {
     [[ -n "$SPEC_VERSION" ]] || die "invalid spec: $raw"
     ;;
   esac
+  if [[ -n "$SPEC_VERSION" ]] && ! [[ "$SPEC_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]; then
+    die "invalid version: $raw (expected e.g. 0.9.5)"
+  fi
 }
 
 toolchain_id() {
@@ -223,6 +266,37 @@ ensure_dirs() {
   mkdir -p "$DCRUP_TC" "$DCRUP_BIN" "$DCRUP_META"
 }
 
+# Returns the newest installed toolchain id for a floating channel.
+# Versions are compared numerically (0.10.0 > 0.9.5), night by mtime.
+latest_toolchain_for_channel() {
+  local channel="$1" d base best="" best_key="" key ver core major minor patch exe
+  exe="$(host_exe_suffix)"
+  if [[ "$channel" == "night" ]]; then
+    while IFS= read -r d; do
+      if [[ -n "$d" && -x "$d/dcr$exe" ]]; then
+        basename "$d"
+        return 0
+      fi
+    done < <(ls -1dt "$DCRUP_TC"/night-* 2>/dev/null || true)
+    return 0
+  fi
+  for d in "$DCRUP_TC/$channel"-*; do
+    [[ -d "$d" && -x "$d/dcr$exe" ]] || continue
+    base="$(basename "$d")"
+    ver="${base#"$channel"-}"
+    core="${ver%%-*}"
+    IFS=. read -r major minor patch <<<"$core"
+    [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ && "$patch" =~ ^[0-9]+$ ]] || continue
+    key="$(printf '%010d%010d%010d' "$major" "$minor" "$patch")"
+    if [[ -z "$best" || "$key" > "$best_key" ]]; then
+      best="$base"
+      best_key="$key"
+    fi
+  done
+  [[ -n "$best" ]] && printf '%s' "$best"
+  return 0
+}
+
 active_file() { echo "$DCRUP_META/active"; }
 
 read_active() {
@@ -236,14 +310,24 @@ write_active() {
 }
 
 link_default() {
-  local id="$1"
-  local src="$DCRUP_TC/$id/dcr"
+  local id="$1" exe link
+  exe="$(host_exe_suffix)"
+  local src="$DCRUP_TC/$id/dcr$exe"
   [[ -x "$src" ]] || die "toolchain not installed: $id"
   # Resolve the source so a relative DCRUP_HOME cannot create a broken link.
   src="$(cd "$(dirname "$src")" && pwd)/$(basename "$src")"
-  ln -sfn "$src" "$DCRUP_BIN/dcr"
+  link="$DCRUP_BIN/dcr$exe"
+  # Drop the other naming variant when switching between Unix and Windows bash.
+  if [[ "$exe" == ".exe" ]]; then
+    rm -f "$DCRUP_BIN/dcr"
+  else
+    rm -f "$DCRUP_BIN/dcr.exe"
+  fi
+  if ! ln -sfn "$src" "$link" 2>/dev/null; then
+    cp "$src" "$link"
+  fi
   write_active "$id"
-  ok "default → $id ($DCRUP_BIN/dcr)"
+  ok "default → $id ($link)"
 }
 
 fetch_json() {
@@ -251,8 +335,28 @@ fetch_json() {
   curl -fsSL "$1"
 }
 
+# One JSON field per line (works on compact and pretty JSON).
+json_lines() {
+  printf '%s' "$1" | tr ',{}' '\n\n\n' | sed 's/"[[:space:]]*:[[:space:]]*/":/'
+}
+
+# First tag_name (for a release list: the newest release).
 json_tag() {
-  printf '%s' "$1" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1
+  json_lines "$1" | sed -n 's/^[[:space:]]*"tag_name":"\([^"]*\)".*/\1/p' | head -n1
+}
+
+# SHA256 that GitHub publishes for an asset ("digest"), or empty.
+asset_digest() {
+  json_lines "$1" | awk -v want="\"name\":\"$2\"" '
+    index($0, want) { f = 1; next }
+    f && /"digest":"sha256:/ { sub(/.*sha256:/, ""); sub(/".*/, ""); print; exit }
+    f && /"browser_download_url"/ { exit }'
+}
+
+file_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | awk '{print $1}'
+  else echo ""; fi
 }
 
 set_mirror() {
@@ -266,7 +370,7 @@ mirror_url() {
   local mirror="$1" tag="$2" asset="$3"
   case "$mirror" in
   cf) printf 'https://cdn-global.dcr-tool.ru/%s/%s' "$tag" "$asset" ;;
-  gh) printf 'https://github.com/dexoron/dcr/releases/download/%s/%s' "$tag" "$asset" ;;
+  gh) printf 'https://github.com/dexoron-dev/dcr/releases/download/%s/%s' "$tag" "$asset" ;;
   sf) printf 'https://sourceforge.net/projects/dcr-tool/files/%s/%s/download' "$tag" "$asset" ;;
   ya) printf 'https://cdn-ru.dcr-tool.ru/%s/%s' "$tag" "$asset" ;;
   *) return 1 ;;
@@ -284,24 +388,30 @@ mirrors_to_try() {
 }
 
 download_from_mirrors() {
-  local tag="$1" asset="$2" dest="$3"
-  local tmp="$dest/dcr.download" m url size
+  local tag="$1" asset="$2" dest="$3" want_sha="${4:-}" binary="${5:-dcr}"
+  local tmp="$dest/dcr.download" m url size got
   USED_MIRROR=""
   for m in $(mirrors_to_try); do
     url="$(mirror_url "$m" "$tag" "$asset")"
     log "trying mirror $m …"
     rm -f "$tmp"
-    if curl -fL --retry 2 --retry-delay 1 --connect-timeout 10 --max-time 180 \
+    if curl -fsSL --retry 2 --retry-delay 1 --connect-timeout 10 --max-time 180 \
       -A "dcrup" "$url" -o "$tmp"; then
       size="$(wc -c <"$tmp" | tr -d ' ')"
-      if [[ "${size:-0}" -gt 100000 ]]; then
-        mv "$tmp" "$dest/dcr"
+      if LC_ALL=C head -c 512 "$tmp" | LC_ALL=C grep -aqiE '<(!doctype|html)'; then
+        warn "mirror $m returned an HTML page, not a binary"
+      elif [[ -n "$want_sha" && "$(file_sha256 "$tmp")" != "$want_sha" && -n "$(file_sha256 "$tmp")" ]]; then
+        got="$(file_sha256 "$tmp")"
+        warn "mirror $m: SHA256 mismatch (got $got)"
+      elif [[ "${size:-0}" -gt 100000 ]]; then
+        mv "$tmp" "$dest/$binary"
         USED_MIRROR="$m"
         return 0
+      else
+        warn "mirror $m returned a too-small file (${size:-0} bytes)"
       fi
-      warn "mirror $m returned a too-small file (${size:-0} bytes)"
     else
-      warn "mirror $m failed"
+      [[ "$DCRUP_QUIET" == "1" ]] || warn "mirror $m failed"
     fi
     rm -f "$tmp"
   done
@@ -312,24 +422,40 @@ latest_stable_json() {
   fetch_json "$API_LATEST"
 }
 
+# dev = the newest published release (GitHub lists newest first). An old
+# pre-release must never win over a newer stable release.
 latest_dev_json() {
-  need_cmd curl
-  local json result
-  json="$(fetch_json "$API_ALL")"
-  if command -v jq >/dev/null 2>&1; then
-    result="$(printf '%s' "$json" | jq -e -c '[.[] | select(.prerelease == true)][0]')" || true
-  elif command -v python3 >/dev/null 2>&1; then
-    result="$(printf '%s' "$json" | python3 -c '
-import sys, json
-rels = json.load(sys.stdin)
-pre = [r for r in rels if r.get("prerelease")]
-print(json.dumps(pre[0]) if pre else "", end="")
-')"
+  fetch_json "$API_ALL?per_page=10"
+}
+
+release_tag_candidates() {
+  if [[ "$SPEC_CHANNEL" == "dev" ]]; then
+    # Prefer the development tag; fall back to a stable tag for versions that
+    # never got a -dev release (keeps `VERSION@dev` usable).
+    printf '%s\n' "v${SPEC_VERSION}-dev" "v${SPEC_VERSION}"
   else
-    die "dev channel needs jq or python3 to parse GitHub API"
+    printf '%s\n' "v${SPEC_VERSION}"
   fi
-  [[ -n "$result" && "$result" != "null" ]] || die "no prerelease (dev) found"
-  printf '%s' "$result"
+}
+
+# Resolves a pinned tag from the git remote (no GitHub API required).
+# For VERSION@dev prefer vVERSION-dev, then fall back to vVERSION.
+pinned_git_tag() {
+  local tag first="" refs
+  while IFS= read -r tag; do
+    [[ -n "$first" ]] || first="$tag"
+    # Avoid `git ... | grep -q .`: with `pipefail` a SIGPIPE can make a
+    # matching tag look missing.
+    refs="$(git ls-remote --tags "$REPO_URL" "refs/tags/$tag" 2>/dev/null || true)"
+    if [[ -n "$refs" ]]; then
+      if [[ "$tag" != "$first" ]]; then
+        warn "tag $first not found; falling back to $tag"
+      fi
+      printf '%s' "$tag"
+      return 0
+    fi
+  done < <(release_tag_candidates)
+  printf '%s' "$first"
 }
 
 release_json_for_spec() {
@@ -339,40 +465,67 @@ release_json_for_spec() {
     dev) latest_dev_json ;;
     night) die "night has no GitHub release binary" ;;
     esac
-  else
-    fetch_json "https://api.github.com/repos/dexoron/dcr/releases/tags/v${SPEC_VERSION}"
+    return 0
   fi
+
+  local tag json first="" tried=""
+  while IFS= read -r tag; do
+    tried="${tried}${tried:+, }$tag"
+    if json="$(fetch_json "https://api.github.com/repos/dexoron-dev/dcr/releases/tags/$tag" 2>/dev/null)"; then
+      if [[ -n "$first" ]]; then
+        warn "release $first not found; falling back to $tag"
+      fi
+      printf '%s' "$json"
+      return 0
+    fi
+    [[ -n "$first" ]] || first="$tag"
+  done < <(release_tag_candidates)
+  die "release not found (tried: $tried; see $REPO_URL/releases)"
 }
 
 install_prebuilt() {
-  local triple asset tag version id dest mirror
+  local triple asset tag version id dest mirror exe created=0
   need_cmd curl
   triple="$(detect_triple)"
+  exe="$(exe_suffix_for_triple "$triple")"
   json="$(release_json_for_spec)"
   tag="$(json_tag "$json")"
   [[ -n "$tag" ]] || die "failed to parse release tag"
   version="$(normalize_version "$tag")"
-  asset="dcr-${triple}-${version}"
-  case "$triple" in
-  *windows*) asset="${asset}.exe" ;;
-  esac
+  asset="dcr-${triple}-${version}${exe}"
 
   id="$(toolchain_id "$version")"
   dest="$DCRUP_TC/$id"
-  if [[ -x "$dest/dcr" && "${FORCE:-0}" != "1" ]]; then
+  if [[ -x "$dest/dcr$exe" && "${FORCE:-0}" != "1" ]]; then
     ok "already installed: $id"
     link_default "$id"
     return 0
   fi
 
-  mkdir -p "$dest"
+  if [[ ! -x "$dest/dcr$exe" ]]; then
+    # A failed earlier download can leave an empty/partial directory. Clear it
+    # so `dcrup list/default/uninstall` never see a toolchain without a binary.
+    [[ -d "$dest" ]] && rm -rf "$dest"
+    mkdir -p "$dest"
+    created=1
+  fi
   log "downloading $asset (mirror=$DCRUP_MIRROR) …"
-  download_from_mirrors "$tag" "$asset" "$dest" ||
+  local sha
+  sha="$(asset_digest "$json" "$asset")"
+  [[ -n "$sha" ]] || warn "release has no published SHA256; checked by file type only"
+  if ! download_from_mirrors "$tag" "$asset" "$dest" "$sha" "dcr$exe"; then
+    [[ "$created" -eq 1 ]] && rm -rf "$dest"
     die "no mirror reachable for $asset (try: --mirror cf|gh|sf|ya)"
+  fi
   mirror="$USED_MIRROR"
   log "mirror → $mirror"
-  chmod +x "$dest/dcr"
+  chmod +x "$dest/dcr$exe"
+  if ! "$dest/dcr$exe" --version >/dev/null 2>&1; then
+    rm -rf "$dest"
+    die "downloaded dcr does not run on this system ($triple); try --libc musl or --build"
+  fi
   printf '%s\n' \
+    "sha256=${sha:-$(file_sha256 "$dest/dcr$exe")}" \
     "channel=$SPEC_CHANNEL" \
     "version=$version" \
     "tag=$tag" \
@@ -386,18 +539,20 @@ install_prebuilt() {
 }
 
 install_build() {
-  local tmp id dest sha version branch_or_tag
+  local tmp id dest sha version exe
   need_cmd git
   need_cmd cargo
 
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/dcrup.XXXXXX")"
-  cleanup_tmp() { rm -rf "$tmp"; }
+  # `tmp` is local; the EXIT trap can run after the function scope is gone.
+  cleanup_tmp() { if [[ -n "${tmp:-}" ]]; then rm -rf "$tmp"; fi; }
   trap cleanup_tmp EXIT
 
   if [[ "$SPEC_CHANNEL" == "night" ]]; then
     log "cloning $REPO_URL (branch dev) for night …"
     git clone --depth 1 --branch dev "$REPO_URL" "$tmp/src" 2>/dev/null ||
-      git clone --depth 1 "$REPO_URL" "$tmp/src"
+      git clone --depth 1 "$REPO_URL" "$tmp/src" ||
+      die "git clone of $REPO_URL failed"
     sha="$(git -C "$tmp/src" rev-parse --short HEAD)"
     version="night"
     id="$(toolchain_id "$sha")"
@@ -411,27 +566,33 @@ install_build() {
     log "cloning $REPO_URL @ $tag …"
     git clone --depth 1 --branch "$tag" "$REPO_URL" "$tmp/src" 2>/dev/null ||
       {
-        git clone --depth 1 "$REPO_URL" "$tmp/src"
-        git -C "$tmp/src" fetch --depth 1 origin "refs/tags/${tag}:refs/tags/${tag}"
-        git -C "$tmp/src" checkout "$tag"
-      }
+        git clone --depth 1 "$REPO_URL" "$tmp/src" &&
+          git -C "$tmp/src" fetch --depth 1 origin "refs/tags/${tag}:refs/tags/${tag}" &&
+          git -C "$tmp/src" checkout "$tag"
+      } ||
+      die "git clone of $tag failed"
     sha="$(git -C "$tmp/src" rev-parse --short HEAD)"
   else
     version="$SPEC_VERSION"
     id="$(toolchain_id)"
-    local tag="v${SPEC_VERSION}"
+    local tag
+    tag="$(pinned_git_tag)"
+    [[ -n "$tag" ]] || die "failed to resolve pinned tag"
+    version="$(normalize_version "$tag")"
     log "cloning $REPO_URL @ $tag …"
     git clone --depth 1 --branch "$tag" "$REPO_URL" "$tmp/src" 2>/dev/null ||
       {
-        git clone --depth 1 "$REPO_URL" "$tmp/src"
-        git -C "$tmp/src" fetch --depth 1 origin "refs/tags/${tag}:refs/tags/${tag}"
-        git -C "$tmp/src" checkout "$tag"
-      }
+        git clone --depth 1 "$REPO_URL" "$tmp/src" &&
+          git -C "$tmp/src" fetch --depth 1 origin "refs/tags/${tag}:refs/tags/${tag}" &&
+          git -C "$tmp/src" checkout "$tag"
+      } ||
+      die "git clone of $tag failed"
     sha="$(git -C "$tmp/src" rev-parse --short HEAD)"
   fi
 
+  exe="$(host_exe_suffix)"
   dest="$DCRUP_TC/$id"
-  if [[ -x "$dest/dcr" && "${FORCE:-0}" != "1" ]]; then
+  if [[ -x "$dest/dcr$exe" && "${FORCE:-0}" != "1" ]]; then
     ok "already installed: $id"
     link_default "$id"
     return 0
@@ -440,12 +601,15 @@ install_build() {
   log "building release (features: $FEATURES) …"
   (
     cd "$tmp/src"
-    # shellcheck disable=SC2086
-    cargo build --release --features $FEATURES
+    if [[ -n "$FEATURES" ]]; then
+      cargo build --release --features "$FEATURES"
+    else
+      cargo build --release
+    fi
   )
   mkdir -p "$dest"
-  cp "$tmp/src/target/release/dcr" "$dest/dcr"
-  chmod +x "$dest/dcr"
+  cp "$tmp/src/target/release/dcr$exe" "$dest/dcr$exe"
+  chmod +x "$dest/dcr$exe"
   printf '%s\n' "channel=$SPEC_CHANNEL" "version=$version" "git=$sha" "source=build" "features=$FEATURES" >"$dest/dcrup-meta"
   ok "installed build $id"
   link_default "$id"
@@ -489,6 +653,11 @@ cmd_install() {
       set_mirror "${1#--mirror=}"
       shift
       ;;
+    -q | --quiet)
+      DCRUP_QUIET=1
+      shift
+      ;;
+    -y | --yes) shift ;;
     -h | --help)
       usage
       exit 0
@@ -501,6 +670,7 @@ cmd_install() {
       ;;
     esac
   done
+  spec="${spec:-${DCRUP_VERSION:-stable}}"
   [[ -n "$spec" ]] || die "usage: dcrup install <spec> [--build|--release] [--force] [--libc gnu|musl|auto] [--mirror auto|cf|gh|sf|ya]"
   parse_spec "$spec"
   ensure_dirs
@@ -531,13 +701,22 @@ cmd_default() {
   [[ $# -eq 1 ]] || die "usage: dcrup default <spec>"
   parse_spec "$1"
   ensure_dirs
-  local id
+  local id exe alt
+  exe="$(host_exe_suffix)"
   if [[ "$SPEC_CHANNEL" == "night" || "$SPEC_FLOATING" -eq 1 ]]; then
-    id="$(ls -1 "$DCRUP_TC" 2>/dev/null | grep -E "^${SPEC_CHANNEL}-" | sort | tail -n1 || true)"
+    id="$(latest_toolchain_for_channel "$SPEC_CHANNEL")"
     [[ -n "$id" ]] || die "no installed toolchain for channel $SPEC_CHANNEL (run: dcrup install $SPEC_CHANNEL)"
   else
     id="$(toolchain_id)"
-    [[ -d "$DCRUP_TC/$id" ]] || die "not installed: $id (run: dcrup install $1)"
+    if [[ ! -x "$DCRUP_TC/$id/dcr$exe" ]]; then
+      # `dcrup install stable` stores the same version as stable-<version>;
+      # let a plain `dcrup default <version>` find that floating install.
+      alt="${SPEC_CHANNEL}-${SPEC_VERSION}"
+      if [[ -x "$DCRUP_TC/$alt/dcr$exe" ]]; then
+        id="$alt"
+      fi
+    fi
+    [[ -x "$DCRUP_TC/$id/dcr$exe" ]] || die "not installed: $id (run: dcrup install $1)"
   fi
   link_default "$id"
 }
@@ -574,9 +753,11 @@ cmd_list() {
     warn "no toolchains installed"
     return 0
   fi
-  local d base
+  local d base exe count=0
+  exe="$(host_exe_suffix)"
   for d in "$DCRUP_TC"/*; do
-    [[ -d "$d" ]] || continue
+    [[ -d "$d" && -x "$d/dcr$exe" ]] || continue
+    count=$((count + 1))
     base="$(basename "$d")"
     if [[ "$base" == "$active" ]]; then
       printf ' * %s\n' "$base"
@@ -584,12 +765,14 @@ cmd_list() {
       printf '   %s\n' "$base"
     fi
   done
+  [[ "$count" -gt 0 ]] || warn "no toolchains installed"
 }
 
 cmd_show() {
   ensure_dirs
-  local active
+  local active exe
   active="$(read_active)"
+  exe="$(host_exe_suffix)"
   echo "DCRUP_HOME=$DCRUP_HOME"
   echo "DCRUP_BIN=$DCRUP_BIN"
   echo "active=${active:-none}"
@@ -597,15 +780,17 @@ cmd_show() {
     echo "--- meta ---"
     cat "$DCRUP_TC/$active/dcrup-meta"
   fi
-  if [[ -x "$DCRUP_BIN/dcr" ]]; then
+  if [[ -x "$DCRUP_BIN/dcr$exe" ]]; then
     echo "--- dcr --version ---"
-    "$DCRUP_BIN/dcr" --version 2>/dev/null || true
+    "$DCRUP_BIN/dcr$exe" --version 2>/dev/null || true
   fi
 }
 
 cmd_which() {
-  if [[ -L "$DCRUP_BIN/dcr" || -e "$DCRUP_BIN/dcr" ]]; then
-    readlink -f "$DCRUP_BIN/dcr" 2>/dev/null || readlink "$DCRUP_BIN/dcr" 2>/dev/null || echo "$DCRUP_BIN/dcr"
+  local exe
+  exe="$(host_exe_suffix)"
+  if [[ -L "$DCRUP_BIN/dcr$exe" || -e "$DCRUP_BIN/dcr$exe" ]]; then
+    readlink -f "$DCRUP_BIN/dcr$exe" 2>/dev/null || readlink "$DCRUP_BIN/dcr$exe" 2>/dev/null || echo "$DCRUP_BIN/dcr$exe"
   else
     die "dcr not linked (run: dcrup install stable)"
   fi
@@ -615,34 +800,52 @@ cmd_uninstall() {
   ensure_dirs
   if [[ "${1:-}" == "--all" ]]; then
     rm -rf "$DCRUP_TC"
-    rm -f "$DCRUP_BIN/dcr" "$(active_file)"
+    rm -f "$DCRUP_BIN/dcr" "$DCRUP_BIN/dcr.exe" "$(active_file)"
     ok "removed all toolchains"
     return 0
   fi
   [[ $# -eq 1 ]] || die "usage: dcrup uninstall <spec>|--all"
   parse_spec "$1"
-  local id
+  local id exe alt next="" d
+  exe="$(host_exe_suffix)"
   if [[ "$SPEC_FLOATING" -eq 1 || "$SPEC_CHANNEL" == "night" ]]; then
-    id="$(ls -1 "$DCRUP_TC" 2>/dev/null | grep -E "^${SPEC_CHANNEL}-" | sort | tail -n1 || true)"
+    id="$(latest_toolchain_for_channel "$SPEC_CHANNEL")"
   else
     id="$(toolchain_id)"
+    if [[ ! -x "$DCRUP_TC/$id/dcr$exe" ]]; then
+      alt="${SPEC_CHANNEL}-${SPEC_VERSION}"
+      if [[ -x "$DCRUP_TC/$alt/dcr$exe" ]]; then
+        id="$alt"
+      fi
+    fi
   fi
-  [[ -n "$id" && -d "$DCRUP_TC/$id" ]] || die "not installed: $1"
+  [[ -n "$id" && -x "$DCRUP_TC/$id/dcr$exe" ]] || die "not installed: $1"
   rm -rf "$DCRUP_TC/$id"
   if [[ "$(read_active)" == "$id" ]]; then
-    rm -f "$DCRUP_BIN/dcr" "$(active_file)"
-    warn "removed active toolchain; run: dcrup install stable"
+    while IFS= read -r d; do
+      if [[ -d "$d" && -x "$d/dcr$exe" ]]; then
+        next="$(basename "$d")"
+        break
+      fi
+    done < <(ls -1dt "$DCRUP_TC"/* 2>/dev/null || true)
+    if [[ -n "$next" ]]; then
+      link_default "$next"
+    else
+      rm -f "$DCRUP_BIN/dcr" "$DCRUP_BIN/dcr.exe" "$(active_file)"
+      warn "removed active toolchain; run: dcrup install stable"
+    fi
   fi
   ok "removed $id"
 }
 
 check_path() {
+  local dir="${1:-$DCRUP_BIN}"
   case ":$PATH:" in
-  *":$DCRUP_BIN:"*) ;;
+  *":$dir:"*) ;;
   *)
-    warn "$DCRUP_BIN is not in PATH"
+    warn "$dir is not in PATH"
     echo "Add to ~/.bashrc / ~/.zshrc / ~/.profile:"
-    echo "  export PATH=\"$DCRUP_BIN:\$PATH\""
+    echo "  export PATH=\"$dir:\$PATH\""
     ;;
   esac
 }
@@ -652,6 +855,7 @@ cmd_self_install() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
     --to)
+      [[ $# -ge 2 ]] || die "--to needs a directory"
       dest="$2"
       shift 2
       ;;
@@ -660,7 +864,7 @@ cmd_self_install() {
   done
   ensure_dirs
   mkdir -p "$dest"
-  local self
+  local self target
   self="$(readlink -f "$0" 2>/dev/null || realpath "$0" 2>/dev/null || true)"
   if [[ -z "$self" || ! -f "$self" ]]; then
     # When invoked as `curl ... | sh`, the shell has no script file to copy.
@@ -673,10 +877,16 @@ cmd_self_install() {
     }
     trap 'rm -f "$self"' EXIT
   fi
-  cp "$self" "$dest/dcrup"
-  chmod +x "$dest/dcrup"
-  ok "dcrup installed to $dest/dcrup"
-  check_path
+  target="$dest/dcrup"
+  if [[ -e "$target" && "$self" -ef "$target" ]]; then
+    ok "dcrup is already installed at $target"
+    check_path "$dest"
+    return 0
+  fi
+  cp "$self" "$target"
+  chmod +x "$target"
+  ok "dcrup installed to $target"
+  check_path "$dest"
   echo "Then: dcrup install stable"
 }
 
@@ -684,7 +894,10 @@ main() {
   local cmd="${1:-}"
   shift || true
   case "$cmd" in
-  "" | -h | --help | help) usage ;;
+  "")
+    if [[ -f "$0" ]] && grep -q 'DCRUP_HOME' "$0" 2>/dev/null; then usage; else cmd_install; cmd_self_install; fi
+    ;;
+  -h | --help | help) usage ;;
   install) cmd_install "$@" ;;
   default) cmd_default "$@" ;;
   update) cmd_update "$@" ;;

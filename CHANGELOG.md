@@ -1,5 +1,149 @@
 # Changelog
 
+## [v0.9.8] - 2026-12-11 "Registry resolution and shared cache paths"
+
+### RU
+
+**Исправлено:**
+
+- Registry URL теперь загружает `index.json`, а индексы кэшируются отдельно по registry.
+- Приоритеты registry разрешаются детерминированно.
+- `dcr --output json setup` показывает активные пути и registry.
+- `dcr setup` и resolver используют одинаковые правила `DCR_HOME` и `XDG_CACHE_HOME`.
+- **Упаковка заголовков библиотек** — вложенная структура каталогов сохраняется при копировании в `target/include`; устаревшие заголовки от предыдущей раскладки удаляются.
+- **Интеграция с clangd** — `dcr gen compile-commands` добавляет исходные и упакованные каталоги заголовков DCR-зависимостей, включая path- и Git-зависимости.
+- **Воспроизводимые сборки** — `dcr build` и `dcr run` поддерживают `--offline` для работы только с локальными кэшами и `--frozen` для обязательной проверки `dcr.lock` без его перезаписи.
+- **Path-зависимости** — пути в `dcr.lock` сохраняются в каноническом абсолютном виде, а явно объявленные `include` и `lib` каталоги проверяются до сборки prebuilt-зависимостей.
+- **Git-кэш** — новые checkout-операции выполняются во временном каталоге и устанавливаются атомарно; параллельные операции для одного кэша сериализуются lock-файлом.
+
+### EN
+
+**Fixed:**
+
+- Registry URLs now load `index.json`, with indexes cached per registry.
+- Registry priorities are resolved deterministically.
+- `dcr --output json setup` reports active paths and registries.
+- `dcr setup` and dependency resolution use the same `DCR_HOME` and `XDG_CACHE_HOME` rules.
+- **Library header packaging** — nested directory structure is preserved when copying headers to `target/include`, and stale headers from the previous layout are removed.
+- **clangd integration** — `dcr gen compile-commands` adds source and packaged header directories for DCR dependencies, including path and Git dependencies.
+- **Reproducible builds** — `dcr build` and `dcr run` support `--offline` for local-cache-only resolution and `--frozen` to require and verify `dcr.lock` without rewriting it.
+- **Path dependencies** — `dcr.lock` records canonical absolute paths, and explicitly declared `include` and `lib` directories are validated before building prebuilt dependencies.
+- **Git cache** — new checkouts use a temporary directory and are installed atomically; concurrent operations for the same cache are serialized with a lock file.
+
+## [v0.9.7] - 2026-12-11 "Надёжные зависимости и платформенные библиотеки / Reliable Dependencies & Platform Libraries"
+
+### RU
+
+**Добавлено:**
+
+- **Надёжные Git-зависимости** — кэшированные ветки обновляются из `origin`, а выбранный `branch`, `tag` или `rev` записывается в `dcr.lock` вместе с commit.
+- **Кэш зависимостей** — добавлены `DCR_HOME` и `XDG_CACHE_HOME`.
+- **Диагностика prebuilt-зависимостей** — ошибки перечисляют отсутствующие `include`, `lib` и `libs`.
+- **Платформенные имена библиотек** — `build.filename = "sct"` и `build.filename = "libsct"` получают расширение платформы без двойного `lib`.
+- **Регрессионные тесты** — добавлены проверки stale Git-кэша, конфликтующих refs и имён библиотечных артефактов.
+- **AI-агенты** — добавлен `docs/ai-agent.md` с устойчивым workflow, правилами зависимостей и контрактом для будущего MCP-сервера.
+- **Registry resolution** — registry URLs теперь реально загружают `index.json`, индексы кэшируются отдельно, приоритеты разрешаются детерминированно, а `dcr --output json setup` показывает активные пути и registry.
+
+### EN
+
+**Added:**
+
+- **Reliable Git dependencies** — cached branches refresh from `origin`, and the selected `branch`, `tag`, or `rev` is recorded in `dcr.lock` with the commit.
+- **Dependency cache configuration** — added `DCR_HOME` and `XDG_CACHE_HOME`.
+- **Prebuilt dependency diagnostics** — errors list missing `include`, `lib`, and `libs` fields.
+- **Platform library names** — `build.filename = "sct"` and `build.filename = "libsct"` receive the platform extension without a duplicate `lib` prefix.
+- **Regression coverage** — added tests for stale Git caches, conflicting refs, and library artifact names.
+- **AI agents** — added `docs/ai-agent.md` with a stable workflow, dependency rules, and a contract for a future MCP server.
+- **Registry resolution** — registry URLs now load `index.json`, indexes are cached per registry, priorities are deterministic, and `dcr --output json setup` reports active paths and registries.
+
+## [v0.9.6] - 2026-11-15 "Исправления dcrup и имён библиотечных артефактов / dcrup & Library Artifact Fixes"
+
+### RU
+
+**Добавлено:**
+
+- **Имена библиотечных артефактов** — `build.filename` и `build.extension` теперь работают для `staticlib` и `sharedlib`: `filename = "sct"` даёт `libsct.a` (`libsct.lib` на Windows), а явный `extension` полностью задаёт имя.
+- **Линковка библиотек с нестандартным именем** — зависимости, чей артефакт нельзя выразить как `-l<name>` (`libfoo.a` / `foo.lib`), передаются линкеру точным путём, включая библиотеки-члены workspace.
+- **Короткие имена ОС в секциях** — `[build.windows]`, `[build.linux.debug]` и подобные работают как алиасы полного триплета; при конфликте побеждает полный триплет.
+- **`dcr --update`** — ожидает ассеты `dcr-<triple>-<version>[.exe]`, как их публикует релизный workflow, сохраняя поддержку старых имён без версии.
+- **dcrup и Windows** — bash-установщик понимает Git Bash/MSYS2/Cygwin: ассеты и бинарники с `.exe`, `list`/`show`/`which`/`default`/`uninstall` учитывают суффикс.
+
+**Исправлено:**
+
+- **`dcr run`** — запускает артефакт, разрешённый по `filename`/`extension`, профилю и target, а не только `target/<profile>/<package>`.
+- **`dcr test`** — линкует библиотеку проекта точным путём при нестандартном имени и использует target-aware `cflags`/`ldflags`/`pkg_config`.
+- **`dcrup install VERSION@dev`** — при отсутствии `-dev`-тега откатывается на `vVERSION`; `--build` резолвит тег через git и не требует GitHub API.
+- **`dcrup default` / `dcrup uninstall`** — находят плавающую установку `stable-<version>`, а для каналов выбирают последнюю версию численно (`0.10.0` > `0.9.5`; night — по времени изменения).
+- **Неудачные установки** — больше не оставляют пустых toolchain-каталогов; `dcrup list` не показывает версии без бинарника.
+- **`dcrup uninstall` активной версии** — переключает default на одну из оставшихся, а не оставляет `dcr` без ссылки.
+- **`dcrup self-install`** — безопасен при повторном запуске, проверяет `--to` и PATH каталога установки.
+- **`--no-modify-path`** — не меняет PATH даже в текущей сессии, как и описано в документации.
+- **`--quiet`** — предупреждения уходят в stderr и не попадают в захватываемые значения; ошибки `cargo`/`git` всё равно видны.
+- **Документация** — обновлены installation, self-update, environment variables, `dcr.toml` и build profiles.
+
+**Изменено:**
+
+- Примеры `examples/*` больше не подмодули: это локальные каталоги, добавленные в `.gitignore`.
+
+### EN
+
+**Added:**
+
+- **Library artifact names** — `build.filename` and `build.extension` now apply to `staticlib` and `sharedlib`: `filename = "sct"` yields `libsct.a` (`libsct.lib` on Windows), while an explicit `extension` controls the name exactly.
+- **Linking non-conventional library names** — dependencies whose artifact cannot be expressed as `-l<name>` (`libfoo.a` / `foo.lib`) are passed to the linker by exact path, including libraries built as workspace members.
+- **Short OS names in sections** — `[build.windows]`, `[build.linux.debug]`, and similar work as aliases for the full target triple; the full triple wins on conflicts.
+- **`dcr --update`** — expects `dcr-<triple>-<version>[.exe]` assets as published by the release workflow, while still accepting the older unversioned names.
+- **dcrup on Windows** — the bash installer supports Git Bash/MSYS2/Cygwin: `.exe` assets and binaries, with `list`/`show`/`which`/`default`/`uninstall` honouring the suffix.
+
+**Fixed:**
+
+- **`dcr run`** — executes the artifact resolved from `filename`/`extension`, profile, and target instead of always `target/<profile>/<package>`.
+- **`dcr test`** — links the project library by exact path for non-conventional names and uses target-aware `cflags`/`ldflags`/`pkg_config`.
+- **`dcrup install VERSION@dev`** — falls back to `vVERSION` when no `-dev` tag exists; `--build` resolves the tag through git and needs no GitHub API.
+- **`dcrup default` / `dcrup uninstall`** — find a floating `stable-<version>` install, and pick the newest version numerically for channels (`0.10.0` > `0.9.5`; night by modification time).
+- **Failed installs** — no longer leave an empty toolchain directory behind; `dcrup list` skips versions without a binary.
+- **`dcrup uninstall` of the active version** — switches the default to one of the remaining toolchains instead of leaving `dcr` unlinked.
+- **`dcrup self-install`** — safe to re-run and validates `--to` and the install directory's PATH entry.
+- **`--no-modify-path`** — no longer edits PATH even for the current session, matching the documentation.
+- **`--quiet`** — warnings go to stderr and cannot leak into captured values, while `cargo`/`git` errors are still shown.
+- **Documentation** — installation, self-update, environment variables, `dcr.toml`, and build profiles updated.
+
+**Changed:**
+
+- `examples/*` are no longer submodules: they are local checkouts ignored via `.gitignore`.
+
+## [v0.9.5] - 2026-10-21 "Структурированный вывод CLI / Structured CLI Output"
+
+### RU
+
+**Добавлено:**
+
+- Человекочитаемый, plain- и JSON-режимы вывода в стиле Cargo с общими хелперами вывода.
+- Явная обработка `--color auto|always|never`, `NO_COLOR`, `--quiet` и `--verbose`.
+- Структурированные события жизненного цикла сборки и JSON-диагностика компилятора.
+- Сценарии CLI output sandbox для help, жизненного цикла, диагностики, ошибок и broken pipe.
+
+**Исправлено:**
+
+- Единообразная маршрутизация stdout/stderr и обработка цветов во всех основных командах.
+- Глобальный парсер опций теперь останавливается на subcommand и сохраняет аргументы после `--`.
+- Перенаправленный вывод подпроцессов теперь захватывается конкурентно в output lab.
+
+### EN
+
+**Added:**
+
+- Cargo-like human, plain, and JSON output modes with shared output helpers.
+- Explicit `--color auto|always|never`, `NO_COLOR`, `--quiet`, and `--verbose` handling.
+- Structured build lifecycle events and JSON compiler diagnostics.
+- CLI output sandbox scenarios for help, lifecycle, diagnostics, errors, and broken pipes.
+
+**Fixed:**
+
+- Consistent stdout/stderr routing and color handling across the main commands.
+- Global option parsing now stops at the subcommand and preserves arguments after `--`.
+- Redirected subprocess output is captured concurrently in the output lab.
+
 ## [v0.9.1] - 2026-09-13 "Системные pkg-config-зависимости / System pkg-config Dependencies"
 
 ### RU

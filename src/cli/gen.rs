@@ -19,27 +19,31 @@ use crate::prelude::*;
 
 use crate::core::build::builder::BuildContext;
 use crate::core::build::builder::artifact::{absolute_artifact_path, resolve_artifact_path};
-use crate::core::build::builder::collect_sources;
+use crate::core::build::builder::{builder_for, collect_sources};
 use crate::core::build::common;
+use crate::core::build::resolve::{
+    get_bool_with_profile_and_target, get_list_with_profile_and_target,
+    get_string_with_profile_and_target, resolve_cflags,
+};
 use crate::core::build_config::Config;
+use crate::core::deps::register::git_cache_path;
 use crate::core::workspace::parse_workspace;
 use crate::utils::build::{
-    get_bool_with_profile, get_config_opt, get_config_str, get_language_with_profile_or_default,
-    get_list_with_profile, get_string_with_profile, normalize_kind, normalize_platform,
-    resolve_artifact_target_dir, resolve_compiler, resolve_pkg_config_flags_lossy,
+    PkgConfigOptions, default_target_triple, get_bool_with_profile, get_config_opt, get_config_str,
+    get_language_with_profile_or_default, get_string_with_profile, normalize_kind,
+    normalize_platform, primary_language, resolve_artifact_target_dir, resolve_compiler,
+    resolve_pkg_config,
 };
-use crate::utils::cli_styles::{HELP_EXAMPLES_ST, HELP_SECTION_TITLE_ST};
 use crate::utils::fs::{
     absolute_join, atomic_write, canonicalize_path, ensure_dcr_dir, find_project_root,
 };
-use crate::utils::log::sprintln;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Path-dep include/lib/libs metadata for `dcr gen` (project may not be built yet).
+/// Local and cached Git dependency include/lib/libs metadata for `dcr gen` (project may not be built yet).
 ///
-/// Explicit include/lib lists may point at missing paths; default `include`/`lib`
-/// candidates are added only when those directories exist.
+/// Git paths can be emitted before the first checkout.
+#[derive(Default)]
 struct GenDeps {
     include_dirs: Vec<String>,
     lib_dirs: Vec<String>,
@@ -50,32 +54,15 @@ struct GenDeps {
 
 /// Collects dependency metadata from `dcr.toml` for code generation.
 ///
-/// Resolves path layouts and pkg-config flags while skipping system deps. Falls back to common include/lib
-/// directory names only when those directories exist.
-fn resolve_deps_for_gen(config: &Config, profile: &str, project_root: &Path) -> GenDeps {
-    let deps_val = match config.get("dependencies") {
-        Some(v) => v,
-        None => {
-            return GenDeps {
-                include_dirs: vec![],
-                lib_dirs: vec![],
-                libs: vec![],
-                cflags: vec![],
-                ldflags: vec![],
-            };
-        }
-    };
-    let deps_table = match deps_val.as_table() {
-        Some(t) => t,
-        None => {
-            return GenDeps {
-                include_dirs: vec![],
-                lib_dirs: vec![],
-                libs: vec![],
-                cflags: vec![],
-                ldflags: vec![],
-            };
-        }
+/// Resolves path and Git layouts and pkg-config flags while skipping system deps.
+fn resolve_deps_for_gen(
+    config: &Config,
+    profile: &str,
+    project_root: &Path,
+    pkg_config_static: bool,
+) -> Result<GenDeps, String> {
+    let Some(deps_table) = config.get("dependencies").and_then(|v| v.as_table()) else {
+        return Ok(GenDeps::default());
     };
 
     let mut include_dirs = Vec::new();
@@ -89,44 +76,35 @@ fn resolve_deps_for_gen(config: &Config, profile: &str, project_root: &Path) -> 
             Some(t) => t,
             None => continue,
         };
-        let pkg_names = tbl
-            .get("pkg-config")
-            .or_else(|| tbl.get("pkg_config"))
-            .map(|raw| {
-                raw.as_str()
-                    .map(|s| vec![s.to_string()])
-                    .or_else(|| {
-                        raw.as_array().map(|a| {
-                            a.iter()
-                                .filter_map(|v| v.as_str().map(str::to_string))
-                                .collect()
-                        })
-                    })
-                    .unwrap_or_default()
-            })
-            .unwrap_or_default();
-        if !pkg_names.is_empty() {
-            let (flags, link_flags) =
-                crate::utils::build::resolve_pkg_config_flags_lossy(&pkg_names, &[], &[]);
-            cflags.extend(flags);
-            ldflags.extend(link_flags);
+        if let Some(pkg_names) = crate::core::deps::pkg_config_dep(value, name)? {
+            let resolved = resolve_pkg_config(
+                &pkg_names,
+                &[],
+                &[],
+                PkgConfigOptions {
+                    static_linking: pkg_config_static,
+                },
+            )?;
+            cflags.extend(resolved.cflags);
+            ldflags.extend(resolved.ldflags);
             continue;
         }
         // skip system deps
         if tbl.get("system").and_then(|v| v.as_bool()).unwrap_or(false) {
             continue;
         }
-        let path_raw = match tbl.get("path").and_then(|v| v.as_str()) {
-            Some(p) => p.replace("{profile}", profile),
-            None => continue,
-        };
-        let dep_path = {
-            let p = Path::new(&path_raw);
-            if p.is_absolute() {
-                p.to_path_buf()
+        let field = |key: &str| tbl.get(key).and_then(|v| v.as_str());
+        let dep_path = if let Some(path) = field("path") {
+            let path = PathBuf::from(path.replace("{profile}", profile));
+            if path.is_absolute() {
+                path
             } else {
-                project_root.join(p)
+                project_root.join(path)
             }
+        } else if let Some(url) = field("git") {
+            git_cache_path(url, field("branch"), field("tag"), field("rev"))
+        } else {
+            continue;
         };
 
         // include dirs — use explicit list or fall back to <dep>/include if it exists
@@ -150,8 +128,21 @@ fn resolve_deps_for_gen(config: &Config, profile: &str, project_root: &Path) -> 
             }
         } else {
             let candidate = dep_path.join("include");
-            if candidate.exists() {
+            if candidate.exists() || field("git").is_some() {
                 include_dirs.push(candidate.to_string_lossy().to_string());
+            }
+        }
+
+        // A fresh checkout may acquire these headers only after the first build.
+        if field("mode") != Some("prebuild")
+            && (field("git").is_some() || dep_path.join("dcr.toml").is_file())
+        {
+            let packaged = dep_path
+                .join("target/include")
+                .to_string_lossy()
+                .into_owned();
+            if !include_dirs.contains(&packaged) {
+                include_dirs.push(packaged);
             }
         }
 
@@ -198,13 +189,13 @@ fn resolve_deps_for_gen(config: &Config, profile: &str, project_root: &Path) -> 
         }
     }
 
-    GenDeps {
+    Ok(GenDeps {
         include_dirs,
         lib_dirs,
         libs,
         cflags,
         ldflags,
-    }
+    })
 }
 
 // ── public API ───────────────────────────────────────────────────────────────
@@ -253,33 +244,30 @@ pub struct ProjectInfo {
 pub fn r#gen(args: &[String]) -> i32 {
     let subcommand = match args.first() {
         Some(s) if s == "--help" => {
-            sprintln!(HELP_SECTION_TITLE_ST, "USAGE:");
-            sprintln!(HELP_EXAMPLES_ST, "    dcr gen <subcommand>");
-            println!();
-            sprintln!(HELP_SECTION_TITLE_ST, "DESCRIPTION:");
-            println!("    Generates IDE and tooling integration files.");
-            println!();
-            sprintln!(HELP_SECTION_TITLE_ST, "SUBCOMMANDS:");
-            println!("    project-info      Print project metadata as JSON");
-            println!("    compile-commands  Generate .dcr/compile_commands.json");
-            println!("    vscode            Generate .vscode/ integration files");
-            println!("    clion             Generate .idea/ integration files");
-            println!();
-            sprintln!(HELP_SECTION_TITLE_ST, "OPTIONS:");
-            println!("    --debug | --release   Profile (default: debug)");
-            println!("    --quiet | -q          Suppress success messages on stdout");
+            let mut help = crate::utils::help::HelpBuilder::new("dcr gen");
+            help.section("USAGE").example("dcr gen <subcommand>");
+            help.description("Generates IDE and tooling integration files.");
+            help.section("SUBCOMMANDS")
+                .item("project-info", "Print project metadata as JSON")
+                .item("compile-commands", "Generate .dcr/compile_commands.json")
+                .item("vscode", "Generate .vscode/ integration files")
+                .item("clion", "Generate .idea/ integration files");
+            help.section("OPTIONS")
+                .item("--debug | --release", "Profile (default: debug)")
+                .item("--quiet | -q", "Suppress success messages on stdout");
+            help.render();
             return 0;
         }
         Some(s) => s.as_str(),
         None => {
-            sprintln!(HELP_SECTION_TITLE_ST, "USAGE:");
-            sprintln!(HELP_EXAMPLES_ST, "    dcr gen <subcommand>");
-            println!();
-            sprintln!(HELP_SECTION_TITLE_ST, "SUBCOMMANDS:");
-            println!("    project-info      Print project metadata as JSON");
-            println!("    compile-commands  Generate .dcr/compile_commands.json");
-            println!("    vscode            Generate .vscode/ integration files");
-            println!("    clion             Generate .idea/ integration files");
+            let mut help = crate::utils::help::HelpBuilder::new("dcr gen");
+            help.section("USAGE").example("dcr gen <subcommand>");
+            help.section("SUBCOMMANDS")
+                .item("project-info", "Print project metadata as JSON")
+                .item("compile-commands", "Generate .dcr/compile_commands.json")
+                .item("vscode", "Generate .vscode/ integration files")
+                .item("clion", "Generate .idea/ integration files");
+            help.render();
             return 1;
         }
     };
@@ -326,16 +314,28 @@ fn collect_project_info_inner(
 
     let name = get_config_str(&config, "package.name");
     let version = get_config_str(&config, "package.version");
-    let language = get_language_with_profile_or_default(&config, profile);
-    let standard = get_string_with_profile(&config, "standard", profile);
-    let cxx_standard = get_string_with_profile(&config, "cxx_standard", profile);
-    let compiler_s = get_string_with_profile(&config, "compiler", profile);
-    let kind_raw = get_string_with_profile(&config, "kind", profile);
-    let kind = normalize_kind(&kind_raw).to_string();
     let build_target = get_string_with_profile(&config, "target", profile);
-    let platform = get_string_with_profile(&config, "platform", profile);
-    let output_filename_s = get_string_with_profile(&config, "filename", profile);
-    let output_extension_s = get_string_with_profile(&config, "extension", profile);
+    let lookup_target = if build_target.trim().is_empty() {
+        default_target_triple()
+    } else {
+        build_target.clone()
+    };
+    let language = get_language_with_profile_or_default(&config, profile);
+    let standard =
+        get_string_with_profile_and_target(&config, "standard", profile, Some(&lookup_target));
+    let cxx_standard =
+        get_string_with_profile_and_target(&config, "cxx_standard", profile, Some(&lookup_target));
+    let compiler_s =
+        get_string_with_profile_and_target(&config, "compiler", profile, Some(&lookup_target));
+    let kind_raw =
+        get_string_with_profile_and_target(&config, "kind", profile, Some(&lookup_target));
+    let kind = normalize_kind(&kind_raw).to_string();
+    let platform =
+        get_string_with_profile_and_target(&config, "platform", profile, Some(&lookup_target));
+    let output_filename_s =
+        get_string_with_profile_and_target(&config, "filename", profile, Some(&lookup_target));
+    let output_extension_s =
+        get_string_with_profile_and_target(&config, "extension", profile, Some(&lookup_target));
     let output_filename = if output_filename_s.is_empty() {
         None
     } else {
@@ -357,13 +357,27 @@ fn collect_project_info_inner(
     let tc_rcc = get_config_opt(&config, "toolchain.rcc");
     let tc_debugger = get_config_opt(&config, "toolchain.debugger");
 
-    let base_cflags = get_list_with_profile(&config, "cflags", profile);
-    let base_ldflags = get_list_with_profile(&config, "ldflags", profile);
-    let build_excludes = get_list_with_profile(&config, "exclude", profile);
-    let build_includes = get_list_with_profile(&config, "include", profile);
-    let build_roots = get_list_with_profile(&config, "roots", profile);
+    let build_list =
+        |field| get_list_with_profile_and_target(&config, field, profile, Some(&lookup_target));
+    let base_cflags = resolve_cflags(
+        &config,
+        &primary_language(&language),
+        profile,
+        Some(&lookup_target),
+    )?;
+    let base_ldflags = build_list("ldflags")?;
+    let build_excludes = build_list("exclude")?;
+    let build_includes = build_list("include")?;
+    let build_roots = build_list("roots")?;
     let src_disable = get_bool_with_profile(&config, "src_disable", profile, false);
-    let pkg_configs = get_list_with_profile(&config, "pkg_config", profile);
+    let pkg_configs = build_list("pkg_config")?;
+    let pkg_config_static = get_bool_with_profile_and_target(
+        &config,
+        "pkg_config_static",
+        profile,
+        Some(&lookup_target),
+        false,
+    );
 
     let resolved_compiler = resolve_compiler(
         &language,
@@ -384,9 +398,17 @@ fn collect_project_info_inner(
             .filter(|v| !v.trim().is_empty())
     });
 
-    let resolved = resolve_deps_for_gen(&config, profile, &root);
+    let resolved = resolve_deps_for_gen(&config, profile, &root, pkg_config_static)?;
+    let pkg_resolution = resolve_pkg_config(
+        &pkg_configs,
+        &base_cflags,
+        &base_ldflags,
+        PkgConfigOptions {
+            static_linking: pkg_config_static,
+        },
+    )?;
     let (mut resolved_cflags, mut resolved_ldflags) =
-        resolve_pkg_config_flags_lossy(&pkg_configs, &base_cflags, &base_ldflags);
+        (pkg_resolution.cflags, pkg_resolution.ldflags);
     resolved_cflags.extend(resolved.cflags.clone());
     resolved_ldflags.extend(resolved.ldflags.clone());
 
@@ -778,8 +800,8 @@ fn ensure_clangd(root: &Path, quiet: bool) {
             }
             Ok(_) => {
                 if !quiet {
-                    eprintln!(
-                        "Warning: .clangd already exists and is not managed by dcr; \
+                    crate::utils::output::warning!(
+                        ".clangd already exists and is not managed by dcr; \
                          set CompilationDatabase to .dcr manually if needed"
                     );
                 }
@@ -803,23 +825,20 @@ fn collect_all(root: &Path, profile: &str) -> Result<Vec<ProjectInfo>, String> {
     };
 
     let mut all = Vec::new();
-    let is_workspace = parse_workspace(&config, profile, None, &root)
-        .ok()
-        .flatten()
-        .is_some();
-    let ws_root = if is_workspace {
-        Some(root.as_path())
-    } else {
-        None
-    };
+    let workspace = parse_workspace(&config, profile, None, &root)?;
+    let is_workspace = workspace.is_some();
+    let ws_root = workspace.as_ref().map(|_| root.as_path());
 
-    if let Ok(Some(ws)) = parse_workspace(&config, profile, None, &root) {
+    if let Some(ws) = workspace {
         for member in &ws.members {
             let member_path = canonicalize_path(&member.path);
             match collect_project_info(&member_path, profile, ws_root) {
-                Ok(info) => all.push(info),
-                Err(e) => eprintln!(
-                    "Warning: skipping workspace member {}: {e}",
+                Ok(mut info) => {
+                    info.include_dirs.extend(ws.include_dirs(member, &root));
+                    all.push(info);
+                }
+                Err(e) => crate::utils::output::warning!(
+                    "skipping workspace member {}: {e}",
                     member_path.display()
                 ),
             }
@@ -830,7 +849,7 @@ fn collect_all(root: &Path, profile: &str) -> Result<Vec<ProjectInfo>, String> {
         match collect_project_info(&root, profile, ws_root) {
             Ok(info) => all.push(info),
             Err(e) if is_workspace => {
-                eprintln!("Warning: skipping workspace root package: {e}");
+                crate::utils::output::warning!("skipping workspace root package: {e}");
             }
             Err(e) => return Err(e),
         }
@@ -864,20 +883,12 @@ fn gen_project_info(args: &[String]) -> i32 {
         && let Err(e) = write_dcr_metadata(&root, info)
         && !quiet
     {
-        eprintln!("Warning: {e}");
+        crate::utils::output::warning!("{e}");
     }
     ensure_clangd(&root, quiet);
 
-    print!("[");
-    for (i, info) in all.iter().enumerate() {
-        if i > 0 {
-            print!(",");
-        }
-        println!();
-        print!("{}", project_info_to_json(info));
-    }
-    println!();
-    println!("]");
+    let entries = all.iter().map(project_info_to_json).collect::<Vec<_>>();
+    crate::utils::output::write_stdout_raw(&format!("[\n{}\n]\n", entries.join(",\n")));
     0
 }
 
@@ -1002,11 +1013,11 @@ fn gen_compile_commands_inner(root: &Path, profile: &str, all: &[ProjectInfo], q
                 && let Err(e) = write_dcr_metadata(root, info)
                 && !quiet
             {
-                eprintln!("Warning: {e}");
+                crate::utils::output::warning!("{e}");
             }
             ensure_clangd(root, quiet);
             if !quiet {
-                println!("Generated {}", out_path.display());
+                crate::utils::output::created(format!("{}", out_path.display()));
             }
             0
         }
@@ -1069,21 +1080,19 @@ fn build_compile_command(info: &ProjectInfo, source: &str, profile: &str) -> Vec
     let abs_source = absolute_join(&info.root, Path::new(source));
     cmd.push(abs_source.to_string_lossy().to_string());
 
-    // Object path (for -o, approximate — not critical for IntelliSense)
-
     let obj_base = info
         .target_dir
         .as_ref()
         .map(PathBuf::from)
         .unwrap_or_else(|| info.root.join("target").join(profile));
     let obj_dir = obj_base.join("obj");
-    let obj_path = {
-        let p = Path::new(source);
-        let rel = strip_src_prefix(p);
-        absolute_join(&info.root, &obj_dir.join(rel).with_extension("o"))
-            .to_string_lossy()
-            .to_string()
+    let relative = abs_source.strip_prefix(&info.root).unwrap_or(&abs_source);
+    let obj_ext = if builder_for(compiler).id() == "msvc" {
+        "obj"
+    } else {
+        "o"
     };
+    let obj_path = common::object_path(&obj_dir, &relative.to_string_lossy(), obj_ext);
     cmd.push("-o".to_string());
     cmd.push(obj_path);
 
@@ -1105,27 +1114,10 @@ fn build_compile_command(info: &ProjectInfo, source: &str, profile: &str) -> Vec
         }
     }
 
-    // Default profile flags (same idea as default_profile_flags)
-    match profile {
-        "release" => {
-            cmd.push("-O3".to_string());
-            cmd.push("-DNDEBUG".to_string());
-        }
-        "debug" => {
-            cmd.push("-O0".to_string());
-            cmd.push("-g".to_string());
-            cmd.push("-Wall".to_string());
-            cmd.push("-Wextra".to_string());
-            cmd.push("-fno-omit-frame-pointer".to_string());
-            cmd.push("-DDCR_DEBUG".to_string());
-        }
-        _ => {}
-    }
-
     for flag in &info.cflags {
         // Expand relative -I paths to absolute so clangd/cpptools work
         // regardless of their working directory.
-        if let Some(rel) = flag.strip_prefix("-I") {
+        if let Some(rel) = flag.strip_prefix("-I").filter(|rel| !rel.is_empty()) {
             let abs = absolute_join(&info.root, Path::new(rel));
             cmd.push(format!("-I{}", abs.to_string_lossy()));
         } else {
@@ -1138,18 +1130,6 @@ fn build_compile_command(info: &ProjectInfo, source: &str, profile: &str) -> Vec
     }
 
     cmd
-}
-
-fn strip_src_prefix(p: &Path) -> PathBuf {
-    // Try to strip leading ./src or src
-    let s = p.to_string_lossy();
-    let trimmed = s.trim_start_matches("./");
-    let without_src = trimmed
-        .strip_prefix("src/")
-        .unwrap_or(trimmed)
-        .strip_prefix("src\\")
-        .unwrap_or(trimmed);
-    PathBuf::from(without_src)
 }
 
 // ── dcr gen vscode ───────────────────────────────────────────────────────────
@@ -1187,7 +1167,7 @@ fn gen_vscode(args: &[String]) -> i32 {
         error!("Failed to write tasks.json: {e}");
         return 1;
     }
-    println!("Generated {}", vscode_dir.join("tasks.json").display());
+    crate::utils::output::created(format!("{}", vscode_dir.join("tasks.json").display()));
 
     // launch.json — one entry per binary target
     let launch = gen_launch_json(&all, &root);
@@ -1195,7 +1175,7 @@ fn gen_vscode(args: &[String]) -> i32 {
         error!("Failed to write launch.json: {e}");
         return 1;
     }
-    println!("Generated {}", vscode_dir.join("launch.json").display());
+    crate::utils::output::created(format!("{}", vscode_dir.join("launch.json").display()));
 
     // settings.json (clangd compile-commands-dir)
     let settings = gen_settings_json(&root);
@@ -1203,14 +1183,14 @@ fn gen_vscode(args: &[String]) -> i32 {
         error!("Failed to write settings.json: {e}");
         return 1;
     }
-    println!("Generated {}", vscode_dir.join("settings.json").display());
+    crate::utils::output::created(format!("{}", vscode_dir.join("settings.json").display()));
 
     // extensions.json — disable cpptools, recommend clangd
     if let Err(e) = std::fs::write(vscode_dir.join("extensions.json"), gen_extensions_json()) {
         error!("Failed to write extensions.json: {e}");
         return 1;
     }
-    println!("Generated {}", vscode_dir.join("extensions.json").display());
+    crate::utils::output::created(format!("{}", vscode_dir.join("extensions.json").display()));
 
     0
 }
@@ -1483,7 +1463,7 @@ fn gen_clion(args: &[String]) -> i32 {
         error!("Failed to write externalTools.xml: {e}");
         return 1;
     }
-    println!("Generated {}", idea_dir.join("externalTools.xml").display());
+    crate::utils::output::created(format!("{}", idea_dir.join("externalTools.xml").display()));
 
     // customTargets.xml
     let targets = gen_clion_custom_targets();
@@ -1491,7 +1471,7 @@ fn gen_clion(args: &[String]) -> i32 {
         error!("Failed to write customTargets.xml: {e}");
         return 1;
     }
-    println!("Generated {}", idea_dir.join("customTargets.xml").display());
+    crate::utils::output::created(format!("{}", idea_dir.join("customTargets.xml").display()));
 
     // misc.xml — point CLion at compile_commands.json
     let misc = gen_clion_misc_xml(&root);
@@ -1499,7 +1479,7 @@ fn gen_clion(args: &[String]) -> i32 {
         error!("Failed to write misc.xml: {e}");
         return 1;
     }
-    println!("Generated {}", idea_dir.join("misc.xml").display());
+    crate::utils::output::created(format!("{}", idea_dir.join("misc.xml").display()));
 
     // .idea/.gitignore
     let gitignore = "# CLion generated files\nworkspace.xml\n*.iml\n";
@@ -1507,7 +1487,7 @@ fn gen_clion(args: &[String]) -> i32 {
         error!("Failed to write .idea/.gitignore: {e}");
         return 1;
     }
-    println!("Generated {}", idea_dir.join(".gitignore").display());
+    crate::utils::output::created(format!("{}", idea_dir.join(".gitignore").display()));
 
     // runConfigurations/<name>.xml — one per binary
     for info in &all {
@@ -1521,7 +1501,7 @@ fn gen_clion(args: &[String]) -> i32 {
             error!("Failed to write runConfigurations/{fname}: {e}");
             return 1;
         }
-        println!("Generated {}", path.display());
+        crate::utils::output::created(format!("{}", path.display()));
     }
 
     0

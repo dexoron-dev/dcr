@@ -16,12 +16,16 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 use crate::core::build_config::Config;
-use crate::utils::build::{get_config_str, normalize_target_os, profile_table};
+use crate::utils::build::{
+    get_bool_with_profile, get_config_str, is_bare_metal_target, normalize_target_os, profile_table,
+};
 
 /// Retrieves a raw TOML value from the config using a prioritized lookup order based on target, profile, and base sections.
 ///
 /// The keys are checked in this order:
-/// {section}.{target}.{profile}.{field}, {section}.{profile}.{target}.{field}, {section}.{target}.{field}, {section}.{profile}.{field}, {section}.{field}
+/// {section}.{target}.{profile}.{field}, {section}.{profile}.{target}.{field}, {section}.{target}.{field},
+/// then the same three keys with the short OS name (`linux`, `macos`, `windows`, ...),
+/// then {section}.{profile}.{field}, {section}.{field}.
 ///
 /// Returns the value if found, otherwise None.
 pub(crate) fn get_config_value_raw(
@@ -31,36 +35,50 @@ pub(crate) fn get_config_value_raw(
     profile: &str,
     target: Option<&str>,
 ) -> Option<toml::Value> {
-    // Order: target.profile, profile.target, target, profile, base
-    let keys = [
-        target.map(|t| {
-            format!(
-                "{}.{}.{}.{}",
-                section,
-                normalize_target_os(t),
-                profile,
-                field
-            )
-        }),
-        target.map(|t| {
-            format!(
-                "{}.{}.{}.{}",
-                section,
-                profile,
-                normalize_target_os(t),
-                field
-            )
-        }),
-        target.map(|t| format!("{}.{}.{}", section, normalize_target_os(t), field)),
-        Some(format!("{}.{}.{}", section, profile, field)),
-        Some(format!("{}.{}", section, field)),
-    ];
-    for key in keys.into_iter().flatten() {
+    let mut keys: Vec<String> = Vec::new();
+    if let Some(t) = target {
+        let full = normalize_target_os(t);
+        keys.push(format!("{section}.{full}.{profile}.{field}"));
+        keys.push(format!("{section}.{profile}.{full}.{field}"));
+        keys.push(format!("{section}.{full}.{field}"));
+        // Users write `[build.windows]` while the build target is a full
+        // triple; accept the short OS name as an alias, after the exact keys.
+        if let Some(short) = short_target_name(full) {
+            keys.push(format!("{section}.{short}.{profile}.{field}"));
+            keys.push(format!("{section}.{profile}.{short}.{field}"));
+            keys.push(format!("{section}.{short}.{field}"));
+        }
+    }
+    keys.push(format!("{section}.{profile}.{field}"));
+    keys.push(format!("{section}.{field}"));
+    for key in keys {
         if let Some(val) = config.get(&key) {
             return Some(val.clone());
         }
     }
     None
+}
+
+/// Short OS alias accepted in target-specific config sections.
+fn short_target_name(target: &str) -> Option<&'static str> {
+    let target = target.to_ascii_lowercase();
+    if target.contains("windows") {
+        Some("windows")
+    } else if target.contains("darwin") || target.contains("macos") {
+        Some("macos")
+    } else if target.contains("linux") {
+        Some("linux")
+    } else if target.contains("freebsd") {
+        Some("freebsd")
+    } else if target.contains("openbsd") {
+        Some("openbsd")
+    } else if target.contains("netbsd") {
+        Some("netbsd")
+    } else if target.contains("dragonfly") {
+        Some("dragonfly")
+    } else {
+        None
+    }
 }
 
 /// Checks if the 'inherit' flag is enabled for the given section, profile, and target.
@@ -107,6 +125,19 @@ pub(crate) fn get_string_with_profile_and_target(
     } else {
         get_config_value(config, "build", field, profile, target).unwrap_or_default()
     }
+}
+
+/// Gets a boolean build setting with profile and target precedence.
+pub(crate) fn get_bool_with_profile_and_target(
+    config: &Config,
+    field: &str,
+    profile: &str,
+    target: Option<&str>,
+    default: bool,
+) -> bool {
+    get_config_value_raw(config, "build", field, profile, target)
+        .and_then(|value| value.as_bool())
+        .unwrap_or(default)
 }
 
 /// Gets a build string value for the given profile without a target.
@@ -207,6 +238,60 @@ pub(crate) fn get_list_with_profile_and_target(
     Ok(out)
 }
 
+/// Resolve compiler flags before adding toolchain and dependency options.
+pub(crate) fn resolve_cflags(
+    config: &Config,
+    lang_key: &str,
+    profile: &str,
+    build_target: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let mut build_cflags =
+        get_list_with_profile_and_target(config, "cflags", profile, build_target)?;
+    let freestanding = get_bool_with_profile(config, "freestanding", profile, false);
+    let opt_level = get_string_with_profile_and_target(config, "opt_level", profile, build_target);
+    let debug = get_bool_with_profile(config, "debug", profile, profile != "release");
+    let warnings = get_list_with_profile_and_target(config, "warnings", profile, build_target)?;
+    if build_cflags.is_empty() && !freestanding && !is_bare_metal_target(build_target) {
+        if !opt_level.is_empty() {
+            build_cflags.push(format!("-O{opt_level}"));
+        } else {
+            build_cflags.push(match profile {
+                "release" => "-O3".to_string(),
+                _ => "-O0".to_string(),
+            });
+        }
+        if debug {
+            build_cflags.push("-g".to_string());
+        }
+        if warnings.is_empty() {
+            if profile == "debug" {
+                build_cflags.push("-Wall".to_string());
+                build_cflags.push("-Wextra".to_string());
+            }
+        } else {
+            for w in &warnings {
+                build_cflags.push(format!("-W{w}"));
+            }
+        }
+        match profile {
+            "debug" => {
+                build_cflags.push("-fno-omit-frame-pointer".to_string());
+                build_cflags.push("-DDCR_DEBUG".to_string());
+            }
+            "release" => {
+                build_cflags.push("-DNDEBUG".to_string());
+            }
+            _ => {}
+        }
+    }
+
+    for flag in get_lang_list(config, lang_key, "flags", profile, build_target)? {
+        build_cflags.push(flag);
+    }
+
+    Ok(build_cflags)
+}
+
 /// Gets the list of strings for the given profile without a target.
 pub(crate) fn get_list_with_profile(
     config: &Config,
@@ -251,6 +336,8 @@ pub(crate) fn get_config_list(config: &Config, key: &str) -> Result<Vec<String>,
 
 #[cfg(test)]
 mod tests {
+    use super::get_string_with_profile_and_target;
+    use crate::core::build_config::Config;
     use crate::utils::build::normalize_target_os;
 
     #[test]
@@ -263,5 +350,44 @@ mod tests {
             "x86_64-unknown-linux-gnu"
         );
         assert_eq!(normalize_target_os("unknown"), "unknown");
+    }
+
+    #[test]
+    fn short_target_section_is_an_alias_for_the_full_triple() {
+        let dir = std::env::temp_dir().join(format!(
+            "dcr_resolve_short_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("dcr.toml");
+        std::fs::write(
+            &path,
+            "[package]\nname = \"x\"\nversion = \"0.1.0\"\n\n[build]\nkind = \"bin\"\n\n[build.windows]\nfilename = \"win\"\n",
+        )
+        .unwrap();
+        let config = Config::open(path.to_str().unwrap()).unwrap();
+        assert_eq!(
+            get_string_with_profile_and_target(
+                &config,
+                "filename",
+                "debug",
+                Some("x86_64-pc-windows-msvc")
+            ),
+            "win"
+        );
+        assert_eq!(
+            get_string_with_profile_and_target(
+                &config,
+                "filename",
+                "debug",
+                Some("x86_64-unknown-linux-gnu")
+            ),
+            ""
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

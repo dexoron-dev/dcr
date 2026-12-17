@@ -29,9 +29,14 @@ use prelude::*;
 /// appropriate subcommand handler. With fewer than two arguments, shows help and
 /// exits with code 0; otherwise exits with the handler's exit code.
 fn main() {
+    let args = match utils::output::configure(std::env::args().collect()) {
+        Ok(args) => args,
+        Err(message) => {
+            utils::output::emit("error", &message);
+            std::process::exit(2);
+        }
+    };
     utils::log::init();
-
-    let args: Vec<String> = std::env::args().collect();
 
     if args.len() < 2 {
         std::process::exit(cli::help::help());

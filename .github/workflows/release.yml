@@ -99,10 +99,10 @@ jobs:
           notes_file=".github/release-notes.md"
           # Strip -dev suffix to match base version in CHANGELOG
           changelog_tag="${tag%-dev}"
-          if grep -q "^## \\[${changelog_tag}\\]" CHANGELOG.md; then
-            # Extract release name from header: ## [0.7.1] - 2026-06-02 "Title"
+          if grep -qE "^## \\[v?${changelog_tag}\\]" CHANGELOG.md; then
+            # Extract release name from header: ## [v0.9.6] - 2026-11-15 "Title"
             release_name=$(awk -v search_ver="$changelog_tag" -v display_ver="$tag" '
-              $0 ~ "^## \\[" search_ver "\\]" {
+              $0 ~ "^## \\[v?" search_ver "\\]" {
                 match($0, /"([^"]+)"/, arr)
                 if (arr[1] != "") {
                   print "v" display_ver " - " arr[1]
@@ -113,7 +113,7 @@ jobs:
             ' CHANGELOG.md)
             echo "release_name=${release_name}" >> "$GITHUB_OUTPUT"
             awk -v ver="$changelog_tag" '
-              $0 ~ "^## \\[" ver "\\]" {found=1; next}
+              $0 ~ "^## \\[v?" ver "\\]" {found=1; next}
               found && $0 ~ "^## \\[" {exit}
               found {print}
             ' CHANGELOG.md | sed -e '${/^$/d;}' > "$notes_file"
@@ -348,7 +348,7 @@ jobs:
           PKGVER_ORIG='${{ needs.setup.outputs.version }}'
           PKGVER_CLEAN="${PKGVER_ORIG//-/.}"
           TAG='${{ needs.setup.outputs.tag }}'
-          SRC_URL="https://github.com/dexoron/dcr/archive/refs/tags/${TAG}.tar.gz"
+          SRC_URL="https://github.com/dexoron-dev/dcr/archive/refs/tags/${TAG}.tar.gz"
           SHA256="$(curl -fsSL "$SRC_URL" | sha256sum | awk '{print $1}')"
           mkdir -p arch-build
           cat > arch-build/PKGBUILD <<PKG
@@ -357,7 +357,7 @@ jobs:
           pkgrel=1
           pkgdesc="Cargo-like utility to manage C/C++ projects"
           arch=('x86_64')
-          url="https://github.com/dexoron/dcr"
+          url="https://github.com/dexoron-dev/dcr"
           license=('GPL-3.0-or-later')
           depends=('gcc-libs')
           makedepends=('cargo')
@@ -588,7 +588,11 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
+      # Link the MSVC CRT statically so dcr.exe runs on machines without the
+      # Visual C++ Redistributable (vcruntime140.dll), e.g. clean corporate images.
       - name: Build
+        env:
+          RUSTFLAGS: ${{ contains(matrix.target, 'msvc') && '-C target-feature=+crt-static' || '' }}
         run: cargo build --release --features archive --target ${{ matrix.target }}
 
       - name: Prepare Artifact
@@ -621,7 +625,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          SRC_URL="https://github.com/dexoron/dcr/archive/refs/tags/${{ needs.setup.outputs.tag }}.tar.gz"
+          SRC_URL="https://github.com/dexoron-dev/dcr/archive/refs/tags/${{ needs.setup.outputs.tag }}.tar.gz"
           SHA256="$(curl -fsSL "$SRC_URL" | sha256sum | awk '{print $1}')"
           echo "source_url=$SRC_URL" >> "$GITHUB_OUTPUT"
           echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
@@ -642,7 +646,7 @@ jobs:
           pkgrel=1
           pkgdesc="Cargo-like utility to manage C/C++ projects"
           arch=('x86_64' 'aarch64')
-          url="https://github.com/dexoron/dcr"
+          url="https://github.com/dexoron-dev/dcr"
           license=('GPL-3.0-or-later')
           depends=('gcc-libs')
           makedepends=('cargo')
@@ -676,7 +680,7 @@ jobs:
             pkgdesc = Cargo-like utility to manage C/C++ projects
             pkgver = ${PKGVER_CLEAN}
             pkgrel = 1
-            url = https://github.com/dexoron/dcr
+            url = https://github.com/dexoron-dev/dcr
             arch = x86_64
             arch = aarch64
             license = GPL-3.0-or-later
@@ -747,7 +751,7 @@ jobs:
           set -euo pipefail
           TAG="${{ needs.setup.outputs.tag }}"
           VER="${{ needs.setup.outputs.version }}"
-          BASE_URL="https://github.com/dexoron/dcr/releases/download/${TAG}"
+          BASE_URL="https://github.com/dexoron-dev/dcr/releases/download/${TAG}"
           for arch in x86_64 aarch64 i686 armv7h riscv64; do
             case "$arch" in
               x86_64)  triple="x86_64-unknown-linux-musl" ;;
@@ -775,7 +779,7 @@ jobs:
           pkgrel=1
           pkgdesc="Cargo-like utility to manage C/C++ projects (pre-compiled musl binary)"
           arch=('x86_64' 'aarch64' 'i686' 'armv7h' 'riscv64')
-          url="https://github.com/dexoron/dcr"
+          url="https://github.com/dexoron-dev/dcr"
           license=('GPL-3.0-or-later')
           provides=('dcr')
           conflicts=('dcr')
@@ -804,7 +808,7 @@ jobs:
             pkgdesc = Cargo-like utility to manage C/C++ projects (pre-compiled musl binary)
             pkgver = ${PKGVER_CLEAN}
             pkgrel = 1
-            url = https://github.com/dexoron/dcr
+            url = https://github.com/dexoron-dev/dcr
             arch = x86_64
             arch = aarch64
             arch = i686
@@ -884,7 +888,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          SRC_URL="https://github.com/dexoron/dcr/archive/refs/tags/${{ needs.setup.outputs.tag }}.tar.gz"
+          SRC_URL="https://github.com/dexoron-dev/dcr/archive/refs/tags/${{ needs.setup.outputs.tag }}.tar.gz"
           SHA256="$(curl -fsSL "$SRC_URL" | sha256sum | awk '{print $1}')"
           echo "source_url=$SRC_URL" >> "$GITHUB_OUTPUT"
           echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
@@ -905,7 +909,7 @@ jobs:
           pkgrel=1
           pkgdesc="Cargo-like utility to manage C/C++ projects (development release)"
           arch=('x86_64' 'aarch64')
-          url="https://github.com/dexoron/dcr"
+          url="https://github.com/dexoron-dev/dcr"
           license=('GPL-3.0-or-later')
           depends=('gcc-libs')
           makedepends=('cargo')
@@ -941,7 +945,7 @@ jobs:
             pkgdesc = Cargo-like utility to manage C/C++ projects (development release)
             pkgver = ${PKGVER_CLEAN}
             pkgrel = 1
-            url = https://github.com/dexoron/dcr
+            url = https://github.com/dexoron-dev/dcr
             arch = x86_64
             arch = aarch64
             license = GPL-3.0-or-later
@@ -1014,7 +1018,7 @@ jobs:
           set -euo pipefail
           TAG="${{ needs.setup.outputs.tag }}"
           VER="${{ needs.setup.outputs.version }}"
-          BASE_URL="https://github.com/dexoron/dcr/releases/download/${TAG}"
+          BASE_URL="https://github.com/dexoron-dev/dcr/releases/download/${TAG}"
           for arch in x86_64 aarch64 i686 armv7h riscv64; do
             case "$arch" in
               x86_64)  triple="x86_64-unknown-linux-musl" ;;
@@ -1042,7 +1046,7 @@ jobs:
           pkgrel=1
           pkgdesc="Cargo-like utility to manage C/C++ projects (pre-compiled musl binary dev release)"
           arch=('x86_64' 'aarch64' 'i686' 'armv7h' 'riscv64')
-          url="https://github.com/dexoron/dcr"
+          url="https://github.com/dexoron-dev/dcr"
           license=('GPL-3.0-or-later')
           provides=('dcr')
           conflicts=('dcr')
@@ -1071,7 +1075,7 @@ jobs:
             pkgdesc = Cargo-like utility to manage C/C++ projects (pre-compiled musl binary dev release)
             pkgver = ${PKGVER_CLEAN}
             pkgrel = 1
-            url = https://github.com/dexoron/dcr
+            url = https://github.com/dexoron-dev/dcr
             arch = x86_64
             arch = aarch64
             arch = i686
@@ -1170,7 +1174,7 @@ jobs:
         id: sha
         run: |
           VERSION="${{ needs.setup.outputs.version }}"
-          BASE="https://github.com/dexoron/dcr/releases/download/v${VERSION}"
+          BASE="https://github.com/dexoron-dev/dcr/releases/download/v${VERSION}"
 
           download_sha() {
             curl -fsSL "${BASE}/$1" | sha256sum | awk '{print $1}'
@@ -1200,30 +1204,30 @@ jobs:
 
             on_macos do
               on_intel do
-                url "https://github.com/dexoron/dcr/releases/download/v${VERSION}/dcr-x86_64-apple-darwin-${VERSION}"
+                url "https://github.com/dexoron-dev/dcr/releases/download/v${VERSION}/dcr-x86_64-apple-darwin-${VERSION}"
                 sha256 "${{ steps.sha.outputs.macos_x86 }}"
               end
 
               on_arm do
-                url "https://github.com/dexoron/dcr/releases/download/v${VERSION}/dcr-aarch64-apple-darwin-${VERSION}"
+                url "https://github.com/dexoron-dev/dcr/releases/download/v${VERSION}/dcr-aarch64-apple-darwin-${VERSION}"
                 sha256 "${{ steps.sha.outputs.macos_arm }}"
               end
             end
 
             on_linux do
               on_intel do
-                url "https://github.com/dexoron/dcr/releases/download/v${VERSION}/dcr-x86_64-unknown-linux-gnu-${VERSION}"
+                url "https://github.com/dexoron-dev/dcr/releases/download/v${VERSION}/dcr-x86_64-unknown-linux-gnu-${VERSION}"
                 sha256 "${{ steps.sha.outputs.linux_x86 }}"
               end
 
               on_arm do
-                url "https://github.com/dexoron/dcr/releases/download/v${VERSION}/dcr-aarch64-unknown-linux-gnu-${VERSION}"
+                url "https://github.com/dexoron-dev/dcr/releases/download/v${VERSION}/dcr-aarch64-unknown-linux-gnu-${VERSION}"
                 sha256 "${{ steps.sha.outputs.linux_arm }}"
               end
             end
 
             resource "man-pages" do
-              url "https://github.com/dexoron/dcr/releases/download/v${VERSION}/dcr-man-pages-${VERSION}.tar.gz"
+              url "https://github.com/dexoron-dev/dcr/releases/download/v${VERSION}/dcr-man-pages-${VERSION}.tar.gz"
               sha256 "${{ steps.sha.outputs.man_pages }}"
             end
 
@@ -1261,9 +1265,17 @@ jobs:
 
   # ── Mirror Release to Yandex Object Storage (S3) ─────────────────────────
   publish-s3:
+    # Runs even when build jobs were skipped (manual re-mirror of an existing
+    # release with only run_s3 checked), but never after a failed/cancelled build.
     if: |
-      (github.event_name == 'push' && needs.setup.outputs.prerelease == 'false') ||
-      (github.event_name == 'workflow_dispatch' && github.event.inputs.run_s3 == 'true')
+      !cancelled() &&
+      needs.setup.result == 'success' &&
+      needs.create-release.result == 'success' &&
+      !contains(needs.*.result, 'failure') &&
+      (
+        (github.event_name == 'push' && needs.setup.outputs.prerelease == 'false') ||
+        (github.event_name == 'workflow_dispatch' && github.event.inputs.run_s3 == 'true')
+      )
     needs:
       - setup
       - create-release
@@ -1300,7 +1312,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # Yandex mirror is optional: a failure here (e.g. unpaid bucket) must not
+      # block the Cloudflare R2 upload below, which backs cdn-global (cf).
       - name: Upload Everything to Yandex Object Storage
+        continue-on-error: true
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}

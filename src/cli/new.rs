@@ -20,11 +20,7 @@ use crate::prelude::*;
 use crate::config::FILE_MAIN_C;
 use crate::core::build_config::{Config, validate_package_name};
 use crate::core::vcs::VcsKind;
-use crate::utils::cli_styles::{
-    BOLD_CYAN, BOLD_GREEN, Colorize, HELP_EXAMPLES_ST, HELP_SECTION_TITLE_ST, SUCCESS_ST,
-};
 use crate::utils::fs::check_dir;
-use crate::utils::log::sprintln;
 use std::{fs, io::Write};
 
 /// Executes the `dcr new` command to scaffold a new C/C++ project directory structure.
@@ -33,12 +29,12 @@ use std::{fs, io::Write};
 /// template source file generation (`src/main.c`), and initial VCS setup.
 pub fn new(args: &[String]) -> i32 {
     if args.first().is_some_and(|a| a == "--help") {
-        sprintln!(HELP_SECTION_TITLE_ST, "USAGE:");
-        sprintln!(HELP_EXAMPLES_ST, "    dcr new <name> [--vcs <git|none>]");
-        println!();
-        sprintln!(HELP_SECTION_TITLE_ST, "DESCRIPTION:");
-        println!("    Creates a new C/C++ project with the given name.");
-        println!("    The name may only contain ASCII letters, digits, '_' and '-'.");
+        let mut help = crate::utils::help::HelpBuilder::new("dcr new");
+        help.section("USAGE")
+            .example("dcr new <name> [--vcs <git|none>]");
+        help.description("Creates a new C/C++ project with the given name.")
+            .note("The name may only contain ASCII letters, digits, '_' and '-'.");
+        help.render();
         return 0;
     }
 
@@ -73,38 +69,27 @@ pub fn new(args: &[String]) -> i32 {
     }
 
     let project_name = &clean_args[0];
-    println!("Creating a Project `{}`...", project_name.style(BOLD_CYAN));
-
     if let Err(e) = validate_package_name(project_name) {
-        error!(
-            "Invalid project name `{}`: {e}",
-            project_name.style(BOLD_CYAN),
-        );
+        error!("Invalid project name `{}`: {e}", project_name,);
         return 1;
     }
 
     if items.contains(project_name) {
-        error!(
-            "Directory `{}` already exists\n",
-            project_name.style(BOLD_CYAN)
-        );
-        sprintln!(BOLD_CYAN, "Hint:");
-        println!(
+        error!("Directory `{}` already exists", project_name);
+        crate::utils::output::info(format!(
             "    Use `{}` to initialize an existing project\n    or specify a different project name",
-            "dcr init".style(BOLD_CYAN)
-        );
+            "dcr init"
+        ));
         return 1;
     }
+
+    crate::utils::output::status("Creating", format!("project `{project_name}`"));
 
     if fs::create_dir(project_name).is_err() {
         error!("Failed to create directory");
         return 1;
     }
-    println!(
-        "    {} Directory created {}",
-        "✔".style(SUCCESS_ST),
-        project_name
-    );
+    crate::utils::output::created(format!("directory `{project_name}`"));
 
     // Initialize and write project configuration manifest (dcr.toml).
     let toml_path = format!("./{project_name}/dcr.toml");
@@ -112,11 +97,7 @@ pub fn new(args: &[String]) -> i32 {
         error!("Failed to create dcr.toml");
         return 1;
     }
-    println!(
-        "    {} Created file {}",
-        "✔".style(SUCCESS_ST),
-        "dcr.toml".style(BOLD_CYAN)
-    );
+    crate::utils::output::created("dcr.toml");
 
     // Generate src directory and populate initial main.c file.
     if fs::create_dir_all(format!("./{project_name}/src")).is_err() {
@@ -135,11 +116,7 @@ pub fn new(args: &[String]) -> i32 {
         error!("Failed to write src/main.c");
         return 1;
     }
-    println!(
-        "    {} Created file {}",
-        "✔".style(SUCCESS_ST),
-        "src/main.c".style(BOLD_CYAN)
-    );
+    crate::utils::output::created("src/main.c");
 
     // Resolve target VCS mode based on CLI flags or parent directory state.
     let mut vcs_kind = VcsKind::Git;
@@ -164,7 +141,7 @@ pub fn new(args: &[String]) -> i32 {
             if let Err(e) = crate::core::vcs::init_vcs(vcs_kind, project_path) {
                 warn!("Failed to initialize git repository: {e}");
             } else {
-                println!("    {} Initialized git repository", "✔".style(SUCCESS_ST));
+                crate::utils::output::success("Initialized git repository");
             }
         } else {
             warn!(
@@ -178,11 +155,7 @@ pub fn new(args: &[String]) -> i32 {
         warn!("Failed to update .gitignore: {e}");
     }
 
-    println!(
-        "Project `{}` successfully created\n",
-        project_name.style(SUCCESS_ST)
-    );
-    sprintln!(BOLD_GREEN, "Next step:");
-    sprintln!(BOLD_CYAN, "    cd {}\n    dcr run", project_name);
+    crate::utils::output::success(format!("Created project `{project_name}`"));
+    crate::utils::output::info(format!("Next steps:\n  cd {project_name}\n  dcr run"));
     0
 }

@@ -18,9 +18,7 @@
 use crate::prelude::*;
 
 use crate::core::{build_config::Config, deps::register};
-use crate::utils::cli_styles::{Colorize, HELP_EXAMPLES_ST, HELP_SECTION_TITLE_ST, SUCCESS_ST};
 use crate::utils::fs::find_project_root;
-use crate::utils::log::sprintln;
 use toml::{Value, map::Map};
 
 /// Parsed arguments for the `dcr add` command.
@@ -59,27 +57,22 @@ pub struct AddArgs {
 /// Process exit code: `0` on success, non-zero on usage or I/O errors.
 pub fn add(args: &[String]) -> i32 {
     if args.first().is_some_and(|a| a == "--help") {
-        sprintln!(HELP_SECTION_TITLE_ST, "USAGE:");
-        sprintln!(
-            HELP_EXAMPLES_ST,
-            "    dcr add <name> <source> [--branch <b>] [--tag <t>] [--rev <r>]"
-        );
-        println!();
-        sprintln!(HELP_SECTION_TITLE_ST, "DESCRIPTION:");
-        println!("    Adds a dependency to the project.");
-        println!();
-        sprintln!(HELP_SECTION_TITLE_ST, "SOURCES:");
-        println!("    github:user/repo          GitHub repository");
-        println!("    gitlab:user/repo          GitLab repository");
-        println!("    git:host.com/user/repo    Generic git repository");
-        println!("    path:./path/to/lib        Local path dependency");
-        println!("    pkg-config:fmt            System pkg-config dependency");
-        println!("    <version>                 Version from registry");
-        println!();
-        sprintln!(HELP_SECTION_TITLE_ST, "OPTIONS:");
-        println!("    --branch <b>    Use a specific branch");
-        println!("    --tag <t>       Use a specific tag");
-        println!("    --rev <r>       Use a specific commit hash");
+        let mut help = crate::utils::help::HelpBuilder::new("dcr add");
+        help.section("USAGE")
+            .example("dcr add <name> <source> [--branch <b>] [--tag <t>] [--rev <r>]");
+        help.description("Adds a dependency to the project.");
+        help.section("SOURCES")
+            .item("github:user/repo", "GitHub repository")
+            .item("gitlab:user/repo", "GitLab repository")
+            .item("git:host.com/user/repo", "Generic git repository")
+            .item("path:./path/to/lib", "Local path dependency")
+            .item("pkg-config:fmt", "System pkg-config dependency")
+            .item("<version>", "Version from registry");
+        help.section("OPTIONS")
+            .item("--branch <b>", "Use a specific branch")
+            .item("--tag <t>", "Use a specific tag")
+            .item("--rev <r>", "Use a specific commit hash");
+        help.render();
         return 0;
     }
 
@@ -164,11 +157,7 @@ pub fn add(args: &[String]) -> i32 {
         return 1;
     }
 
-    println!(
-        "    {} dependency `{}` to dcr.toml",
-        "Added".style(SUCCESS_ST),
-        add_args.name
-    );
+    crate::utils::output::success(format!("Added dependency `{}` to dcr.toml", add_args.name));
     0
 }
 

@@ -19,12 +19,14 @@ use crate::prelude::*;
 
 use crate::cli::build::build;
 use crate::cli::flags::parse_build_run_flags;
+use crate::core::build::builder::artifact::{absolute_artifact_path, resolve_artifact_path};
+use crate::core::build::resolve::get_string_with_profile_and_target;
 use crate::core::build_config::Config;
 use crate::core::runner::run_binary;
-use crate::utils::build::{normalize_target_os, parse_version_info, substitute_vars};
-use crate::utils::cli_styles::{BOLD_GREEN, Colorize, HELP_EXAMPLES_ST, HELP_SECTION_TITLE_ST};
+use crate::utils::build::{
+    default_target_triple, normalize_kind, normalize_target_os, parse_version_info, substitute_vars,
+};
 use crate::utils::fs::{find_project_root, with_dir};
-use crate::utils::log::sprintln;
 use std::{path::Path, process::Command};
 
 /// Retrieves the run command from the config, preferring target-specific,
@@ -67,24 +69,21 @@ fn get_run_cmd(
 /// Process exit code from the built binary / `run.cmd`, or non-zero on build/setup failure.
 pub fn run(args: &[String]) -> i32 {
     if args.first().is_some_and(|a| a == "--help") {
-        sprintln!(HELP_SECTION_TITLE_ST, "USAGE:");
-        sprintln!(
-            HELP_EXAMPLES_ST,
-            "    dcr run [--debug | --release] [--target <triple>] [--force] [--clean] [--verbose] [-- <args>...]"
-        );
-        println!();
-        sprintln!(HELP_SECTION_TITLE_ST, "DESCRIPTION:");
-        println!("    Builds and runs the project. Only available for kind = \"bin\".");
-        println!("    Arguments after `--` are passed to the built binary (cargo-style).");
-        println!();
-        sprintln!(HELP_SECTION_TITLE_ST, "OPTIONS:");
-        println!("    --debug              Run with debug profile (default)");
-        println!("    --release            Run with release profile");
-        println!("    --target <triple>    Cross-compile for the given target");
-        println!("    --force              Force a full rebuild");
-        println!("    --clean              Clean before building");
-        println!("    --verbose            Print detailed build output");
-        println!("    -- <args>...         Arguments forwarded to the binary");
+        let mut help = crate::utils::help::HelpBuilder::new("dcr run");
+        help.section("USAGE").example("dcr run [--debug | --release] [--target <triple>] [--force] [--clean] [--verbose] [--offline] [--frozen] [-- <args>...]");
+        help.description("Builds and runs the project. Only available for kind = \"bin\".")
+            .note("Arguments after `--` are passed to the built binary (cargo-style).");
+        help.section("OPTIONS")
+            .item("--debug", "Run with debug profile (default)")
+            .item("--release", "Run with release profile")
+            .item("--target <triple>", "Cross-compile for the given target")
+            .item("--force", "Force a full rebuild")
+            .item("--clean", "Clean before building")
+            .item("--verbose", "Print detailed build output")
+            .item("--offline", "Resolve dependencies without network access")
+            .item("--frozen", "Require dcr.lock and do not update it")
+            .item("-- <args>...", "Arguments forwarded to the binary");
+        help.render();
         return 0;
     }
 
@@ -126,11 +125,7 @@ pub fn run(args: &[String]) -> i32 {
             let build_status = build(&args_for_build(&flags));
             if build_status == 0 {
                 let display = display_run_cmd(&cmd, &flags.bin_args);
-                println!(
-                    "  {} {}",
-                    format!("{:<9}", "run").style(BOLD_GREEN),
-                    display
-                );
+                crate::utils::output::status("run", display);
                 return run_shell_with_args(&cmd, &flags.bin_args);
             }
             return build_status;
@@ -213,11 +208,21 @@ fn run_project(
         }
     }
 
-    let build_kind = config
-        .get(&format!("build.{}.kind", flags.profile))
-        .and_then(|v| v.as_str())
-        .or_else(|| config.get("build.kind").and_then(|v| v.as_str()))
-        .unwrap_or("");
+    let lookup_target = target.clone().unwrap_or_else(default_target_triple);
+    let build_kind =
+        get_string_with_profile_and_target(&config, "kind", &flags.profile, Some(&lookup_target));
+    let output_filename = get_string_with_profile_and_target(
+        &config,
+        "filename",
+        &flags.profile,
+        Some(&lookup_target),
+    );
+    let output_extension = get_string_with_profile_and_target(
+        &config,
+        "extension",
+        &flags.profile,
+        Some(&lookup_target),
+    );
 
     let out_dir =
         crate::cli::build::get_build_string_with_profile(&config, "out_dir", &flags.profile);
@@ -239,7 +244,7 @@ fn run_project(
         .unwrap_or("");
     let run_cmd = get_run_cmd(&config, &flags.profile, target.as_deref(), version);
 
-    let kind = build_kind.trim();
+    let kind = normalize_kind(&build_kind);
     if run_cmd.is_none()
         && (kind == "staticlib"
             || kind == "sharedlib"
@@ -250,6 +255,27 @@ fn run_project(
         return Err("Cannot run library build".to_string());
     }
 
+    let bin_path = resolve_artifact_path(
+        kind,
+        &flags.profile,
+        project_name,
+        normalized_target_dir.as_deref(),
+        (!output_filename.is_empty()).then_some(output_filename.as_str()),
+        (!output_extension.is_empty()).then_some(output_extension.as_str()),
+    )
+    .map(|path| {
+        absolute_artifact_path(root, &path)
+            .to_string_lossy()
+            .to_string()
+    })
+    .unwrap_or_else(|| {
+        crate::platform::bin_path(
+            &flags.profile,
+            project_name,
+            normalized_target_dir.as_deref(),
+        )
+    });
+
     let build_status = if let Some(wroot) = workspace_root {
         with_dir(wroot, || {
             Ok(build(&args_for_workspace_build(flags, project_name)))
@@ -258,44 +284,21 @@ fn run_project(
     } else {
         build(&args_for_build(flags))
     };
-    let bin_path = crate::platform::bin_path(
-        &flags.profile,
-        project_name,
-        normalized_target_dir.as_deref(),
-    );
     if build_status == 0 {
         if let Some(cmd) = run_cmd {
             let display = display_run_cmd(&cmd, &flags.bin_args);
-            println!(
-                "  {} {}",
-                format!("{:<9}", "run").style(BOLD_GREEN),
-                display
-            );
+            crate::utils::output::status("run", display);
             return Ok(run_shell_with_args(&cmd, &flags.bin_args));
         }
         let display = display_bin_run(&bin_path, &flags.bin_args);
-        println!(
-            "  {} {}",
-            format!("{:<9}", "run").style(BOLD_GREEN),
-            display
-        );
-        return Ok(run_binary(
-            project_name,
-            &flags.profile,
-            normalized_target_dir.as_deref(),
-            &flags.bin_args,
-        ));
+        crate::utils::output::status("run", display);
+        return Ok(run_binary(&bin_path, &flags.bin_args));
     }
 
     let fallback_code = if let Some(cmd) = run_cmd {
         run_shell_with_args(&cmd, &flags.bin_args)
     } else {
-        run_binary(
-            project_name,
-            &flags.profile,
-            normalized_target_dir.as_deref(),
-            &flags.bin_args,
-        )
+        run_binary(&bin_path, &flags.bin_args)
     };
     if fallback_code != 1 {
         return Ok(fallback_code);
@@ -325,6 +328,12 @@ fn args_for_build(flags: &crate::cli::flags::BuildRunFlags) -> Vec<String> {
     if flags.verbose {
         args.push("--verbose".to_string());
     }
+    if flags.offline {
+        args.push("--offline".to_string());
+    }
+    if flags.frozen {
+        args.push("--frozen".to_string());
+    }
     args
 }
 
@@ -349,6 +358,12 @@ fn args_for_workspace_build(
     }
     if flags.verbose {
         args.push("--verbose".to_string());
+    }
+    if flags.offline {
+        args.push("--offline".to_string());
+    }
+    if flags.frozen {
+        args.push("--frozen".to_string());
     }
     args
 }

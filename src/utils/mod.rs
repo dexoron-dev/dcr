@@ -30,3 +30,5 @@ pub mod log;
 
 /// Text processing and manipulation helpers.
 pub mod cli_styles;
+pub mod help;
+pub mod output;

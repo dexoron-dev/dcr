@@ -100,12 +100,26 @@ fn dcr_builds_lib_package() {
 
     let toml = std::fs::read_to_string(dir.join("dcr.toml")).unwrap();
     let updated_toml = toml
-        .replace("kind = \"bin\"", "kind = \"staticlib\"")
+        .replace(
+            "kind = \"bin\"",
+            "kind = \"staticlib\"\ninclude = [\"include\", \"api\"]",
+        )
         .replace("type = \"none\"", "type = \"lib\"");
-    std::fs::write(dir.join("dcr.toml"), updated_toml).expect("failed to write toml");
+    std::fs::write(dir.join("dcr.toml"), updated_toml).unwrap();
 
-    std::fs::write(dir.join("src").join("my_lib.h"), "void hello();")
-        .expect("failed to write header");
+    let headers = [
+        ("src/my_lib.h", "my_lib.h"),
+        ("src/internal/detail.h", "internal/detail.h"),
+        ("include/SCT/types.h", "SCT/types.h"),
+        ("api/other/nested/types.h", "other/nested/types.h"),
+    ];
+    for (source, _) in headers {
+        let path = dir.join(source);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, source).unwrap();
+    }
+    std::fs::create_dir_all(dir.join("target/include")).unwrap();
+    std::fs::write(dir.join("target/include/stale.h"), "stale").unwrap();
 
     let envs = [("DCR_COMPILER", compiler)];
     let out = run_dcr_env(&["build"], &dir, &envs);
@@ -116,11 +130,25 @@ fn dcr_builds_lib_package() {
     assert!(out.status.success(), "dcr build should succeed");
 
     let target_dir = dir.join("target");
-    assert!(
-        target_dir.join("include").join("my_lib.h").is_file(),
-        "include/my_lib.h missing"
-    );
+    for (source, relative) in headers {
+        let dest = target_dir.join("include").join(relative);
+        assert_eq!(std::fs::read_to_string(dest).unwrap(), source);
+    }
+    assert!(!target_dir.join("include/types.h").exists());
+    assert!(!target_dir.join("include/stale.h").exists());
     assert!(target_dir.join("lib").exists(), "lib directory missing");
+    let nested = target_dir.join("include/SCT/types.h");
+    std::fs::remove_file(&nested).unwrap();
+    let out = run_dcr_env(&["build"], &dir, &envs);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(nested).unwrap(),
+        "include/SCT/types.h"
+    );
 }
 
 #[test]
@@ -161,6 +189,35 @@ fn path_prebuilt_dependency_without_manifest_links() {
         out.status.success(),
         "prebuilt path dependency build failed: {}",
         String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn path_prebuilt_dependency_reports_missing_declared_directory() {
+    let Some(compiler) = available_compiler() else {
+        eprintln!("no compiler found; skipping prebuilt path dependency validation test");
+        return;
+    };
+
+    let root = unique_sandbox_dir("path_prebuilt_missing_dir");
+    let dep = root.join("dep");
+    let app = root.join("app");
+    std::fs::create_dir_all(dep.join("lib")).unwrap();
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("dcr.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[build]\nlanguage = \"c\"\ncompiler = \"clang\"\nkind = \"bin\"\n\n[dependencies]\nprebuilt = { path = \"../dep\", include = [\"missing\"], lib = [\"lib\"], libs = [\"prebuilt\"] }\n",
+    )
+    .unwrap();
+    std::fs::write(app.join("src/main.c"), "int main(void) { return 0; }\n").unwrap();
+
+    let out = run_dcr_env(&["build"], &app, &[("DCR_COMPILER", compiler)]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("declares include directory `missing`")
+            && stderr.contains("does not exist"),
+        "unexpected missing-directory diagnostic: {stderr}"
     );
 }
 
@@ -227,7 +284,7 @@ fn path_dcr_dependency_is_built_before_consumer() {
     std::fs::create_dir_all(app.join("src")).unwrap();
     std::fs::write(
         dep.join("dcr.toml"),
-        "[package]\nname = \"mathlib\"\nversion = \"0.1.0\"\ntype = \"lib\"\n\n[build]\nlanguage = \"c\"\ncompiler = \"clang\"\nkind = \"staticlib\"\n",
+        "[package]\nname = \"mathlib\"\nversion = \"0.1.0\"\ntype = \"lib\"\n\n[build]\nlanguage = \"c\"\ncompiler = \"clang\"\nkind = \"staticlib\"\nfilename = \"libmath\"\n",
     )
     .unwrap();
     std::fs::write(dep.join("src/mathlib.h"), "int answer(void);\n").unwrap();
@@ -254,7 +311,75 @@ fn path_dcr_dependency_is_built_before_consumer() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(dep.join("target/include/mathlib.h").is_file());
-    assert!(dep.join("target/lib").is_dir());
+    let lib_name = if cfg!(windows) {
+        "libmath.lib"
+    } else {
+        "libmath.a"
+    };
+    assert!(
+        dep.join("target/lib").join(lib_name).is_file(),
+        "custom dependency filename should be packaged as {lib_name}"
+    );
+    let canonical_dep = dep.canonicalize().unwrap();
+    let canonical_dep_string = canonical_dep.to_string_lossy();
+    let canonical_dep_string = canonical_dep_string
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&canonical_dep_string);
+    let lock = std::fs::read_to_string(app.join("dcr.lock")).unwrap();
+    let document: toml::Value = toml::from_str(&lock).unwrap();
+    let source = document["package"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|package| package["name"].as_str() == Some("renamed"))
+        .and_then(|package| package["source"].as_str())
+        .unwrap();
+    assert_eq!(source, format!("path+{canonical_dep_string}"));
+}
+
+#[test]
+fn path_dcr_dependency_custom_extension_links() {
+    let Some(compiler) = available_compiler() else {
+        eprintln!("no compiler found; skipping custom extension dependency test");
+        return;
+    };
+    let root = unique_sandbox_dir("path_dcr_ext");
+    let dep = root.join("dep");
+    let app = root.join("app");
+    std::fs::create_dir_all(dep.join("src")).unwrap();
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        dep.join("dcr.toml"),
+        "[package]\nname = \"mathlib\"\nversion = \"0.1.0\"\ntype = \"lib\"\n\n[build]\nlanguage = \"c\"\ncompiler = \"clang\"\nkind = \"staticlib\"\nfilename = \"sct\"\nextension = \"a\"\n",
+    )
+    .unwrap();
+    std::fs::write(dep.join("src/mathlib.h"), "int answer(void);\n").unwrap();
+    std::fs::write(
+        dep.join("src/mathlib.c"),
+        "int answer(void) { return 42; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("dcr.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[build]\nlanguage = \"c\"\ncompiler = \"clang\"\nkind = \"bin\"\n\n[dependencies]\nrenamed = { path = \"../dep\" }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("src/main.c"),
+        "#include \"mathlib.h\"\nint main(void) { return answer() == 42 ? 0 : 1; }\n",
+    )
+    .unwrap();
+
+    let out = run_dcr_env(&["build"], &app, &[("DCR_COMPILER", compiler)]);
+    assert!(
+        out.status.success(),
+        "custom extension dependency build failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        dep.join("target/lib/sct.a").is_file(),
+        "custom extension should be packaged as target/lib/sct.a"
+    );
 }
 
 #[test]
@@ -396,7 +521,7 @@ fn git_dcr_dependency_is_cloned_built_and_locked() {
     let origin_url = origin.to_string_lossy().replace('\\', "/");
     std::fs::write(
         app.join("dcr.toml"),
-        format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[build]\nlanguage = \"c\"\ncompiler = \"clang\"\nkind = \"bin\"\n\n[dependencies]\ngitmath = {{ git = \"{origin_url}\", tag = \"v0.1.0\" }}\n"),
+        format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[build]\nlanguage = \"c\"\ncompiler = \"clang\"\nkind = \"bin\"\n\n[dependencies]\ngitmath = {{ git = \"{origin_url}\", tag = \"v0.1.0\", include = [\"include\"] }}\n"),
     )
     .unwrap();
     std::fs::write(
@@ -418,6 +543,57 @@ fn git_dcr_dependency_is_cloned_built_and_locked() {
     let lock = std::fs::read_to_string(app.join("dcr.lock")).unwrap();
     assert!(lock.contains("git+"));
     assert!(!lock.contains("checksum = \"\""));
+    let out = run_dcr_env(&["gen", "compile-commands"], &app, &[("HOME", &home_s)]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let db: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(app.join(".dcr/compile_commands.json")).unwrap())
+            .unwrap();
+    assert!(
+        db[0]["arguments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|arg| arg.as_str()?.strip_prefix("-I"))
+            .any(|dir| std::path::Path::new(dir).join("gitmath.h").is_file())
+    );
+    assert_eq!(std::fs::read_to_string(app.join("dcr.lock")).unwrap(), lock);
+
+    let out = run_dcr_env(
+        &["build", "--offline", "--frozen"],
+        &app,
+        &[("DCR_COMPILER", compiler), ("HOME", home_s.as_str())],
+    );
+    assert!(
+        out.status.success(),
+        "offline frozen build should use the cached checkout: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(std::fs::read_to_string(app.join("dcr.lock")).unwrap(), lock);
+
+    let changed_lock = lock.replacen("checksum = \"", "checksum = \"changed-", 1);
+    std::fs::write(app.join("dcr.lock"), changed_lock).unwrap();
+    let out = run_dcr_env(
+        &["build", "--frozen"],
+        &app,
+        &[("DCR_COMPILER", compiler), ("HOME", home_s.as_str())],
+    );
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("dcr.lock does not match"));
+    std::fs::write(app.join("dcr.lock"), &lock).unwrap();
+
+    std::fs::remove_file(app.join("dcr.lock")).unwrap();
+    let out = run_dcr_env(
+        &["build", "--frozen"],
+        &app,
+        &[("DCR_COMPILER", compiler), ("HOME", home_s.as_str())],
+    );
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Failed to read dcr.lock"));
+    std::fs::write(app.join("dcr.lock"), lock).unwrap();
 }
 
 #[test]
@@ -630,4 +806,90 @@ fn registry_dependency_is_built_from_cache() {
         dep.join("target").join("lib").exists(),
         "registry dependency library directory missing"
     );
+}
+
+#[test]
+fn registries_use_urls_priorities_and_fallback() {
+    let root = unique_sandbox_dir("registry_priority");
+    let app = root.join("app");
+    let home = root.join("home");
+    let dcr_home = home.join(".dcr");
+    let high = root.join("high");
+    let low = root.join("low");
+    std::fs::create_dir_all(&dcr_home).expect("failed to create dcr home");
+    std::fs::create_dir_all(&app).expect("failed to create app directory");
+    std::fs::create_dir_all(&high).expect("failed to create high-priority registry");
+    std::fs::create_dir_all(&low).expect("failed to create low-priority registry");
+
+    let out = run_dcr(&["init"], &app);
+    assert!(out.status.success(), "app init should succeed");
+
+    let file_url = |path: &std::path::Path| {
+        let mut value = path
+            .canonicalize()
+            .unwrap_or_else(|_| path.to_path_buf())
+            .to_string_lossy()
+            .replace('\\', "/");
+        if let Some(rest) = value.strip_prefix("//?/") {
+            value = rest.to_string();
+        }
+        format!("file://{value}")
+    };
+    let high_url = file_url(&high);
+    let low_url = file_url(&low);
+
+    std::fs::write(
+        dcr_home.join("config.toml"),
+        format!(
+            "[registry.high]\nurl = \"{high_url}\"\npriority = 20\n\n[registry.low]\nurl = \"{low_url}\"\npriority = 10\n"
+        ),
+    )
+    .expect("failed to write registry config");
+    std::fs::write(
+        high.join("index.json"),
+        r#"{"packages":[{"name":"shared","latest_version":"2.0.0","path":"/tmp/shared-high"}]}"#,
+    )
+    .expect("failed to write high-priority registry index");
+    std::fs::write(
+        low.join("index.json"),
+        r#"{"packages":[{"name":"shared","latest_version":"1.0.0","path":"/tmp/shared-low"},{"name":"fallback","latest_version":"3.0.0","path":"/tmp/fallback"}]}"#,
+    )
+    .expect("failed to write low-priority registry index");
+
+    let home_s = home.to_string_lossy().to_string();
+    let dcr_home_s = dcr_home.to_string_lossy().to_string();
+    let envs = [("HOME", home_s.as_str()), ("DCR_HOME", dcr_home_s.as_str())];
+
+    let out = run_dcr_env(&["add", "shared"], &app, &envs);
+    assert!(
+        out.status.success(),
+        "high-priority registry lookup should succeed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = run_dcr_env(&["add", "fallback"], &app, &envs);
+    assert!(
+        out.status.success(),
+        "lookup should fall back to the lower-priority registry: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let manifest = std::fs::read_to_string(app.join("dcr.toml")).unwrap();
+    assert!(manifest.contains("shared = \"2.0.0\""));
+    assert!(manifest.contains("fallback = \"3.0.0\""));
+
+    let out = run_dcr_env(&["--output", "json", "setup"], &app, &envs);
+    assert!(
+        out.status.success(),
+        "JSON registry setup should succeed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let setup: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let registries = setup["registries"].as_array().unwrap();
+    assert_eq!(registries.len(), 2);
+    assert!(registries.iter().any(|entry| {
+        entry["name"] == "high" && entry["url"] == high_url && entry["priority"] == 20
+    }));
+    assert!(registries.iter().any(|entry| {
+        entry["name"] == "low" && entry["url"] == low_url && entry["priority"] == 10
+    }));
 }

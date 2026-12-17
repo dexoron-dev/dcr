@@ -23,7 +23,7 @@ The version string is used as-is for registry lookup.
 
 ```toml
 [dependencies]
-dcr-math = { git = "https://github.com/dexoron/dcr-math-lib.git", tag = "v0.1.0" }
+dcr-math = { git = "https://github.com/dexoron-dev/dcr-math-lib.git", tag = "v0.1.0" }
 ```
 
 Fields: `git`, `branch`, `tag`, `rev`, `mode`, `include`, `lib`, `libs`.
@@ -72,11 +72,11 @@ url = "https://index.dcr.dexoron.tech"
 priority = 1
 ```
 
-Registry priority: order in `config.toml`. The `DCR_INDEX_PATH` variable overrides the path to `index.json`.
+Registry entries are tried by descending `priority`, with registry name as a deterministic tie-breaker. Each configured URL may point to an `index.json` file or to a registry directory containing `index.json`. The `DCR_INDEX_PATH` variable overrides remote registry loading with one local index file.
 
 ## Git dependencies
 
-Git dependencies are cloned into `~/.dcr/git/`; their exact checked-out commit is written to `dcr.lock`.
+Git dependencies are cloned into `$DCR_HOME/git/` when `DCR_HOME` is set. Otherwise DCR uses `XDG_CACHE_HOME/dcr/git` on Unix-like systems and `%USERPROFILE%/.dcr/git` on Windows. The selected ref and exact checked-out commit are written to `dcr.lock`.
 
 Both Git and path dependencies have two modes:
 
@@ -89,7 +89,7 @@ The mode is normally detected automatically. Use `mode = "build"` or `mode = "pr
 
 ```toml
 [dependencies]
-dcr-math = { git = "https://github.com/dexoron/dcr-math-lib.git", tag = "v0.1.0", mode = "prebuild", include = ["include"], lib = ["lib"], libs = ["dcr-math"] }
+dcr-math = { git = "https://github.com/dexoron-dev/dcr-math-lib.git", tag = "v0.1.0", mode = "prebuild", include = ["include"], lib = ["lib"], libs = ["dcr-math"] }
 ```
 
 DCR supports specifying branch/tag/rev for git sources:
@@ -140,7 +140,7 @@ If one repository contains both forms, keep the prebuilt files in `include/` and
 
 ```toml
 [dependencies]
-dcr-math = { git = "https://github.com/dexoron/dcr-math-lib.git", tag = "v0.1.0", mode = "prebuild", include = ["include"], lib = ["lib"], libs = ["dcr-math"] }
+dcr-math = { git = "https://github.com/dexoron-dev/dcr-math-lib.git", tag = "v0.1.0", mode = "prebuild", include = ["include"], lib = ["lib"], libs = ["dcr-math"] }
 ```
 
 For a local copy, replace `git` with `path = "../dcr-math-lib"`. In `prebuild` mode DCR does not run the dependency build, even when `dcr.toml` is present.
@@ -154,6 +154,6 @@ Created during `dcr build` for resolved registry, path, and Git dependencies. No
 ## Resolution process
 
 1. Resolve dependency sources (registry → git → path)
-2. Fetch git dependencies into `~/.dcr/git/` and check out the requested ref
+2. Fetch git dependencies into the configured DCR cache and check out the requested ref
 3. Build DCR package dependencies recursively
 4. Collect `include_dirs`, `lib_dirs`, `libs` for the compiler

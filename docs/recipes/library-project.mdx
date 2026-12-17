@@ -51,6 +51,12 @@ Artifacts:
 - `target/release/my-lib.lib` (Windows)
 - `target/include/` — header files
 
+DCR keeps subdirectories relative to each source or include root. With
+`include = ["include"]` under `[build]`, a header at `include/SCT/vector.h`
+is packaged as `target/include/SCT/vector.h`. Consumers can use
+`#include <SCT/vector.h>`. Workspace libraries share `target/include`, so
+each library should export a distinct path for its headers.
+
 ## Step 3: Use in another project
 
 ```bash

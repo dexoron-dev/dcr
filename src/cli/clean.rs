@@ -20,11 +20,7 @@ use crate::prelude::*;
 use crate::core::build_config::Config;
 use crate::core::workspace::parse_workspace;
 use crate::utils::build::{default_profile_flags, default_target_triple, parse_version_info};
-use crate::utils::cli_styles::{
-    BOLD_GREEN, Colorize, HELP_EXAMPLES_ST, HELP_SECTION_TITLE_ST, SUCCESS_ST,
-};
 use crate::utils::fs::{check_dir, find_project_root, with_dir};
-use crate::utils::log::sprintln;
 use glob::glob;
 use std::{fs, path::Path};
 
@@ -39,20 +35,16 @@ use std::{fs, path::Path};
 /// Process exit code: `0` on success, `1` on failure.
 pub fn clean(args: &[String]) -> i32 {
     if args.first().is_some_and(|a| a == "--help") {
-        sprintln!(HELP_SECTION_TITLE_ST, "USAGE:");
-        sprintln!(
-            HELP_EXAMPLES_ST,
-            "    dcr clean [--debug | --release] [--target <triple>] [--all]"
-        );
-        println!();
-        sprintln!(HELP_SECTION_TITLE_ST, "DESCRIPTION:");
-        println!("    Removes build artifacts from the target directory.");
-        println!();
-        sprintln!(HELP_SECTION_TITLE_ST, "OPTIONS:");
-        println!("    --debug              Clean debug artifacts (default)");
-        println!("    --release            Clean release artifacts");
-        println!("    --target <triple>    Clean artifacts for a specific target");
-        println!("    --all                Clean all workspace members");
+        let mut help = crate::utils::help::HelpBuilder::new("dcr clean");
+        help.section("USAGE")
+            .example("dcr clean [--debug | --release] [--target <triple>] [--all]");
+        help.description("Removes build artifacts from the target directory.");
+        help.section("OPTIONS")
+            .item("--debug", "Clean debug artifacts (default)")
+            .item("--release", "Clean release artifacts")
+            .item("--target <triple>", "Clean artifacts for a specific target")
+            .item("--all", "Clean all workspace members");
+        help.render();
         return 0;
     }
 
@@ -213,7 +205,7 @@ fn clean_project_at(
         if !items.contains(&"dcr.toml".to_string()) {
             return Err("dcr.toml file not found".to_string());
         }
-        println!("    Cleaning project `{}`", project_name.style(BOLD_GREEN));
+        crate::utils::output::status("Cleaning", format!("project `{project_name}`"));
         if let Some(profile) = profile {
             let target_dir = if let Some(t) = target {
                 format!("target/{t}/{profile}")
@@ -231,16 +223,12 @@ fn clean_project_at(
             if !dir_exists {
                 warn!("Directory target/{target_dir} not found");
             } else {
-                println!("    Profile: {}", profile.style(BOLD_GREEN));
+                crate::utils::output::status("Profile", profile);
                 if let Some(t) = target {
-                    println!("    Target: {}", t.style(BOLD_GREEN));
+                    crate::utils::output::status("Target", t);
                 }
                 let _ = fs::remove_dir_all(&target_dir);
-                println!(
-                    "{} Removed directory {}",
-                    "\n    ✔".style(SUCCESS_ST),
-                    target_dir
-                );
+                crate::utils::output::removed(format!("directory {target_dir}"));
             }
             clean_custom_paths(&config, profile)?;
             return Ok(());
@@ -248,7 +236,7 @@ fn clean_project_at(
 
         if items.contains(&"target".to_string()) {
             let _ = fs::remove_dir_all("target");
-            println!("{} Removed directory target", "\n    ✔".style(SUCCESS_ST));
+            crate::utils::output::removed("directory target");
         } else {
             warn!("Directory target not found");
         }

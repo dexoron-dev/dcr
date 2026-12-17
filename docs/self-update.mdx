@@ -15,21 +15,24 @@ dcr --update
 ## How it works
 
 1. DCR detects the current platform and architecture
-2. Fetches the latest release from `api.github.com/repos/dexoron/dcr/releases/latest`
+2. Fetches the latest release from `api.github.com/repos/dexoron-dev/dcr/releases/latest`
 3. Compares versions
 4. Downloads the matching asset (direct binary URL, not archive)
 5. Replaces the current executable via `self_replace`
 
 ## Asset naming
 
-Pattern: `dcr-<triple>` or `dcr-<triple>.exe`
+Pattern: `dcr-<triple>-<version>` or `dcr-<triple>-<version>.exe`
 
 | Platform | Asset name |
 |----------|-----------|
-| Linux x86_64 | `dcr-x86_64-unknown-linux-gnu` |
-| macOS x86_64 | `dcr-x86_64-apple-darwin` |
-| macOS ARM64 | `dcr-aarch64-apple-darwin` |
-| Windows x86_64 | `dcr-x86_64-pc-windows-msvc.exe` |
+| Linux x86_64 | `dcr-x86_64-unknown-linux-gnu-0.9.8` |
+| macOS x86_64 | `dcr-x86_64-apple-darwin-0.9.8` |
+| macOS ARM64 | `dcr-aarch64-apple-darwin-0.9.8` |
+| Windows x86_64 | `dcr-x86_64-pc-windows-msvc-0.9.8.exe` |
+
+Older releases that published `dcr-<triple>` without the version suffix are
+still accepted as a fallback.
 
 ## AUR
 

@@ -1,11 +1,11 @@
 [package]
 name = "dcr"
-version = "0.9.1"
+version = "0.9.8"
 edition = "2024"
 build = "build.rs"
 description = "DCR is a utility for managing C/C++ projects in a Cargo-like style."
 license = "GPL-3.0-or-later"
-repository = "https://github.com/dexoron/dcr"
+repository = "https://github.com/dexoron-dev/dcr"
 documentation = "https://dcr-tool.ru/docs"
 homepage = "https://dcr-tool.ru"
 
@@ -78,7 +78,7 @@ fatfs = { version = "0.3", optional = true }
 # Logging
 log = "0.4.34"
 env_logger = "0.11.11"
-owo-colors = "4"
+owo-colors = { version = "4", features = ["supports-colors"] }
 
 [profile.release]
 opt-level = "z"

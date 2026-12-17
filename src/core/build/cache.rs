@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 pub(crate) fn compute_build_fingerprint(
     ctx: &BuildContext,
     sources: &[String],
-    headers: &[PathBuf],
+    headers: &Headers,
     lib_files: &[PathBuf],
 ) -> Result<String, String> {
     let mut hasher = Sha256::new();
@@ -83,7 +83,8 @@ pub(crate) fn compute_build_fingerprint(
         let path = Path::new(source);
         update_hasher_with_file(&mut hasher, path)?;
     }
-    for header in headers {
+    for (header, relative) in headers {
+        hasher.update(relative.as_os_str().as_encoded_bytes());
         update_hasher_with_file(&mut hasher, header)?;
     }
     for lib in lib_files {
@@ -130,29 +131,18 @@ fn build_cache_path(profile: &str, target_dir: Option<&str>) -> PathBuf {
 
 /// Resolves the output path for the build artifact using the provided context.
 pub fn build_output_path(ctx: &BuildContext) -> String {
-    crate::core::build::builder::artifact::resolve_artifact_path(
-        ctx.kind,
-        ctx.profile,
-        ctx.project_name,
-        ctx.target_dir,
-        ctx.output_filename,
-        ctx.output_extension,
-    )
-    .unwrap_or_else(|| {
-        crate::platform::bin_path(
-            ctx.profile,
-            ctx.output_filename.unwrap_or(ctx.project_name),
-            ctx.target_dir,
-        )
-    })
+    crate::core::build::builder::artifact::output_path(ctx)
 }
+
+/// Source file mapped to its path under target/include.
+pub(crate) type Headers = std::collections::BTreeMap<PathBuf, PathBuf>;
 
 /// Collects header files from source roots and include directories, filtering out excluded paths.
 pub(crate) fn collect_header_files(
     ctx: &BuildContext,
     project_root: &Path,
-) -> Result<Vec<PathBuf>, String> {
-    let mut out = Vec::new();
+) -> Result<Headers, String> {
+    let mut headers = Headers::new();
     let mut roots = Vec::new();
     if ctx.source_roots.is_empty() {
         roots.push(project_root.join("src"));
@@ -162,6 +152,7 @@ pub(crate) fn collect_header_files(
     let abs_root = project_root
         .canonicalize()
         .unwrap_or_else(|_| project_root.to_path_buf());
+    let generated_include = abs_root.join("target/include");
     for dir in ctx.include_dirs {
         let p = Path::new(dir).to_path_buf();
         if let Ok(abs_p) = p.canonicalize() {
@@ -172,27 +163,34 @@ pub(crate) fn collect_header_files(
             roots.push(p);
         }
     }
+    // Explicit include roots take precedence over enclosing source roots.
     for root in roots {
-        if !root.exists() {
+        let root = root.canonicalize().unwrap_or(root);
+        if root.starts_with(&generated_include) {
             continue;
         }
-        if root.is_file() {
-            if is_header_file(&root) {
-                out.push(root);
-            }
-        } else {
-            collect_header_files_rec(&root, &mut out, ctx.exclude_dirs, ctx.include_paths)?;
+        if root.is_file() && is_header_file(&root) {
+            headers.insert(root.clone(), PathBuf::from(root.file_name().unwrap()));
+        } else if root.is_dir() {
+            collect_header_files_rec(
+                &root,
+                &root,
+                &generated_include,
+                &mut headers,
+                ctx.exclude_dirs,
+                ctx.include_paths,
+            )?;
         }
     }
-    out.sort();
-    out.dedup();
-    Ok(out)
+    Ok(headers)
 }
 
 /// Recursively scans a directory to collect header files, respecting exclusion rules.
 fn collect_header_files_rec(
+    root: &Path,
     dir: &Path,
-    out: &mut Vec<PathBuf>,
+    generated_include: &Path,
+    out: &mut Headers,
     exclude_dirs: &[PathBuf],
     include_paths: &[String],
 ) -> Result<(), String> {
@@ -202,11 +200,22 @@ fn collect_header_files_rec(
     for entry in fs::read_dir(dir).map_err(|err| format!("read_dir error: {err}"))? {
         let entry = entry.map_err(|err| format!("read_dir error: {err}"))?;
         let path = entry.path();
+        // A broad root such as "." also contains the previous package output.
+        if path == generated_include {
+            continue;
+        }
         if path.is_dir() {
             if common::is_excluded(&path, exclude_dirs, include_paths) && include_paths.is_empty() {
                 continue;
             }
-            collect_header_files_rec(&path, out, exclude_dirs, include_paths)?;
+            collect_header_files_rec(
+                root,
+                &path,
+                generated_include,
+                out,
+                exclude_dirs,
+                include_paths,
+            )?;
             continue;
         }
         if !path.is_file() {
@@ -216,7 +225,11 @@ fn collect_header_files_rec(
             continue;
         }
         if is_header_file(&path) {
-            out.push(path);
+            let relative = path
+                .strip_prefix(root)
+                .map_err(|err| err.to_string())?
+                .to_path_buf();
+            out.insert(path, relative);
         }
     }
     Ok(())

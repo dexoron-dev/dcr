@@ -22,42 +22,23 @@ use crate::cli::flags::parse_build_run_flags;
 use crate::cli::r#gen::{ProjectInfo, write_dcr_metadata};
 use crate::core::build::builder::artifact::{absolute_artifact_path, resolve_artifact_path};
 use crate::core::build::common;
+use crate::core::build::resolve::get_string_with_profile_and_target;
 use crate::core::build::{BuildEvent, BuildReporter, BuildRequest, run_build};
 use crate::core::build_config::Config;
 use crate::utils::build::{
-    get_config_opt, get_config_str, get_language_with_profile_or_default, get_string_with_profile,
-    normalize_kind, resolve_artifact_target_dir, resolve_compiler,
-};
-use crate::utils::cli_styles::{
-    BOLD_CYAN, BOLD_YELLOW, Colorize, HELP_EXAMPLES_ST, HELP_SECTION_TITLE_ST, SUCCESS_ST, Style,
+    default_target_triple, get_config_opt, get_config_str, get_language_with_profile_or_default,
+    get_string_with_profile, normalize_kind, resolve_artifact_target_dir, resolve_compiler,
 };
 use crate::utils::fs::{canonicalize_path, find_project_root};
-use crate::utils::log::sprintln;
+use crate::utils::output;
 use std::io::IsTerminal;
 use std::path::Path;
 use std::sync::{Arc, atomic::AtomicBool};
 
 pub use crate::core::build::get_build_string_with_profile;
 
-/// Formats a left-aligned status verb with the given style for CLI output.
-fn status(verb: &str, style: Style) -> String {
-    format!("{verb:<9}").style(style).to_string()
-}
-
 /// CLI build reporter that prints human-readable progress to stderr/stdout.
 struct CliReporter;
-
-impl CliReporter {
-    /// Prints a single status line with a styled verb and free-form rest text.
-    ///
-    /// # Parameters
-    /// - `verb`: Short status label (e.g. `"target"`, `"dep"`).
-    /// - `style`: Color/style constant for the verb.
-    /// - `rest`: Remaining message text after the verb.
-    fn line(&self, verb: &str, style: Style, rest: &str) {
-        eprintln!("  {} {}", status(verb, style), rest);
-    }
-}
 
 impl BuildReporter for CliReporter {
     /// Handles build events by printing progress, status lines, and compiler output.
@@ -72,7 +53,13 @@ impl BuildReporter for CliReporter {
                 target,
             } => {
                 common::finish_progress_line();
-                self.line("target", BOLD_CYAN, &format!("{index}/{total}  {target}"));
+                output::emit_event(
+                    "target_started",
+                    serde_json::json!({
+                        "index": index, "total": total, "target": target
+                    }),
+                    &format!("target {index}/{total} {target}"),
+                );
             }
             BuildEvent::ProjectStart {
                 name,
@@ -80,15 +67,23 @@ impl BuildReporter for CliReporter {
                 target,
             } => {
                 common::finish_progress_line();
-                self.line(
-                    "project",
-                    BOLD_CYAN,
-                    &format!("{name}  ({profile}, {target})"),
+                output::emit_event(
+                    "project_started",
+                    serde_json::json!({
+                        "name": name, "profile": profile, "target": target
+                    }),
+                    &format!("project {name} ({profile}, {target})"),
                 );
             }
             BuildEvent::DepBuilding { name, version } => {
                 common::finish_progress_line();
-                self.line("dep", BOLD_YELLOW, &format!("{name} v{version}"));
+                output::emit_event(
+                    "dependency_building",
+                    serde_json::json!({
+                        "name": name, "version": version
+                    }),
+                    &format!("dep {name} v{version}"),
+                );
             }
             BuildEvent::DepReady {
                 name,
@@ -98,34 +93,55 @@ impl BuildReporter for CliReporter {
                 common::finish_progress_line();
                 // Only announce deps that were actually rebuilt this run.
                 if rebuilt {
-                    self.line("ready", SUCCESS_ST, &format!("{name} v{version}"));
+                    output::emit_event(
+                        "dependency_ready",
+                        serde_json::json!({
+                            "name": name, "version": version, "rebuilt": rebuilt
+                        }),
+                        &format!("ready {name} v{version}"),
+                    );
                 }
             }
             BuildEvent::Compiling { name, version } => {
                 common::finish_progress_line();
-                let label = format!("  {} {} v{}", status("compile", SUCCESS_ST), name, version);
+                let label = format!(
+                    "  {}",
+                    output::progress_label("compile", &format!("{name} v{version}"))
+                );
                 // Terminals use an in-place progress line; non-TTY gets a plain log line.
-                common::set_progress_label(Some(label.clone()));
-                if !std::io::stderr().is_terminal() {
-                    eprintln!("{label}");
+                if output::mode() == output::Mode::Human {
+                    common::set_progress_label(Some(label.clone()));
+                }
+                if output::mode() != output::Mode::Human || !std::io::stderr().is_terminal() {
+                    output::emit_event(
+                        "compiling",
+                        serde_json::json!({
+                            "name": name, "version": version
+                        }),
+                        &format!("compile {name} v{version}"),
+                    );
                 }
             }
             BuildEvent::Packing { path } => {
                 common::finish_progress_line();
-                self.line("pack", BOLD_CYAN, path);
+                output::emit_event(
+                    "packing",
+                    serde_json::json!({ "path": path }),
+                    &format!("pack {path}"),
+                );
             }
             BuildEvent::Finished { secs } => {
                 common::finish_progress_line();
-                self.line("done", SUCCESS_ST, &format!("in {secs}s"));
+                output::emit_event(
+                    "finished",
+                    serde_json::json!({ "seconds": secs }),
+                    &format!("done in {secs}s"),
+                );
             }
             BuildEvent::CompilerOutput { stream, text } => {
                 // Pause the progress spinner so compiler text is not overwritten.
                 common::interrupt_progress_for_output();
-                if stream == "stderr" {
-                    eprint!("{text}");
-                } else {
-                    print!("{text}");
-                }
+                output::compiler_output(stream, text);
             }
         }
     }
@@ -144,26 +160,24 @@ impl BuildReporter for CliReporter {
 /// Process exit code: `0` on success or help, non-zero on failure.
 pub fn build(args: &[String]) -> i32 {
     if args.first().is_some_and(|a| a == "--help") {
-        sprintln!(HELP_SECTION_TITLE_ST, "USAGE:");
-        sprintln!(
-            HELP_EXAMPLES_ST,
-            "    dcr build [--debug | --release] [--target <triple>] [--force] [--clean] [--verbose] [--print-artifact-path]"
-        );
-        println!();
-        sprintln!(HELP_SECTION_TITLE_ST, "DESCRIPTION:");
-        println!("    Compiles the project. Default profile is --debug.");
-        println!();
-        sprintln!(HELP_SECTION_TITLE_ST, "OPTIONS:");
-        println!("    --debug              Build with debug profile (default)");
-        println!("    --release            Build with release profile");
-        println!("    --target <triple>    Cross-compile for the given target");
-        println!("    --force              Force a full rebuild");
-        println!("    --clean              Clean before building");
-        println!("    --verbose            Print detailed build output");
-        println!("    --workspace <name>   Build a specific workspace member");
-        println!(
-            "    --print-artifact-path  Print absolute main artifact path on stdout after success"
-        );
+        let mut help = crate::utils::help::HelpBuilder::new("dcr build");
+        help.description("Compiles the project. Default profile is --debug.");
+        help.section("USAGE").example("dcr build [options]");
+        help.section("OPTIONS")
+            .item("--debug", "Build with debug profile (default)")
+            .item("--release", "Build with release profile")
+            .item("--target <triple>", "Cross-compile for the given target")
+            .item("--force", "Force a full rebuild")
+            .item("--clean", "Clean before building")
+            .item("--verbose", "Print detailed build output")
+            .item("--offline", "Resolve dependencies without network access")
+            .item("--frozen", "Require dcr.lock and do not update it")
+            .item("--workspace <name>", "Build a specific workspace member")
+            .item(
+                "--print-artifact-path",
+                "Print the absolute main artifact path",
+            );
+        help.render();
         return 0;
     }
 
@@ -220,6 +234,8 @@ pub fn build(args: &[String]) -> i32 {
         target: flags.target.clone(),
         force: flags.force,
         verbose: flags.verbose,
+        offline: flags.offline,
+        frozen: flags.frozen,
         workspace: flags.workspace.clone(),
         cancel,
     };
@@ -234,13 +250,21 @@ pub fn build(args: &[String]) -> i32 {
                 if flags.print_artifact_path
                     && let Some(ref path) = info.artifact_path
                 {
-                    println!("{path}");
+                    if crate::utils::output::mode() == crate::utils::output::Mode::Json {
+                        crate::utils::output::write_stdout_raw(&format!("{path}\n"));
+                    } else {
+                        crate::say!("{path}");
+                    }
                 }
             } else if flags.print_artifact_path
                 && let Some(path) =
                     fallback_artifact_path(&root, &flags.profile, flags.target.as_deref())
             {
-                println!("{path}");
+                if crate::utils::output::mode() == crate::utils::output::Mode::Json {
+                    crate::utils::output::write_stdout_raw(&format!("{path}\n"));
+                } else {
+                    crate::say!("{path}");
+                }
             }
             0
         }
@@ -276,17 +300,33 @@ fn resolve_post_build_info(
     }
     let name = get_config_str(&config, "package.name");
     let version = get_config_str(&config, "package.version");
-    let language = get_language_with_profile_or_default(&config, profile);
-    let standard = get_string_with_profile(&config, "standard", profile);
-    let cxx_standard = get_string_with_profile(&config, "cxx_standard", profile);
-    let compiler_s = get_string_with_profile(&config, "compiler", profile);
-    let kind = normalize_kind(&get_string_with_profile(&config, "kind", profile)).to_string();
     let build_target = cli_target
         .map(|s| s.to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| get_string_with_profile(&config, "target", profile));
-    let output_filename_s = get_string_with_profile(&config, "filename", profile);
-    let output_extension_s = get_string_with_profile(&config, "extension", profile);
+    let lookup_target = if build_target.trim().is_empty() {
+        default_target_triple()
+    } else {
+        build_target.clone()
+    };
+    let language = get_language_with_profile_or_default(&config, profile);
+    let standard =
+        get_string_with_profile_and_target(&config, "standard", profile, Some(&lookup_target));
+    let cxx_standard =
+        get_string_with_profile_and_target(&config, "cxx_standard", profile, Some(&lookup_target));
+    let compiler_s =
+        get_string_with_profile_and_target(&config, "compiler", profile, Some(&lookup_target));
+    let kind = normalize_kind(&get_string_with_profile_and_target(
+        &config,
+        "kind",
+        profile,
+        Some(&lookup_target),
+    ))
+    .to_string();
+    let output_filename_s =
+        get_string_with_profile_and_target(&config, "filename", profile, Some(&lookup_target));
+    let output_extension_s =
+        get_string_with_profile_and_target(&config, "extension", profile, Some(&lookup_target));
     let output_filename = if output_filename_s.is_empty() {
         None
     } else {
@@ -368,20 +408,42 @@ fn resolve_post_build_info(
 
 /// Best-effort absolute main artifact path when full post-build info is unavailable.
 ///
-/// Assumes a binary (`"bin"`) kind and uses the package name plus profile,
-/// target, and `out_dir` settings from config.
+/// Reads kind, target, `filename`, and `extension` from config so the fallback
+/// agrees with the builder for custom artifact names.
 fn fallback_artifact_path(root: &Path, profile: &str, target: Option<&str>) -> Option<String> {
     let config = Config::open(root.join("dcr.toml").to_str()?).ok()?;
     let name = get_config_str(&config, "package.name");
     if name.is_empty() {
         return None;
     }
-    let build_target = target.unwrap_or("").to_string();
+    let build_target = target
+        .map(str::to_string)
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| get_string_with_profile(&config, "target", profile));
+    let lookup_target = if build_target.trim().is_empty() {
+        default_target_triple()
+    } else {
+        build_target.clone()
+    };
+    let kind_raw =
+        get_string_with_profile_and_target(&config, "kind", profile, Some(&lookup_target));
+    let kind = normalize_kind(&kind_raw);
+    let filename =
+        get_string_with_profile_and_target(&config, "filename", profile, Some(&lookup_target));
+    let extension =
+        get_string_with_profile_and_target(&config, "extension", profile, Some(&lookup_target));
     let out_dir = get_string_with_profile(&config, "out_dir", profile);
     let has_explicit = !build_target.trim().is_empty();
     let target_dir =
         resolve_artifact_target_dir(root, None, profile, &build_target, &out_dir, has_explicit);
-    let rel = resolve_artifact_path("bin", profile, &name, Some(&target_dir), None, None)?;
+    let rel = resolve_artifact_path(
+        kind,
+        profile,
+        &name,
+        Some(&target_dir),
+        (!filename.is_empty()).then_some(filename.as_str()),
+        (!extension.is_empty()).then_some(extension.as_str()),
+    )?;
     Some(
         absolute_artifact_path(root, &rel)
             .to_string_lossy()

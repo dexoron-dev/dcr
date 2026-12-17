@@ -17,8 +17,6 @@
 
 use crate::prelude::*;
 
-use crate::utils::cli_styles::{HELP_EXAMPLES_ST, HELP_SECTION_TITLE_ST};
-use crate::utils::log::sprintln;
 use serde::Deserialize;
 use std::fs;
 use std::io::Read;
@@ -27,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const LATEST_RELEASE_URL: &str = "https://api.github.com/repos/dexoron/dcr/releases/latest";
+const LATEST_RELEASE_URL: &str = "https://api.github.com/repos/dexoron-dev/dcr/releases/latest";
 
 /// Metadata for the latest GitHub release of DCR.
 #[derive(Debug, Deserialize)]
@@ -57,11 +55,10 @@ struct ReleaseAsset {
 /// `0` on success / already up to date / pacman-managed refuse; `1` on error.
 pub fn flag_update(args: &[String]) -> i32 {
     if args.first().is_some_and(|a| a == "--help") {
-        sprintln!(HELP_SECTION_TITLE_ST, "USAGE:");
-        sprintln!(HELP_EXAMPLES_ST, "    dcr --update");
-        println!();
-        sprintln!(HELP_SECTION_TITLE_ST, "DESCRIPTION:");
-        println!("    Updates DCR to the latest version from GitHub Releases.");
+        let mut help = crate::utils::help::HelpBuilder::new("dcr --update");
+        help.section("USAGE").example("dcr --update");
+        help.description("Updates DCR to the latest version from GitHub Releases.");
+        help.render();
         return 0;
     }
 
@@ -81,8 +78,9 @@ pub fn flag_update(args: &[String]) -> i32 {
     // Refuse self-update when the binary is owned by pacman/AUR.
     if let Some(package_name) = pacman_owned_package(&current_exe) {
         warn!("This dcr binary is managed by pacman/AUR");
-        println!(
-            "Update via package manager: yay/paru -Syu {package_name} or sudo pacman -Syu {package_name}"
+        crate::utils::output::status(
+            "Update via package manager:",
+            format!("yay/paru -Syu {package_name} or sudo pacman -Syu {package_name}"),
         );
         return 0;
     }
@@ -101,11 +99,11 @@ pub fn flag_update(args: &[String]) -> i32 {
     // Normalize the tag by stripping a leading `v` before comparison.
     let latest_version = release.tag_name.trim_start_matches('v');
     if latest_version == current_version {
-        println!("Latest version is already installed: {current_version}");
+        crate::utils::output::status("Up to date", current_version);
         return 0;
     }
 
-    let candidate_names = asset_candidates(target);
+    let candidate_names = asset_candidates(target, latest_version);
     let Some(asset) = release
         .assets
         .iter()
@@ -139,7 +137,9 @@ pub fn flag_update(args: &[String]) -> i32 {
     }
 
     let _ = fs::remove_file(&temp_path);
-    println!("Update completed: {current_version} -> {latest_version}");
+    crate::utils::output::success(format!(
+        "Updated DCR: {current_version} -> {latest_version}"
+    ));
     0
 }
 
@@ -177,13 +177,21 @@ fn download_asset(url: &str) -> Result<Vec<u8>, String> {
 }
 
 /// Builds the list of expected asset file names for the given build target.
-fn asset_candidates(target: &str) -> Vec<String> {
-    let mut names = vec![format!("dcr-{target}")];
+fn asset_candidates(target: &str, version: &str) -> Vec<String> {
+    let windows = target.contains("-windows-") || target.ends_with("-windows");
+    let mut names = Vec::new();
 
-    // Windows releases may publish the binary with an `.exe` suffix.
-    if target.contains("-windows-") || target.ends_with("-windows") {
+    // Current release naming: dcr-<target>-<version>[.exe].
+    if windows {
+        names.push(format!("dcr-{target}-{version}.exe"));
+    }
+    names.push(format!("dcr-{target}-{version}"));
+
+    // Keep accepting older releases that did not include the version.
+    if windows {
         names.push(format!("dcr-{target}.exe"));
     }
+    names.push(format!("dcr-{target}"));
 
     names
 }
@@ -234,4 +242,29 @@ fn pacman_owned_package(path: &Path) -> Option<String> {
 #[cfg(not(target_os = "linux"))]
 fn pacman_owned_package(_path: &Path) -> Option<String> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::asset_candidates;
+
+    #[test]
+    fn asset_candidates_match_release_names() {
+        assert_eq!(
+            asset_candidates("x86_64-unknown-linux-gnu", "0.7.3"),
+            vec![
+                "dcr-x86_64-unknown-linux-gnu-0.7.3",
+                "dcr-x86_64-unknown-linux-gnu",
+            ]
+        );
+        assert_eq!(
+            asset_candidates("x86_64-pc-windows-msvc", "0.7.3"),
+            vec![
+                "dcr-x86_64-pc-windows-msvc-0.7.3.exe",
+                "dcr-x86_64-pc-windows-msvc-0.7.3",
+                "dcr-x86_64-pc-windows-msvc.exe",
+                "dcr-x86_64-pc-windows-msvc",
+            ]
+        );
+    }
 }

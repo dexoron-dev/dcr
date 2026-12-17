@@ -12,7 +12,7 @@ sidebar_label: Introduction
 curl -fsSL https://sh.dcr-tool.ru | sh -s -- self-install
 export PATH="$HOME/.dcr/bin:$PATH"
 dcrup install stable                 # auto: cf → gh → sf → ya
-# dcrup install stable --mirror cf   # CloudFlare / GitHub / SourceForge / Yandex
+# dcrup install stable --mirror cf   # CloudFlare (others: gh / sf / ya)
 
 # Create a project
 dcr new my-app
@@ -44,6 +44,7 @@ dcr gen vscode
 | [Testing](/docs/testing/test-framework) | Built-in test framework |
 | [Recipes](/docs/recipes/cross-to-windows) | Common scenarios |
 | [IDE Integration](/docs/ide-integration) | VS Code, CLion, compile_commands.json |
+| [AI Agents](/docs/ai-agent) | Stable workflow and MCP integration contract |
 | [Self Update](/docs/self-update) | Auto-update |
 | [FAQ](/docs/faq) | Frequently asked questions |
 | [Changelog](/docs/changelog) | Version history |

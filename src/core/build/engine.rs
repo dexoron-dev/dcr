@@ -27,22 +27,23 @@ use crate::core::build::report::{
     BuildError, BuildEvent, BuildOutcome, BuildReporter, BuildRequest,
 };
 use crate::core::build::resolve::{
-    get_build_string_with_profile, get_config_value, get_lang_list, get_lang_string,
-    get_list_with_profile_and_target, get_string_with_profile_and_target, get_targets,
+    get_bool_with_profile_and_target, get_build_string_with_profile, get_config_value,
+    get_lang_string, get_list_with_profile_and_target, get_string_with_profile_and_target,
+    get_targets, resolve_cflags,
 };
 use crate::core::build::steps::{
     StepVars, build_step_flags, build_steps_need_run, clean_generated_files,
     get_build_steps_with_profile, run_build_steps, verify_expectations,
 };
 use crate::core::build_config::Config;
+use crate::core::deps::common::ResolveOptions;
 use crate::core::deps::resolve_deps;
 use crate::core::workspace::parse_workspace;
 use crate::utils::build::{
-    default_target_triple, get_bool_with_profile, get_config_opt, get_config_str,
-    get_language_with_profile, is_bare_metal_target, normalize_kind, normalize_platform,
-    normalize_target_os, parse_version_info, prepend_clang_target_flag, primary_language,
-    resolve_artifact_target_dir, resolve_compiler, resolve_pkg_config_flags, resolve_tool,
-    substitute_vars,
+    PkgConfigOptions, default_target_triple, get_bool_with_profile, get_config_opt, get_config_str,
+    get_language_with_profile, normalize_kind, normalize_platform, normalize_target_os,
+    parse_version_info, prepend_clang_target_flag, primary_language, resolve_artifact_target_dir,
+    resolve_compiler, resolve_pkg_config, resolve_tool, substitute_vars,
 };
 use crate::utils::fs::check_dir;
 use std::fs;
@@ -115,6 +116,10 @@ pub fn run_build(
         req.force,
         req.verbose,
         req.workspace.as_deref(),
+        ResolveOptions {
+            offline: req.offline,
+            frozen: req.frozen,
+        },
         &req.cancel,
         rep,
     )
@@ -131,6 +136,7 @@ fn build_all(
     force: bool,
     verbose: bool,
     workspace: Option<&str>,
+    resolve_options: ResolveOptions,
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
 ) -> Result<f64, String> {
@@ -161,6 +167,7 @@ fn build_all(
                 force,
                 verbose,
                 Some(root),
+                resolve_options,
                 cancel,
                 &mut *rep,
             )?;
@@ -241,6 +248,7 @@ fn build_all(
                         force,
                         verbose,
                         Some(root),
+                        resolve_options,
                         cancel,
                         &mut *rep,
                     )?;
@@ -254,6 +262,7 @@ fn build_all(
                     force,
                     verbose,
                     Some(root),
+                    resolve_options,
                     cancel,
                     &mut *rep,
                 )?;
@@ -268,6 +277,7 @@ fn build_all(
                     force,
                     verbose,
                     None,
+                    resolve_options,
                     cancel,
                     &mut *rep,
                 )?;
@@ -282,6 +292,7 @@ fn build_all(
                 force,
                 verbose,
                 None,
+                resolve_options,
                 cancel,
                 &mut *rep,
             )?;
@@ -302,6 +313,7 @@ fn build_workspace(
     force: bool,
     verbose: bool,
     workspace_root: Option<&Path>,
+    resolve_options: ResolveOptions,
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
 ) -> Result<(), String> {
@@ -315,6 +327,7 @@ fn build_workspace(
             force,
             verbose,
             workspace_root,
+            resolve_options,
             cancel,
             &mut *rep,
         )?;
@@ -333,6 +346,7 @@ fn build_project_at(
     force: bool,
     verbose: bool,
     workspace_root: Option<&Path>,
+    resolve_options: ResolveOptions,
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
 ) -> Result<(), String> {
@@ -346,6 +360,7 @@ fn build_project_at(
         force,
         verbose,
         workspace_root,
+        resolve_options,
         cancel,
         rep,
         &mut dependency_stack,
@@ -363,6 +378,7 @@ fn build_project_at_with_stack(
     force: bool,
     verbose: bool,
     workspace_root: Option<&Path>,
+    resolve_options: ResolveOptions,
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
     dependency_stack: &mut Vec<PathBuf>,
@@ -388,6 +404,7 @@ fn build_project_at_with_stack(
         force,
         verbose,
         workspace_root,
+        resolve_options,
         cancel,
         rep,
         dependency_stack,
@@ -407,6 +424,7 @@ fn build_project_at_inner(
     force: bool,
     verbose: bool,
     workspace_root: Option<&Path>,
+    resolve_options: ResolveOptions,
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
     dependency_stack: &mut Vec<PathBuf>,
@@ -475,6 +493,13 @@ fn build_project_at_inner(
         .or_else(implicit_build_target)
         .unwrap_or(host_target);
     let build_target = Some(build_target_owned.as_str());
+    let pkg_config_static = get_bool_with_profile_and_target(
+        &config,
+        "pkg_config_static",
+        profile,
+        build_target,
+        false,
+    );
     let build_language = get_language_with_profile(&config, profile)?;
     let build_qt = get_bool_with_profile(&config, "qt", profile, false);
     let lang_key = primary_language(&build_language);
@@ -513,8 +538,7 @@ fn build_project_at_inner(
         .or_else(|| get_config_opt(&config, "toolchain.moc"));
     let tc_rcc = get_config_value(&config, "toolchain", "rcc", profile, build_target)
         .or_else(|| get_config_opt(&config, "toolchain.rcc"));
-    let mut build_cflags =
-        get_list_with_profile_and_target(&config, "cflags", profile, build_target)?;
+    let mut build_cflags = resolve_cflags(&config, &lang_key, profile, build_target)?;
     let mut build_ldflags =
         get_list_with_profile_and_target(&config, "ldflags", profile, build_target)?;
     let build_ldscript =
@@ -537,53 +561,12 @@ fn build_project_at_inner(
     let freestanding = get_bool_with_profile(&config, "freestanding", profile, false);
     let lto = get_bool_with_profile(&config, "lto", profile, false);
     let strip = get_bool_with_profile(&config, "strip", profile, false);
-    let opt_level = get_string_with_profile_and_target(&config, "opt_level", profile, build_target);
-    let debug = get_bool_with_profile(&config, "debug", profile, profile != "release");
-    let warnings = get_list_with_profile_and_target(&config, "warnings", profile, build_target)?;
     let panic_val = get_string_with_profile_and_target(&config, "panic", profile, build_target);
     let panic_abort = panic_val == "abort";
     let codegen_units: usize =
         get_string_with_profile_and_target(&config, "codegen-units", profile, build_target)
             .parse()
             .unwrap_or(0);
-
-    if build_cflags.is_empty() && !freestanding && !is_bare_metal_target(build_target) {
-        if !opt_level.is_empty() {
-            build_cflags.push(format!("-O{opt_level}"));
-        } else {
-            build_cflags.push(match profile {
-                "release" => "-O3".to_string(),
-                _ => "-O0".to_string(),
-            });
-        }
-        if debug {
-            build_cflags.push("-g".to_string());
-        }
-        if warnings.is_empty() {
-            if profile == "debug" {
-                build_cflags.push("-Wall".to_string());
-                build_cflags.push("-Wextra".to_string());
-            }
-        } else {
-            for w in &warnings {
-                build_cflags.push(format!("-W{w}"));
-            }
-        }
-        match profile {
-            "debug" => {
-                build_cflags.push("-fno-omit-frame-pointer".to_string());
-                build_cflags.push("-DDCR_DEBUG".to_string());
-            }
-            "release" => {
-                build_cflags.push("-DNDEBUG".to_string());
-            }
-            _ => {}
-        }
-    }
-
-    for flag in get_lang_list(&config, &lang_key, "flags", profile, build_target)? {
-        build_cflags.push(flag);
-    }
 
     if lto {
         build_cflags.push("-flto".to_string());
@@ -609,10 +592,14 @@ fn build_project_at_inner(
         tc_as.as_deref(),
     );
     let resolved_linker = resolve_tool("DCR_LD", tc_ld.as_deref());
-    prepend_clang_target_flag(&mut build_cflags, build_target, &resolved_compiler);
+    // The host triple is still used for native target-specific configuration and
+    // artifact paths, but native Clang must select the platform SDK implicitly.
+    // Pass --target only when the user/config explicitly requested a target.
+    let compiler_target = if explicit_target { build_target } else { None };
+    prepend_clang_target_flag(&mut build_cflags, compiler_target, &resolved_compiler);
     prepend_clang_target_flag(
         &mut build_ldflags,
-        build_target,
+        compiler_target,
         resolved_linker.as_deref().unwrap_or(&resolved_compiler),
     );
     let resolved_archiver = resolve_tool("DCR_AR", tc_ar.as_deref());
@@ -658,24 +645,9 @@ fn build_project_at_inner(
                 .iter()
                 .find(|m| m.path.canonicalize().unwrap_or_else(|_| m.path.clone()) == current_abs)
             {
+                ws_include_dirs = ws.include_dirs(current_member, wroot);
                 for dep_name in &current_member.deps {
                     if let Some(dep_member) = ws.members.iter().find(|m| &m.name == dep_name) {
-                        let dep_inc = dep_member.path.join("include");
-                        let dep_src = dep_member.path.join("src");
-                        let dep_target_inc = dep_member.path.join("target").join("include");
-                        let ws_target_inc = wroot.join("target").join("include");
-                        if dep_inc.is_dir() {
-                            ws_include_dirs.push(dep_inc.to_string_lossy().to_string());
-                        }
-                        if dep_src.is_dir() {
-                            ws_include_dirs.push(dep_src.to_string_lossy().to_string());
-                        }
-                        if dep_target_inc.is_dir() {
-                            ws_include_dirs.push(dep_target_inc.to_string_lossy().to_string());
-                        }
-                        if ws_target_inc.is_dir() {
-                            ws_include_dirs.push(ws_target_inc.to_string_lossy().to_string());
-                        }
                         let dep_target_lib = dep_member.path.join("target").join("lib");
                         if dep_target_lib.is_dir() {
                             ws_lib_dirs.push(dep_target_lib.to_string_lossy().to_string());
@@ -696,19 +668,47 @@ fn build_project_at_inner(
                             ws_lib_dirs.push(dep_build_lib2.to_string_lossy().to_string());
                         }
                         let dep_toml = dep_member.path.join("dcr.toml");
-                        let is_lib = if dep_toml.is_file() {
-                            if let Ok(dep_config) = Config::open(&dep_toml.to_string_lossy()) {
-                                let kind =
-                                    get_build_string_with_profile(&dep_config, "kind", profile);
-                                kind == "staticlib" || kind == "sharedlib"
-                            } else {
-                                false
-                            }
-                        } else {
-                            false
-                        };
+                        let dep_config = dep_toml
+                            .is_file()
+                            .then(|| Config::open(&dep_toml.to_string_lossy()).ok())
+                            .flatten();
+                        let is_lib = dep_config.as_ref().is_some_and(|dep_config| {
+                            let kind = get_string_with_profile_and_target(
+                                dep_config,
+                                "kind",
+                                profile,
+                                build_target,
+                            );
+                            kind == "staticlib" || kind == "sharedlib"
+                        });
                         if is_lib {
-                            ws_libs.push(dep_member.name.clone());
+                            // Mirror `package_library`: a member's artifact is
+                            // copied into the `lib` of the nearest `target`
+                            // ancestor of that member's artifact directory.
+                            let dep_out_dir = dep_config
+                                .as_ref()
+                                .map(|dep_config| {
+                                    get_build_string_with_profile(dep_config, "out_dir", profile)
+                                })
+                                .unwrap_or_default();
+                            let dep_target_dir = resolve_artifact_target_dir(
+                                &dep_member.path,
+                                Some(wroot),
+                                profile,
+                                build_target_owned.as_str(),
+                                &dep_out_dir,
+                                has_explicit_target,
+                            );
+                            let dep_lib_root =
+                                find_target_root(&dep_target_dir, &dep_member.path.join("target"))
+                                    .join("lib");
+                            ws_libs.push(crate::core::deps::package_link_name(
+                                &dep_member.path,
+                                &dep_member.name,
+                                profile,
+                                build_target,
+                                Some(&dep_lib_root),
+                            ));
                         }
                     }
                 }
@@ -716,7 +716,13 @@ fn build_project_at_inner(
         }
     }
 
-    let mut resolved = resolve_deps(&config, profile, build_target, project_root)?;
+    let mut resolved = resolve_deps(
+        &config,
+        profile,
+        build_target,
+        project_root,
+        resolve_options,
+    )?;
     resolved.include_dirs.extend(ws_include_dirs);
     resolved.lib_dirs.extend(ws_lib_dirs);
     resolved.libs.extend(ws_libs);
@@ -751,6 +757,7 @@ fn build_project_at_inner(
             force,
             verbose,
             None,
+            resolve_options,
             cancel,
             &mut *rep,
             dependency_stack,
@@ -766,11 +773,20 @@ fn build_project_at_inner(
             build_target,
             &mut resolved,
             &mut transitive_roots,
+            resolve_options,
         )?;
     }
 
+    let pkg_resolution = resolve_pkg_config(
+        &pkg_configs,
+        &build_cflags,
+        &build_ldflags,
+        PkgConfigOptions {
+            static_linking: pkg_config_static,
+        },
+    )?;
     let (mut resolved_cflags, mut resolved_ldflags) =
-        resolve_pkg_config_flags(&pkg_configs, &build_cflags, &build_ldflags)?;
+        (pkg_resolution.cflags, pkg_resolution.ldflags);
     resolved_cflags.extend(resolved.cflags.clone());
     resolved_ldflags.extend(resolved.ldflags.clone());
     let mut combined_excludes = Vec::new();
@@ -933,7 +949,19 @@ fn build_project_at_inner(
     let headers = collect_header_files(&ctx, project_root)?;
     let lib_files = collect_lib_files(&ctx);
     let fingerprint = compute_build_fingerprint(&ctx, &sources, &headers, &lib_files)?;
+    let is_library =
+        ctx.package_type == Some("lib") || matches!(ctx.kind, "staticlib" | "sharedlib");
+    let package_root = ctx
+        .target_dir
+        .map(|dir| find_target_root(dir, &project_root.join("target")))
+        .unwrap_or_else(|| project_root.join("target"));
     let mut skip = should_skip_build(&ctx, &fingerprint);
+    if skip && is_library {
+        let include = package_root.join("include");
+        skip = headers
+            .values()
+            .all(|relative| include.join(relative).is_file());
+    }
     let debug_enabled = std::env::var("DCR_DEBUG").is_ok();
     if steps_dirty {
         skip = false;
@@ -953,10 +981,18 @@ fn build_project_at_inner(
         if cancel.load(Ordering::SeqCst) {
             return Err("Build interrupted".to_string());
         }
-        write_build_fingerprint(&ctx, &fingerprint)?;
     }
-    if ctx.package_type == Some("lib") || ctx.kind == "staticlib" || ctx.kind == "sharedlib" {
-        package_library(&ctx, &headers, project_root)?;
+    if is_library {
+        let shared = workspace_root.is_some() || config.get("workspace").is_some();
+        package_library(
+            &ctx,
+            &headers,
+            &package_root,
+            shared.then_some(project_root),
+        )?;
+    }
+    if !skip {
+        write_build_fingerprint(&ctx, &fingerprint)?;
     }
     let mut post_steps_dirty = build_steps_need_run(&build_post_steps, &step_vars)?;
     if force {
@@ -1000,6 +1036,7 @@ fn extend_transitive_link_deps(
     target: Option<&str>,
     consumer_deps: &mut crate::core::deps::common::ResolvedDeps,
     visited: &mut std::collections::HashSet<PathBuf>,
+    resolve_options: ResolveOptions,
 ) -> Result<(), String> {
     let root = package_root
         .canonicalize()
@@ -1009,7 +1046,7 @@ fn extend_transitive_link_deps(
     }
     let config =
         Config::open(&root.join("dcr.toml").to_string_lossy()).map_err(|err| err.to_string())?;
-    let deps = resolve_deps(&config, profile, target, &root)?;
+    let deps = resolve_deps(&config, profile, target, &root, resolve_options)?;
     consumer_deps.include_dirs.extend(deps.include_dirs);
     consumer_deps.lib_dirs.extend(deps.lib_dirs);
     consumer_deps.libs.extend(deps.libs);
@@ -1022,6 +1059,7 @@ fn extend_transitive_link_deps(
             target,
             consumer_deps,
             visited,
+            resolve_options,
         )?;
     }
     Ok(())
@@ -1062,43 +1100,52 @@ fn find_target_root(dir: &str, fallback: &Path) -> PathBuf {
 /// Packages the built library by copying headers and libs to the target include and lib directories.
 fn package_library(
     ctx: &BuildContext,
-    headers: &[PathBuf],
-    project_root: &Path,
+    headers: &super::cache::Headers,
+    target_root: &Path,
+    workspace_member: Option<&Path>,
 ) -> Result<(), String> {
-    let target_root = if let Some(dir) = ctx.target_dir {
-        find_target_root(dir, &project_root.join("target"))
-    } else {
-        project_root.join("target")
-    };
-
     let include_dir = target_root.join("include");
     let lib_dir = target_root.join("lib");
 
+    // A standalone package owns its entire include directory. Workspace
+    // members share it, so only retire paths previously exported by this member.
+    if workspace_member.is_none() && include_dir.exists() {
+        fs::remove_dir_all(&include_dir)
+            .map_err(|e| format!("Failed to clean header directory {:?}: {}", include_dir, e))?;
+    }
     fs::create_dir_all(&include_dir).map_err(|e| e.to_string())?;
     fs::create_dir_all(&lib_dir).map_err(|e| e.to_string())?;
 
-    for header in headers {
-        if let Some(name) = header.file_name() {
-            let dest = include_dir.join(name);
-            fs::copy(header, dest)
-                .map_err(|e| format!("Failed to copy header {:?}: {}", header, e))?;
-        }
+    if let Some(member) = workspace_member {
+        package_workspace_headers(target_root, member, headers)?;
+    } else {
+        copy_headers(&include_dir, headers)?;
     }
 
     let mut outputs = Vec::new();
-    if ctx.kind == "staticlib" || ctx.kind == "any" {
-        outputs.push(crate::platform::lib_path(
+    if ctx.kind == "staticlib" || ctx.kind == "sharedlib" {
+        outputs.push(crate::core::build::cache::build_output_path(ctx));
+    } else if ctx.kind == "any" {
+        if let Some(path) = crate::core::build::builder::artifact::resolve_artifact_path(
+            "staticlib",
             ctx.profile,
             ctx.project_name,
             ctx.target_dir,
-        ));
-    }
-    if ctx.kind == "sharedlib" || ctx.kind == "any" {
-        outputs.push(crate::platform::shared_lib_path(
+            ctx.output_filename,
+            ctx.output_extension,
+        ) {
+            outputs.push(path);
+        }
+        if let Some(path) = crate::core::build::builder::artifact::resolve_artifact_path(
+            "sharedlib",
             ctx.profile,
             ctx.project_name,
             ctx.target_dir,
-        ));
+            ctx.output_filename,
+            ctx.output_extension,
+        ) {
+            outputs.push(path);
+        }
     }
 
     for output in outputs {
@@ -1112,6 +1159,87 @@ fn package_library(
     }
 
     Ok(())
+}
+
+fn copy_headers(include_dir: &Path, headers: &super::cache::Headers) -> Result<(), String> {
+    for (header, relative) in headers {
+        let dest = include_dir.join(relative);
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create header directory {:?}: {}", parent, e))?;
+        }
+        fs::copy(header, &dest)
+            .map_err(|e| format!("Failed to copy header {:?}: {}", header, e))?;
+    }
+    Ok(())
+}
+
+fn package_workspace_headers(
+    target_root: &Path,
+    member: &Path,
+    headers: &super::cache::Headers,
+) -> Result<(), String> {
+    use std::collections::BTreeMap;
+
+    let include = target_root.join("include");
+    let index = target_root.join(".dcr-headers.json");
+    // Separate the lock from the index so an atomic rename keeps the lock valid.
+    let lock =
+        fs::File::create(target_root.join(".dcr-headers.lock")).map_err(|e| e.to_string())?;
+    lock.lock().map_err(|e| e.to_string())?;
+    let mut owners: BTreeMap<PathBuf, PathBuf> = match fs::read(&index) {
+        Ok(data) => {
+            serde_json::from_slice(&data).map_err(|e| format!("Invalid header index: {e}"))?
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+        Err(e) => return Err(e.to_string()),
+    };
+    let member = crate::utils::fs::canonicalize_path(member);
+    let base = crate::utils::fs::canonicalize_path(target_root);
+    let member = member
+        .strip_prefix(base.parent().unwrap_or(&base))
+        .unwrap_or(&member)
+        .to_path_buf();
+    let mut stale = std::collections::BTreeSet::new();
+    for (path, owner) in &owners {
+        if owner == &member {
+            stale.insert(path.clone());
+        }
+    }
+    for path in headers.values() {
+        if let Some(owner) = owners.get(path)
+            && owner != &member
+        {
+            return Err(format!(
+                "Workspace header {} is exported by both {} and {}",
+                path.display(),
+                owner.display(),
+                member.display()
+            ));
+        }
+        stale.remove(path);
+        owners.insert(path.clone(), member.clone());
+    }
+    copy_headers(&include, headers)?;
+    for path in stale {
+        if !path
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+        {
+            return Err(format!("Invalid packaged header path: {}", path.display()));
+        }
+        if let Err(e) = fs::remove_file(include.join(&path))
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(format!(
+                "Failed to remove old header {}: {e}",
+                path.display()
+            ));
+        }
+        owners.remove(&path);
+    }
+    let data = serde_json::to_vec(&owners).map_err(|e| e.to_string())?;
+    crate::utils::fs::atomic_write(&index, data).map_err(|e| e.to_string())
 }
 
 /// Holds the resolved executable paths for Qt tools.
@@ -1197,7 +1325,7 @@ fn resolve_qt_host_bins(pkgs: &[String]) -> Option<PathBuf> {
 
 /// Executes pkg-config to get a variable value for a package and returns the path if valid.
 fn query_pkg_config_var(pkg: &str, var: &str) -> Option<PathBuf> {
-    let output = std::process::Command::new("pkg-config")
+    let output = std::process::Command::new(crate::utils::build::pkg_config_executable())
         .arg(format!("--variable={var}"))
         .arg(pkg)
         .output()

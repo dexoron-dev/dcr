@@ -20,11 +20,7 @@ use crate::prelude::*;
 use crate::core::build::common;
 use crate::core::build_config::Config;
 use crate::utils::build::{get_bool_with_profile, get_list_with_profile};
-use crate::utils::cli_styles::{
-    ALERT_ST, BOLD_GREEN, Colorize, HELP_EXAMPLES_ST, HELP_SECTION_TITLE_ST, SUCCESS_ST,
-};
 use crate::utils::fs::find_project_root;
-use crate::utils::log::sprintln;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -33,15 +29,13 @@ use std::process::Command;
 /// Scans source roots (configurable via build.roots) and tests/ directory.
 pub fn lint(args: &[String]) -> i32 {
     if args.first().is_some_and(|a| a == "--help") {
-        sprintln!(HELP_SECTION_TITLE_ST, "USAGE:");
-        sprintln!(HELP_EXAMPLES_ST, "    dcr lint [--fix]");
-        println!();
-        sprintln!(HELP_SECTION_TITLE_ST, "DESCRIPTION:");
-        println!("    Runs clang-tidy on all C/C++ source files.");
-        println!("    Scans source roots (configurable via build.roots) and tests/ directory.");
-        println!();
-        sprintln!(HELP_SECTION_TITLE_ST, "OPTIONS:");
-        println!("    --fix    Apply clang-tidy suggestions automatically");
+        let mut help = crate::utils::help::HelpBuilder::new("dcr lint");
+        help.section("USAGE").example("dcr lint [--fix]");
+        help.description("Runs clang-tidy on all C/C++ source files.")
+            .note("Scans source roots (configurable via build.roots) and tests/ directory.");
+        help.section("OPTIONS")
+            .item("--fix", "Apply clang-tidy suggestions automatically");
+        help.render();
         return 0;
     }
 
@@ -120,15 +114,17 @@ pub fn lint(args: &[String]) -> i32 {
     files.sort();
 
     if files.is_empty() {
-        println!("    {} No files to lint", "Lint".style(BOLD_GREEN));
+        crate::utils::output::status("Lint", "no files to lint");
         return 0;
     }
 
-    println!(
-        "    {} {} files {}",
-        "Linting".style(BOLD_GREEN),
-        files.len(),
-        if do_fix { "(with --fix)" } else { "" }
+    crate::utils::output::status(
+        "Linting",
+        format!(
+            "{} files {}",
+            files.len(),
+            if do_fix { "(with --fix)" } else { "" }
+        ),
     );
 
     let mut total_issues = 0u32;
@@ -164,14 +160,12 @@ pub fn lint(args: &[String]) -> i32 {
         if issue_count > 0 {
             total_issues += issue_count as u32;
             failed += 1;
-            print!("  {} ", "×".style(ALERT_ST));
-            println!("{} ({} issues)", file, issue_count);
+            crate::utils::output::warning(format!("{file} ({issue_count} issues)"));
             for issue in &issues {
-                println!("    {}", issue);
+                crate::utils::output::compiler_output("stderr", issue);
             }
         } else {
-            print!("  {} ", "✓".style(SUCCESS_ST));
-            println!("{}", file);
+            crate::utils::output::status("Checked", file);
         }
     }
 
@@ -179,19 +173,11 @@ pub fn lint(args: &[String]) -> i32 {
     let passed = total - failed as usize;
 
     if failed == 0 {
-        println!(
-            "    {} {} files, no issues",
-            "Lint".style(SUCCESS_ST),
-            total
-        );
+        crate::utils::output::success(format!("Finished checking {total} files; no issues"));
     } else {
-        println!(
-            "    {} {}/{} files passed, {} issues found",
-            "Lint".style(ALERT_ST),
-            passed,
-            total,
-            total_issues
-        );
+        crate::utils::output::warning(format!(
+            "Finished checking {total} files; {passed} passed, {total_issues} issues found"
+        ));
     }
 
     0

@@ -41,7 +41,7 @@ You can:
 
 ### If you want to submit changes (code, translation, documentation)
 
-1. Fork the required repository: `dexoron/dcr` (main project) or `dexoron/dcr-site` (project website).
+1. Fork the required repository: `dexoron-dev/dcr` (main project) or `dexoron-dev/dcr-site` (project website).
 2. Make your changes following the rules in `CONTRIBUTING.md`.
 3. Push changes to your fork.
 4. Open a Pull Request.
@@ -49,7 +49,7 @@ You can:
 
 ### If you want to report a problem or suggest an idea
 
-1. Open the relevant repository: `dexoron/dcr` or `dexoron/dcr-site`.
+1. Open the relevant repository: `dexoron-dev/dcr` or `dexoron-dev/dcr-site`.
 2. Go to the `Issues` tab.
 3. Create an Issue and specify its type (bug, suggestion, question/help).
 4. Describe the problem or idea clearly and concisely.

@@ -593,50 +593,90 @@ pub fn resolve_tool(env_key: &str, fallback: Option<&str>) -> Option<String> {
     fallback.map(|v| v.to_string())
 }
 
-/// Resolves pkg-config flags for packages.
-pub fn resolve_pkg_config_flags(
-    pkgs: &[String],
-    base_cflags: &[String],
-    base_ldflags: &[String],
-) -> Result<(Vec<String>, Vec<String>), String> {
-    let mut cflags = base_cflags.to_vec();
-    let mut ldflags = base_ldflags.to_vec();
-    for pkg in pkgs {
-        let c_out = run_pkg_config(pkg, "--cflags")?;
-        let l_out = run_pkg_config(pkg, "--libs")?;
-        cflags.extend(split_flags(&c_out));
-        ldflags.extend(split_flags(&l_out));
-    }
-    Ok((cflags, ldflags))
+/// Options shared by all pkg-config resolution entry points.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PkgConfigOptions {
+    /// Pass `--static` when querying compiler and linker flags.
+    pub static_linking: bool,
 }
 
-/// Resolves pkg-config flags, falling back on error.
-pub fn resolve_pkg_config_flags_lossy(
+/// Result of resolving one or more pkg-config packages.
+#[derive(Debug, Clone)]
+pub struct PkgConfigResolution {
+    pub cflags: Vec<String>,
+    pub ldflags: Vec<String>,
+    pub executable: String,
+    pub versions: Vec<String>,
+}
+
+/// Resolves pkg-config flags and package metadata using one shared resolver.
+pub fn resolve_pkg_config(
     pkgs: &[String],
     base_cflags: &[String],
     base_ldflags: &[String],
-) -> (Vec<String>, Vec<String>) {
-    match resolve_pkg_config_flags(pkgs, base_cflags, base_ldflags) {
-        Ok(flags) => flags,
-        Err(err) => {
-            eprintln!("Warning: {err}");
-            (base_cflags.to_vec(), base_ldflags.to_vec())
-        }
+    options: PkgConfigOptions,
+) -> Result<PkgConfigResolution, String> {
+    let mut cflags = base_cflags.to_vec();
+    let mut ldflags = base_ldflags.to_vec();
+    let mut versions = Vec::with_capacity(pkgs.len());
+    let executable = pkg_config_executable();
+    for pkg in pkgs {
+        let c_out = run_pkg_config_with_options(pkg, "--cflags", options)?;
+        let l_out = run_pkg_config_with_options(pkg, "--libs", options)?;
+        cflags.extend(split_flags(&c_out));
+        ldflags.extend(split_flags(&l_out));
+        versions.push(
+            run_pkg_config_with_options(pkg, "--modversion", options)?
+                .trim()
+                .to_string(),
+        );
     }
+    Ok(PkgConfigResolution {
+        cflags,
+        ldflags,
+        executable,
+        versions,
+    })
 }
 
 /// Runs pkg-config command and returns output.
 pub fn run_pkg_config(pkg: &str, arg: &str) -> Result<String, String> {
-    let output = std::process::Command::new("pkg-config")
+    run_pkg_config_with_options(pkg, arg, PkgConfigOptions::default())
+}
+
+/// Runs pkg-config with shared options. `PKG_CONFIG_PATH` and
+/// `PKG_CONFIG_LIBDIR` are inherited by the child process unchanged.
+pub fn run_pkg_config_with_options(
+    pkg: &str,
+    arg: &str,
+    options: PkgConfigOptions,
+) -> Result<String, String> {
+    let executable = pkg_config_executable();
+    let mut command = std::process::Command::new(&executable);
+    if options.static_linking {
+        command.arg("--static");
+    }
+    let output = command
         .arg(arg)
         .arg(pkg)
         .output()
-        .map_err(|err| format!("Failed to run pkg-config: {err}"))?;
+        .map_err(|err| format!("Failed to run {executable}: {err}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("pkg-config failed for {pkg}: {stderr}"));
+        return Err(format!("{executable} failed for {pkg}: {stderr}"));
     }
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+/// Returns the executable selected by `PKG_CONFIG`, falling back to `pkg-config`.
+pub fn pkg_config_executable() -> String {
+    std::env::var("PKG_CONFIG")
+        .ok()
+        .and_then(|value| {
+            let value = value.trim().to_string();
+            (!value.is_empty()).then_some(value)
+        })
+        .unwrap_or_else(|| "pkg-config".to_string())
 }
 
 // The split_flags function parses pkg-config output, handling quoted strings and whitespace to split into individual flags.
@@ -780,6 +820,13 @@ mod tests {
         let mut flags = vec!["-O2".to_string()];
         prepend_clang_target_flag(&mut flags, Some("aarch64-apple-darwin"), "gcc");
         assert_eq!(flags, vec!["-O2".to_string()]);
+    }
+
+    #[test]
+    fn native_clang_target_is_not_added_without_explicit_target() {
+        let mut flags = vec!["-O3".to_string()];
+        prepend_clang_target_flag(&mut flags, None, "clang");
+        assert_eq!(flags, vec!["-O3".to_string()]);
     }
 
     /// Test for parse_version_parts function.

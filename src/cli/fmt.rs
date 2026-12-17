@@ -17,10 +17,6 @@
 
 use crate::prelude::*;
 
-use crate::utils::cli_styles::{
-    BOLD_GREEN, Colorize, HELP_EXAMPLES_ST, HELP_SECTION_TITLE_ST, SUCCESS_ST,
-};
-use crate::utils::log::sprintln;
 use glob::glob;
 use std::process::Command;
 
@@ -32,12 +28,11 @@ use std::process::Command;
 /// If the first argument is `--help`, prints usage information and returns 0.
 pub fn fmt(args: &[String]) -> i32 {
     if args.first().is_some_and(|a| a == "--help") {
-        sprintln!(HELP_SECTION_TITLE_ST, "USAGE:");
-        sprintln!(HELP_EXAMPLES_ST, "    dcr fmt");
-        println!();
-        sprintln!(HELP_SECTION_TITLE_ST, "DESCRIPTION:");
-        println!("    Formats all C/C++ source files using clang-format.");
-        println!("    Scans src/ and tests/ directories recursively.");
+        let mut help = crate::utils::help::HelpBuilder::new("dcr fmt");
+        help.section("USAGE").example("dcr fmt");
+        help.description("Formats all C/C++ source files using clang-format.")
+            .note("Scans src/ and tests/ directories recursively.");
+        help.render();
         return 0;
     }
 
@@ -73,22 +68,18 @@ pub fn fmt(args: &[String]) -> i32 {
     }
 
     if files.is_empty() {
-        println!("    {} No files to format", "Format".style(BOLD_GREEN));
+        crate::utils::output::status("Format", "no files to format");
         return 0;
     }
 
     // Format the collected files
-    println!(
-        "    {} {} files",
-        "Formatting".style(BOLD_GREEN),
-        files.len()
-    );
+    crate::utils::output::status("Formatting", format!("{} files", files.len()));
 
     let status = Command::new("clang-format").arg("-i").args(&files).status();
 
     match status {
         Ok(s) if s.success() => {
-            println!("    {} successful", "Format".style(SUCCESS_ST));
+            crate::utils::output::success("Format successful");
             0
         }
         Ok(s) => {

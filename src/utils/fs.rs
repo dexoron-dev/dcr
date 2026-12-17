@@ -21,9 +21,14 @@ use std::path::{Path, PathBuf};
 
 /// Resolves the path to the user's home directory across different operating systems.
 ///
-/// Checks the `HOME` environment variable (Unix-like systems) first,
-/// then falls back to `USERPROFILE` (Windows).
+/// Resolves the native user home directory across Unix-like systems and Windows.
 pub fn home_dir() -> Option<PathBuf> {
+    // On Windows, Git Bash may expose HOME as a POSIX path such as `/c/...`.
+    // USERPROFILE is the native path and is safe for Rust filesystem APIs.
+    #[cfg(windows)]
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        return Some(PathBuf::from(profile));
+    }
     if let Ok(home) = std::env::var("HOME") {
         return Some(PathBuf::from(home));
     }
@@ -31,6 +36,24 @@ pub fn home_dir() -> Option<PathBuf> {
         return Some(PathBuf::from(profile));
     }
     None
+}
+
+/// Returns DCR's shared configuration and cache directory.
+pub fn dcr_config_dir() -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("DCR_HOME") {
+        let dir = dir.trim();
+        if !dir.is_empty() {
+            return Some(PathBuf::from(dir));
+        }
+    }
+    #[cfg(not(windows))]
+    if let Ok(cache) = std::env::var("XDG_CACHE_HOME") {
+        let cache = cache.trim();
+        if !cache.is_empty() {
+            return Some(PathBuf::from(cache).join("dcr"));
+        }
+    }
+    home_dir().map(|home| home.join(".dcr"))
 }
 
 /// Converts a byte slice into a lowercase hexadecimal string.

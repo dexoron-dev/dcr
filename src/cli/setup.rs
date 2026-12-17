@@ -15,33 +15,60 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-use crate::utils::cli_styles::{HELP_EXAMPLES_ST, HELP_SECTION_TITLE_ST};
-use crate::utils::log::sprintln;
-
 /// Sets up DCR registries by loading the registry manager and printing the list of registries.
 pub fn setup(args: &[String]) -> i32 {
     if args.first().is_some_and(|a| a == "--help") {
-        sprintln!(HELP_SECTION_TITLE_ST, "USAGE:");
-        sprintln!(HELP_EXAMPLES_ST, "    dcr setup");
-        println!();
-        sprintln!(HELP_SECTION_TITLE_ST, "DESCRIPTION:");
-        println!("    Sets up DCR registries. Downloads and indexes");
-        println!("    package registries for dependency resolution.");
+        let mut help = crate::utils::help::HelpBuilder::new("dcr setup");
+        help.section("USAGE").example("dcr setup");
+        help.description("Show configured package registries and their priorities.");
+        help.render();
         return 0;
     }
 
-    println!("Setting up DCR registries...");
     // Load and process the registries, returning 0 on success or 1 on error
     match crate::core::registry::RegistryManager::load() {
         Ok(manager) => {
-            println!("Loaded {} registries.", manager.config.registry.len());
-            for (name, reg) in manager.config.registry {
-                println!("- {}: {} (priority {})", name, reg.url, reg.priority);
+            if crate::utils::output::mode() == crate::utils::output::Mode::Json {
+                let mut registries = manager
+                    .config
+                    .registry
+                    .iter()
+                    .map(|(name, registry)| {
+                        serde_json::json!({
+                            "name": name,
+                            "url": registry.url,
+                            "priority": registry.priority,
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                registries.sort_by(|left, right| {
+                    left["name"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .cmp(right["name"].as_str().unwrap_or_default())
+                });
+                let value = serde_json::json!({
+                    "schema_version": 1,
+                    "config_dir": manager.path,
+                    "index_path": crate::core::deps::register::get_index_path(),
+                    "cache_root": crate::core::deps::register::get_registry_cache_root(),
+                    "registries": registries,
+                });
+                crate::utils::output::write_stdout_raw(&format!("{value}\n"));
+                return 0;
             }
+            let mut lines = vec![format!(
+                "Loaded {} registries (configured)",
+                manager.config.registry.len()
+            )];
+            for (name, reg) in manager.config.registry {
+                lines.push(format!("  {name}: {} (priority {})", reg.url, reg.priority));
+            }
+            crate::say!("{}", lines.join("\n"));
             0
         }
         Err(e) => {
-            println!("Error: {}", e);
+            crate::utils::output::error!("{e}");
             1
         }
     }
