@@ -20,12 +20,14 @@ use crate::prelude::*;
 use crate::cli::build;
 use crate::config::{FILE_DCR_TEST_H, FILE_TEST_C, flags};
 use crate::core::build::resolve::{
-    get_list_with_profile_and_target, get_string_with_profile_and_target,
+    get_bool_with_profile_and_target, get_list_with_profile_and_target,
+    get_string_with_profile_and_target,
 };
 use crate::core::build_config::Config;
 use crate::utils::build::{
-    default_target_triple, get_config_opt, get_config_str, get_language_with_profile,
-    get_list_with_profile, get_string_with_profile, resolve_compiler, resolve_pkg_config_flags,
+    PkgConfigOptions, default_target_triple, get_config_opt, get_config_str,
+    get_language_with_profile, get_list_with_profile, get_string_with_profile, resolve_compiler,
+    resolve_pkg_config,
 };
 use crate::utils::fs::{find_project_root, with_dir};
 use std::fs;
@@ -152,7 +154,22 @@ fn run_testsuite(profile: &str) -> Result<i32, String> {
         get_list_with_profile_and_target(&config, "ldflags", profile, Some(&lookup_target))?;
     let pkg_configs =
         get_list_with_profile_and_target(&config, "pkg_config", profile, Some(&lookup_target))?;
-    let (mut cflags, mut ldflags) = resolve_pkg_config_flags(&pkg_configs, &cflags, &ldflags)?;
+    let pkg_config_static = get_bool_with_profile_and_target(
+        &config,
+        "pkg_config_static",
+        profile,
+        Some(&lookup_target),
+        false,
+    );
+    let pkg_resolution = resolve_pkg_config(
+        &pkg_configs,
+        &cflags,
+        &ldflags,
+        PkgConfigOptions {
+            static_linking: pkg_config_static,
+        },
+    )?;
+    let (mut cflags, mut ldflags) = (pkg_resolution.cflags, pkg_resolution.ldflags);
     let deps = crate::core::deps::resolve_deps(
         &config,
         profile,

@@ -19,17 +19,20 @@ use crate::prelude::*;
 
 use crate::core::build::builder::BuildContext;
 use crate::core::build::builder::artifact::{absolute_artifact_path, resolve_artifact_path};
-use crate::core::build::builder::collect_sources;
+use crate::core::build::builder::{builder_for, collect_sources};
 use crate::core::build::common;
-use crate::core::build::resolve::get_string_with_profile_and_target;
+use crate::core::build::resolve::{
+    get_bool_with_profile_and_target, get_list_with_profile_and_target,
+    get_string_with_profile_and_target, resolve_cflags,
+};
 use crate::core::build_config::Config;
 use crate::core::deps::register::git_cache_path;
 use crate::core::workspace::parse_workspace;
 use crate::utils::build::{
-    default_target_triple, get_bool_with_profile, get_config_opt, get_config_str,
-    get_language_with_profile_or_default, get_list_with_profile, get_string_with_profile,
-    normalize_kind, normalize_platform, resolve_artifact_target_dir, resolve_compiler,
-    resolve_pkg_config_flags_lossy,
+    PkgConfigOptions, default_target_triple, get_bool_with_profile, get_config_opt, get_config_str,
+    get_language_with_profile_or_default, get_string_with_profile, normalize_kind,
+    normalize_platform, primary_language, resolve_artifact_target_dir, resolve_compiler,
+    resolve_pkg_config,
 };
 use crate::utils::fs::{
     absolute_join, atomic_write, canonicalize_path, ensure_dcr_dir, find_project_root,
@@ -40,6 +43,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Local and cached Git dependency include/lib/libs metadata for `dcr gen` (project may not be built yet).
 ///
 /// Git paths can be emitted before the first checkout.
+#[derive(Default)]
 struct GenDeps {
     include_dirs: Vec<String>,
     lib_dirs: Vec<String>,
@@ -51,30 +55,14 @@ struct GenDeps {
 /// Collects dependency metadata from `dcr.toml` for code generation.
 ///
 /// Resolves path and Git layouts and pkg-config flags while skipping system deps.
-fn resolve_deps_for_gen(config: &Config, profile: &str, project_root: &Path) -> GenDeps {
-    let deps_val = match config.get("dependencies") {
-        Some(v) => v,
-        None => {
-            return GenDeps {
-                include_dirs: vec![],
-                lib_dirs: vec![],
-                libs: vec![],
-                cflags: vec![],
-                ldflags: vec![],
-            };
-        }
-    };
-    let deps_table = match deps_val.as_table() {
-        Some(t) => t,
-        None => {
-            return GenDeps {
-                include_dirs: vec![],
-                lib_dirs: vec![],
-                libs: vec![],
-                cflags: vec![],
-                ldflags: vec![],
-            };
-        }
+fn resolve_deps_for_gen(
+    config: &Config,
+    profile: &str,
+    project_root: &Path,
+    pkg_config_static: bool,
+) -> Result<GenDeps, String> {
+    let Some(deps_table) = config.get("dependencies").and_then(|v| v.as_table()) else {
+        return Ok(GenDeps::default());
     };
 
     let mut include_dirs = Vec::new();
@@ -88,27 +76,17 @@ fn resolve_deps_for_gen(config: &Config, profile: &str, project_root: &Path) -> 
             Some(t) => t,
             None => continue,
         };
-        let pkg_names = tbl
-            .get("pkg-config")
-            .or_else(|| tbl.get("pkg_config"))
-            .map(|raw| {
-                raw.as_str()
-                    .map(|s| vec![s.to_string()])
-                    .or_else(|| {
-                        raw.as_array().map(|a| {
-                            a.iter()
-                                .filter_map(|v| v.as_str().map(str::to_string))
-                                .collect()
-                        })
-                    })
-                    .unwrap_or_default()
-            })
-            .unwrap_or_default();
-        if !pkg_names.is_empty() {
-            let (flags, link_flags) =
-                crate::utils::build::resolve_pkg_config_flags_lossy(&pkg_names, &[], &[]);
-            cflags.extend(flags);
-            ldflags.extend(link_flags);
+        if let Some(pkg_names) = crate::core::deps::pkg_config_dep(value, name)? {
+            let resolved = resolve_pkg_config(
+                &pkg_names,
+                &[],
+                &[],
+                PkgConfigOptions {
+                    static_linking: pkg_config_static,
+                },
+            )?;
+            cflags.extend(resolved.cflags);
+            ldflags.extend(resolved.ldflags);
             continue;
         }
         // skip system deps
@@ -211,13 +189,13 @@ fn resolve_deps_for_gen(config: &Config, profile: &str, project_root: &Path) -> 
         }
     }
 
-    GenDeps {
+    Ok(GenDeps {
         include_dirs,
         lib_dirs,
         libs,
         cflags,
         ldflags,
-    }
+    })
 }
 
 // ── public API ───────────────────────────────────────────────────────────────
@@ -379,13 +357,27 @@ fn collect_project_info_inner(
     let tc_rcc = get_config_opt(&config, "toolchain.rcc");
     let tc_debugger = get_config_opt(&config, "toolchain.debugger");
 
-    let base_cflags = get_list_with_profile(&config, "cflags", profile);
-    let base_ldflags = get_list_with_profile(&config, "ldflags", profile);
-    let build_excludes = get_list_with_profile(&config, "exclude", profile);
-    let build_includes = get_list_with_profile(&config, "include", profile);
-    let build_roots = get_list_with_profile(&config, "roots", profile);
+    let build_list =
+        |field| get_list_with_profile_and_target(&config, field, profile, Some(&lookup_target));
+    let base_cflags = resolve_cflags(
+        &config,
+        &primary_language(&language),
+        profile,
+        Some(&lookup_target),
+    )?;
+    let base_ldflags = build_list("ldflags")?;
+    let build_excludes = build_list("exclude")?;
+    let build_includes = build_list("include")?;
+    let build_roots = build_list("roots")?;
     let src_disable = get_bool_with_profile(&config, "src_disable", profile, false);
-    let pkg_configs = get_list_with_profile(&config, "pkg_config", profile);
+    let pkg_configs = build_list("pkg_config")?;
+    let pkg_config_static = get_bool_with_profile_and_target(
+        &config,
+        "pkg_config_static",
+        profile,
+        Some(&lookup_target),
+        false,
+    );
 
     let resolved_compiler = resolve_compiler(
         &language,
@@ -406,9 +398,17 @@ fn collect_project_info_inner(
             .filter(|v| !v.trim().is_empty())
     });
 
-    let resolved = resolve_deps_for_gen(&config, profile, &root);
+    let resolved = resolve_deps_for_gen(&config, profile, &root, pkg_config_static)?;
+    let pkg_resolution = resolve_pkg_config(
+        &pkg_configs,
+        &base_cflags,
+        &base_ldflags,
+        PkgConfigOptions {
+            static_linking: pkg_config_static,
+        },
+    )?;
     let (mut resolved_cflags, mut resolved_ldflags) =
-        resolve_pkg_config_flags_lossy(&pkg_configs, &base_cflags, &base_ldflags);
+        (pkg_resolution.cflags, pkg_resolution.ldflags);
     resolved_cflags.extend(resolved.cflags.clone());
     resolved_ldflags.extend(resolved.ldflags.clone());
 
@@ -825,21 +825,18 @@ fn collect_all(root: &Path, profile: &str) -> Result<Vec<ProjectInfo>, String> {
     };
 
     let mut all = Vec::new();
-    let is_workspace = parse_workspace(&config, profile, None, &root)
-        .ok()
-        .flatten()
-        .is_some();
-    let ws_root = if is_workspace {
-        Some(root.as_path())
-    } else {
-        None
-    };
+    let workspace = parse_workspace(&config, profile, None, &root)?;
+    let is_workspace = workspace.is_some();
+    let ws_root = workspace.as_ref().map(|_| root.as_path());
 
-    if let Ok(Some(ws)) = parse_workspace(&config, profile, None, &root) {
+    if let Some(ws) = workspace {
         for member in &ws.members {
             let member_path = canonicalize_path(&member.path);
             match collect_project_info(&member_path, profile, ws_root) {
-                Ok(info) => all.push(info),
+                Ok(mut info) => {
+                    info.include_dirs.extend(ws.include_dirs(member, &root));
+                    all.push(info);
+                }
                 Err(e) => crate::utils::output::warning!(
                     "skipping workspace member {}: {e}",
                     member_path.display()
@@ -1083,21 +1080,19 @@ fn build_compile_command(info: &ProjectInfo, source: &str, profile: &str) -> Vec
     let abs_source = absolute_join(&info.root, Path::new(source));
     cmd.push(abs_source.to_string_lossy().to_string());
 
-    // Object path (for -o, approximate — not critical for IntelliSense)
-
     let obj_base = info
         .target_dir
         .as_ref()
         .map(PathBuf::from)
         .unwrap_or_else(|| info.root.join("target").join(profile));
     let obj_dir = obj_base.join("obj");
-    let obj_path = {
-        let p = Path::new(source);
-        let rel = strip_src_prefix(p);
-        absolute_join(&info.root, &obj_dir.join(rel).with_extension("o"))
-            .to_string_lossy()
-            .to_string()
+    let relative = abs_source.strip_prefix(&info.root).unwrap_or(&abs_source);
+    let obj_ext = if builder_for(compiler).id() == "msvc" {
+        "obj"
+    } else {
+        "o"
     };
+    let obj_path = common::object_path(&obj_dir, &relative.to_string_lossy(), obj_ext);
     cmd.push("-o".to_string());
     cmd.push(obj_path);
 
@@ -1119,27 +1114,10 @@ fn build_compile_command(info: &ProjectInfo, source: &str, profile: &str) -> Vec
         }
     }
 
-    // Default profile flags (same idea as default_profile_flags)
-    match profile {
-        "release" => {
-            cmd.push("-O3".to_string());
-            cmd.push("-DNDEBUG".to_string());
-        }
-        "debug" => {
-            cmd.push("-O0".to_string());
-            cmd.push("-g".to_string());
-            cmd.push("-Wall".to_string());
-            cmd.push("-Wextra".to_string());
-            cmd.push("-fno-omit-frame-pointer".to_string());
-            cmd.push("-DDCR_DEBUG".to_string());
-        }
-        _ => {}
-    }
-
     for flag in &info.cflags {
         // Expand relative -I paths to absolute so clangd/cpptools work
         // regardless of their working directory.
-        if let Some(rel) = flag.strip_prefix("-I") {
+        if let Some(rel) = flag.strip_prefix("-I").filter(|rel| !rel.is_empty()) {
             let abs = absolute_join(&info.root, Path::new(rel));
             cmd.push(format!("-I{}", abs.to_string_lossy()));
         } else {
@@ -1152,18 +1130,6 @@ fn build_compile_command(info: &ProjectInfo, source: &str, profile: &str) -> Vec
     }
 
     cmd
-}
-
-fn strip_src_prefix(p: &Path) -> PathBuf {
-    // Try to strip leading ./src or src
-    let s = p.to_string_lossy();
-    let trimmed = s.trim_start_matches("./");
-    let without_src = trimmed
-        .strip_prefix("src/")
-        .unwrap_or(trimmed)
-        .strip_prefix("src\\")
-        .unwrap_or(trimmed);
-    PathBuf::from(without_src)
 }
 
 // ── dcr gen vscode ───────────────────────────────────────────────────────────

@@ -21,11 +21,13 @@ pub mod lock;
 pub mod register;
 
 use crate::core::build::builder::artifact::custom_artifact_file_name;
-use crate::core::build::resolve::get_string_with_profile_and_target;
+use crate::core::build::resolve::{
+    get_bool_with_profile_and_target, get_string_with_profile_and_target,
+};
 use crate::core::build_config::Config;
 use crate::core::deps::common::{ResolveOptions, ResolvedDeps};
 use crate::core::deps::lock::{DepLock, read_lock, write_lock};
-use crate::utils::build::{resolve_pkg_config_flags, run_pkg_config};
+use crate::utils::build::{PkgConfigOptions, resolve_pkg_config};
 use crate::utils::fs::canonicalize_path;
 use std::path::Path;
 
@@ -81,19 +83,28 @@ pub fn resolve_deps(
         // Process each dependency declaration in the TOML table
         for (name, value) in deps {
             if let Some(packages) = pkg_config_dep(value, name)? {
-                let (cflags, ldflags) = resolve_pkg_config_flags(&packages, &[], &[])?;
-                resolved.cflags.extend(cflags);
-                resolved.ldflags.extend(ldflags);
-                let version = packages
-                    .first()
-                    .and_then(|pkg| run_pkg_config(pkg, "--modversion").ok())
-                    .map(|v| v.trim().to_string())
-                    .unwrap_or_default();
+                let resolution = resolve_pkg_config(
+                    &packages,
+                    &[],
+                    &[],
+                    PkgConfigOptions {
+                        static_linking: get_bool_with_profile_and_target(
+                            config,
+                            "pkg_config_static",
+                            profile,
+                            target,
+                            false,
+                        ),
+                    },
+                )?;
+                resolved.cflags.extend(resolution.cflags);
+                resolved.ldflags.extend(resolution.ldflags);
                 lock_packages.push(DepLock {
                     name: name.clone(),
-                    version,
+                    version: resolution.versions.join(","),
                     checksum: String::new(),
                     source: format!("pkg-config+{}", packages.join(",")),
+                    metadata: format!("executable={}", resolution.executable),
                 });
             } else if register::is_registry_dep(value) {
                 let pkg_info = register::resolve_package_from_registry_with_options(
@@ -135,6 +146,7 @@ pub fn resolve_deps(
                             .and_then(|v| v.as_str())
                             .unwrap_or("https://dcr-registry.pages.dev")
                     ),
+                    metadata: String::new(),
                 });
             } else if let Some(path) = path_dep_path(value) {
                 let dep_root = canonicalize_path(&project_root.join(path));
@@ -216,6 +228,7 @@ pub fn resolve_deps(
                     version: dep_version(&dep_root),
                     checksum: String::new(),
                     source: format!("path+{}", dep_root.display()),
+                    metadata: String::new(),
                 });
             } else if let Some(git_info) = git_dep(value)? {
                 let locked_commit = locked_packages.as_ref().and_then(|packages| {
@@ -287,6 +300,7 @@ pub fn resolve_deps(
                     version: git_info.version.unwrap_or(commit.clone()),
                     checksum: commit.clone(),
                     source,
+                    metadata: String::new(),
                 });
             }
         }
@@ -301,6 +315,7 @@ pub fn resolve_deps(
                     || expected.version != actual.version
                     || expected.checksum != actual.checksum
                     || expected.source != actual.source
+                    || (!expected.metadata.is_empty() && expected.metadata != actual.metadata)
             })
         {
             return Err("frozen mode: dcr.lock does not match resolved dependencies".to_string());
@@ -386,7 +401,7 @@ fn git_dep(value: &toml::Value) -> Result<Option<GitDep<'_>>, String> {
 
 /// Extracts one or more pkg-config package names from a dependency table.
 /// Both `pkg-config` and the legacy-style `pkg_config` spelling are accepted.
-fn pkg_config_dep(
+pub(crate) fn pkg_config_dep(
     value: &toml::Value,
     dependency_name: &str,
 ) -> Result<Option<Vec<String>>, String> {

@@ -47,7 +47,14 @@ Generates in `.idea/`:
 dcr gen compile-commands
 ```
 
-Generates `compile_commands.json` at project root. Standard format for clangd, C/C++ IntelliSense, static analyzers.
+Generates `.dcr/compile_commands.json`. DCR creates a project-level `.clangd` with
+`CompilationDatabase: .dcr` when the file is absent. If you already have a custom
+`.clangd`, set this option under `CompileFlags`.
+
+Run `dcr build` first to populate the Git cache and package library headers.
+Run `dcr gen compile-commands` again after changing a dependency ref, moving the
+project, or switching `DCR_HOME`. Generation reads local Git paths without
+fetching updates or rewriting `dcr.lock`.
 
 ## project-info
 

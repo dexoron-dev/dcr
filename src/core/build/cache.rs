@@ -156,22 +156,26 @@ pub(crate) fn collect_header_files(
     for dir in ctx.include_dirs {
         let p = Path::new(dir).to_path_buf();
         if let Ok(abs_p) = p.canonicalize() {
-            if abs_p.starts_with(&abs_root) && abs_p != generated_include {
+            if abs_p.starts_with(&abs_root) {
                 roots.push(abs_p);
             }
-        } else if p.starts_with(&abs_root) && p != generated_include {
+        } else if p.starts_with(&abs_root) {
             roots.push(p);
         }
     }
     // Explicit include roots take precedence over enclosing source roots.
     for root in roots {
         let root = root.canonicalize().unwrap_or(root);
+        if root.starts_with(&generated_include) {
+            continue;
+        }
         if root.is_file() && is_header_file(&root) {
             headers.insert(root.clone(), PathBuf::from(root.file_name().unwrap()));
         } else if root.is_dir() {
             collect_header_files_rec(
                 &root,
                 &root,
+                &generated_include,
                 &mut headers,
                 ctx.exclude_dirs,
                 ctx.include_paths,
@@ -185,6 +189,7 @@ pub(crate) fn collect_header_files(
 fn collect_header_files_rec(
     root: &Path,
     dir: &Path,
+    generated_include: &Path,
     out: &mut Headers,
     exclude_dirs: &[PathBuf],
     include_paths: &[String],
@@ -195,11 +200,22 @@ fn collect_header_files_rec(
     for entry in fs::read_dir(dir).map_err(|err| format!("read_dir error: {err}"))? {
         let entry = entry.map_err(|err| format!("read_dir error: {err}"))?;
         let path = entry.path();
+        // A broad root such as "." also contains the previous package output.
+        if path == generated_include {
+            continue;
+        }
         if path.is_dir() {
             if common::is_excluded(&path, exclude_dirs, include_paths) && include_paths.is_empty() {
                 continue;
             }
-            collect_header_files_rec(root, &path, out, exclude_dirs, include_paths)?;
+            collect_header_files_rec(
+                root,
+                &path,
+                generated_include,
+                out,
+                exclude_dirs,
+                include_paths,
+            )?;
             continue;
         }
         if !path.is_file() {

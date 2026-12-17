@@ -137,6 +137,18 @@ fn dcr_builds_lib_package() {
     assert!(!target_dir.join("include/types.h").exists());
     assert!(!target_dir.join("include/stale.h").exists());
     assert!(target_dir.join("lib").exists(), "lib directory missing");
+    let nested = target_dir.join("include/SCT/types.h");
+    std::fs::remove_file(&nested).unwrap();
+    let out = run_dcr_env(&["build"], &dir, &envs);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(nested).unwrap(),
+        "include/SCT/types.h"
+    );
 }
 
 #[test]

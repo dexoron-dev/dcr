@@ -27,8 +27,9 @@ use crate::core::build::report::{
     BuildError, BuildEvent, BuildOutcome, BuildReporter, BuildRequest,
 };
 use crate::core::build::resolve::{
-    get_build_string_with_profile, get_config_value, get_lang_list, get_lang_string,
-    get_list_with_profile_and_target, get_string_with_profile_and_target, get_targets,
+    get_bool_with_profile_and_target, get_build_string_with_profile, get_config_value,
+    get_lang_string, get_list_with_profile_and_target, get_string_with_profile_and_target,
+    get_targets, resolve_cflags,
 };
 use crate::core::build::steps::{
     StepVars, build_step_flags, build_steps_need_run, clean_generated_files,
@@ -39,11 +40,10 @@ use crate::core::deps::common::ResolveOptions;
 use crate::core::deps::resolve_deps;
 use crate::core::workspace::parse_workspace;
 use crate::utils::build::{
-    default_target_triple, get_bool_with_profile, get_config_opt, get_config_str,
-    get_language_with_profile, is_bare_metal_target, normalize_kind, normalize_platform,
-    normalize_target_os, parse_version_info, prepend_clang_target_flag, primary_language,
-    resolve_artifact_target_dir, resolve_compiler, resolve_pkg_config_flags, resolve_tool,
-    substitute_vars,
+    PkgConfigOptions, default_target_triple, get_bool_with_profile, get_config_opt, get_config_str,
+    get_language_with_profile, normalize_kind, normalize_platform, normalize_target_os,
+    parse_version_info, prepend_clang_target_flag, primary_language, resolve_artifact_target_dir,
+    resolve_compiler, resolve_pkg_config, resolve_tool, substitute_vars,
 };
 use crate::utils::fs::check_dir;
 use std::fs;
@@ -493,6 +493,13 @@ fn build_project_at_inner(
         .or_else(implicit_build_target)
         .unwrap_or(host_target);
     let build_target = Some(build_target_owned.as_str());
+    let pkg_config_static = get_bool_with_profile_and_target(
+        &config,
+        "pkg_config_static",
+        profile,
+        build_target,
+        false,
+    );
     let build_language = get_language_with_profile(&config, profile)?;
     let build_qt = get_bool_with_profile(&config, "qt", profile, false);
     let lang_key = primary_language(&build_language);
@@ -531,8 +538,7 @@ fn build_project_at_inner(
         .or_else(|| get_config_opt(&config, "toolchain.moc"));
     let tc_rcc = get_config_value(&config, "toolchain", "rcc", profile, build_target)
         .or_else(|| get_config_opt(&config, "toolchain.rcc"));
-    let mut build_cflags =
-        get_list_with_profile_and_target(&config, "cflags", profile, build_target)?;
+    let mut build_cflags = resolve_cflags(&config, &lang_key, profile, build_target)?;
     let mut build_ldflags =
         get_list_with_profile_and_target(&config, "ldflags", profile, build_target)?;
     let build_ldscript =
@@ -555,53 +561,12 @@ fn build_project_at_inner(
     let freestanding = get_bool_with_profile(&config, "freestanding", profile, false);
     let lto = get_bool_with_profile(&config, "lto", profile, false);
     let strip = get_bool_with_profile(&config, "strip", profile, false);
-    let opt_level = get_string_with_profile_and_target(&config, "opt_level", profile, build_target);
-    let debug = get_bool_with_profile(&config, "debug", profile, profile != "release");
-    let warnings = get_list_with_profile_and_target(&config, "warnings", profile, build_target)?;
     let panic_val = get_string_with_profile_and_target(&config, "panic", profile, build_target);
     let panic_abort = panic_val == "abort";
     let codegen_units: usize =
         get_string_with_profile_and_target(&config, "codegen-units", profile, build_target)
             .parse()
             .unwrap_or(0);
-
-    if build_cflags.is_empty() && !freestanding && !is_bare_metal_target(build_target) {
-        if !opt_level.is_empty() {
-            build_cflags.push(format!("-O{opt_level}"));
-        } else {
-            build_cflags.push(match profile {
-                "release" => "-O3".to_string(),
-                _ => "-O0".to_string(),
-            });
-        }
-        if debug {
-            build_cflags.push("-g".to_string());
-        }
-        if warnings.is_empty() {
-            if profile == "debug" {
-                build_cflags.push("-Wall".to_string());
-                build_cflags.push("-Wextra".to_string());
-            }
-        } else {
-            for w in &warnings {
-                build_cflags.push(format!("-W{w}"));
-            }
-        }
-        match profile {
-            "debug" => {
-                build_cflags.push("-fno-omit-frame-pointer".to_string());
-                build_cflags.push("-DDCR_DEBUG".to_string());
-            }
-            "release" => {
-                build_cflags.push("-DNDEBUG".to_string());
-            }
-            _ => {}
-        }
-    }
-
-    for flag in get_lang_list(&config, &lang_key, "flags", profile, build_target)? {
-        build_cflags.push(flag);
-    }
 
     if lto {
         build_cflags.push("-flto".to_string());
@@ -680,24 +645,9 @@ fn build_project_at_inner(
                 .iter()
                 .find(|m| m.path.canonicalize().unwrap_or_else(|_| m.path.clone()) == current_abs)
             {
+                ws_include_dirs = ws.include_dirs(current_member, wroot);
                 for dep_name in &current_member.deps {
                     if let Some(dep_member) = ws.members.iter().find(|m| &m.name == dep_name) {
-                        let dep_inc = dep_member.path.join("include");
-                        let dep_src = dep_member.path.join("src");
-                        let dep_target_inc = dep_member.path.join("target").join("include");
-                        let ws_target_inc = wroot.join("target").join("include");
-                        if dep_inc.is_dir() {
-                            ws_include_dirs.push(dep_inc.to_string_lossy().to_string());
-                        }
-                        if dep_src.is_dir() {
-                            ws_include_dirs.push(dep_src.to_string_lossy().to_string());
-                        }
-                        if dep_target_inc.is_dir() {
-                            ws_include_dirs.push(dep_target_inc.to_string_lossy().to_string());
-                        }
-                        if ws_target_inc.is_dir() {
-                            ws_include_dirs.push(ws_target_inc.to_string_lossy().to_string());
-                        }
                         let dep_target_lib = dep_member.path.join("target").join("lib");
                         if dep_target_lib.is_dir() {
                             ws_lib_dirs.push(dep_target_lib.to_string_lossy().to_string());
@@ -827,8 +777,16 @@ fn build_project_at_inner(
         )?;
     }
 
+    let pkg_resolution = resolve_pkg_config(
+        &pkg_configs,
+        &build_cflags,
+        &build_ldflags,
+        PkgConfigOptions {
+            static_linking: pkg_config_static,
+        },
+    )?;
     let (mut resolved_cflags, mut resolved_ldflags) =
-        resolve_pkg_config_flags(&pkg_configs, &build_cflags, &build_ldflags)?;
+        (pkg_resolution.cflags, pkg_resolution.ldflags);
     resolved_cflags.extend(resolved.cflags.clone());
     resolved_ldflags.extend(resolved.ldflags.clone());
     let mut combined_excludes = Vec::new();
@@ -991,7 +949,19 @@ fn build_project_at_inner(
     let headers = collect_header_files(&ctx, project_root)?;
     let lib_files = collect_lib_files(&ctx);
     let fingerprint = compute_build_fingerprint(&ctx, &sources, &headers, &lib_files)?;
+    let is_library =
+        ctx.package_type == Some("lib") || matches!(ctx.kind, "staticlib" | "sharedlib");
+    let package_root = ctx
+        .target_dir
+        .map(|dir| find_target_root(dir, &project_root.join("target")))
+        .unwrap_or_else(|| project_root.join("target"));
     let mut skip = should_skip_build(&ctx, &fingerprint);
+    if skip && is_library {
+        let include = package_root.join("include");
+        skip = headers
+            .values()
+            .all(|relative| include.join(relative).is_file());
+    }
     let debug_enabled = std::env::var("DCR_DEBUG").is_ok();
     if steps_dirty {
         skip = false;
@@ -1012,8 +982,14 @@ fn build_project_at_inner(
             return Err("Build interrupted".to_string());
         }
     }
-    if ctx.package_type == Some("lib") || ctx.kind == "staticlib" || ctx.kind == "sharedlib" {
-        package_library(&ctx, &headers, project_root)?;
+    if is_library {
+        let shared = workspace_root.is_some() || config.get("workspace").is_some();
+        package_library(
+            &ctx,
+            &headers,
+            &package_root,
+            shared.then_some(project_root),
+        )?;
     }
     if !skip {
         write_build_fingerprint(&ctx, &fingerprint)?;
@@ -1125,35 +1101,25 @@ fn find_target_root(dir: &str, fallback: &Path) -> PathBuf {
 fn package_library(
     ctx: &BuildContext,
     headers: &super::cache::Headers,
-    project_root: &Path,
+    target_root: &Path,
+    workspace_member: Option<&Path>,
 ) -> Result<(), String> {
-    let target_root = if let Some(dir) = ctx.target_dir {
-        find_target_root(dir, &project_root.join("target"))
-    } else {
-        project_root.join("target")
-    };
-
     let include_dir = target_root.join("include");
     let lib_dir = target_root.join("lib");
 
-    // `target/include` is generated output. Remove headers from an older
-    // layout before copying the current tree so renamed or moved headers do
-    // not remain as stale files alongside the packaged headers.
-    if include_dir.exists() {
+    // A standalone package owns its entire include directory. Workspace
+    // members share it, so only retire paths previously exported by this member.
+    if workspace_member.is_none() && include_dir.exists() {
         fs::remove_dir_all(&include_dir)
             .map_err(|e| format!("Failed to clean header directory {:?}: {}", include_dir, e))?;
     }
     fs::create_dir_all(&include_dir).map_err(|e| e.to_string())?;
     fs::create_dir_all(&lib_dir).map_err(|e| e.to_string())?;
 
-    for (header, relative) in headers {
-        let dest = include_dir.join(relative);
-        if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("Failed to create header directory {:?}: {}", parent, e))?;
-        }
-        fs::copy(header, &dest)
-            .map_err(|e| format!("Failed to copy header {:?}: {}", header, e))?;
+    if let Some(member) = workspace_member {
+        package_workspace_headers(target_root, member, headers)?;
+    } else {
+        copy_headers(&include_dir, headers)?;
     }
 
     let mut outputs = Vec::new();
@@ -1193,6 +1159,87 @@ fn package_library(
     }
 
     Ok(())
+}
+
+fn copy_headers(include_dir: &Path, headers: &super::cache::Headers) -> Result<(), String> {
+    for (header, relative) in headers {
+        let dest = include_dir.join(relative);
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create header directory {:?}: {}", parent, e))?;
+        }
+        fs::copy(header, &dest)
+            .map_err(|e| format!("Failed to copy header {:?}: {}", header, e))?;
+    }
+    Ok(())
+}
+
+fn package_workspace_headers(
+    target_root: &Path,
+    member: &Path,
+    headers: &super::cache::Headers,
+) -> Result<(), String> {
+    use std::collections::BTreeMap;
+
+    let include = target_root.join("include");
+    let index = target_root.join(".dcr-headers.json");
+    // Separate the lock from the index so an atomic rename keeps the lock valid.
+    let lock =
+        fs::File::create(target_root.join(".dcr-headers.lock")).map_err(|e| e.to_string())?;
+    lock.lock().map_err(|e| e.to_string())?;
+    let mut owners: BTreeMap<PathBuf, PathBuf> = match fs::read(&index) {
+        Ok(data) => {
+            serde_json::from_slice(&data).map_err(|e| format!("Invalid header index: {e}"))?
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+        Err(e) => return Err(e.to_string()),
+    };
+    let member = crate::utils::fs::canonicalize_path(member);
+    let base = crate::utils::fs::canonicalize_path(target_root);
+    let member = member
+        .strip_prefix(base.parent().unwrap_or(&base))
+        .unwrap_or(&member)
+        .to_path_buf();
+    let mut stale = std::collections::BTreeSet::new();
+    for (path, owner) in &owners {
+        if owner == &member {
+            stale.insert(path.clone());
+        }
+    }
+    for path in headers.values() {
+        if let Some(owner) = owners.get(path)
+            && owner != &member
+        {
+            return Err(format!(
+                "Workspace header {} is exported by both {} and {}",
+                path.display(),
+                owner.display(),
+                member.display()
+            ));
+        }
+        stale.remove(path);
+        owners.insert(path.clone(), member.clone());
+    }
+    copy_headers(&include, headers)?;
+    for path in stale {
+        if !path
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+        {
+            return Err(format!("Invalid packaged header path: {}", path.display()));
+        }
+        if let Err(e) = fs::remove_file(include.join(&path))
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(format!(
+                "Failed to remove old header {}: {e}",
+                path.display()
+            ));
+        }
+        owners.remove(&path);
+    }
+    let data = serde_json::to_vec(&owners).map_err(|e| e.to_string())?;
+    crate::utils::fs::atomic_write(&index, data).map_err(|e| e.to_string())
 }
 
 /// Holds the resolved executable paths for Qt tools.
@@ -1278,7 +1325,7 @@ fn resolve_qt_host_bins(pkgs: &[String]) -> Option<PathBuf> {
 
 /// Executes pkg-config to get a variable value for a package and returns the path if valid.
 fn query_pkg_config_var(pkg: &str, var: &str) -> Option<PathBuf> {
-    let output = std::process::Command::new("pkg-config")
+    let output = std::process::Command::new(crate::utils::build::pkg_config_executable())
         .arg(format!("--variable={var}"))
         .arg(pkg)
         .output()

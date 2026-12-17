@@ -16,7 +16,9 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 use crate::core::build_config::Config;
-use crate::utils::build::{get_config_str, normalize_target_os, profile_table};
+use crate::utils::build::{
+    get_bool_with_profile, get_config_str, is_bare_metal_target, normalize_target_os, profile_table,
+};
 
 /// Retrieves a raw TOML value from the config using a prioritized lookup order based on target, profile, and base sections.
 ///
@@ -125,6 +127,19 @@ pub(crate) fn get_string_with_profile_and_target(
     }
 }
 
+/// Gets a boolean build setting with profile and target precedence.
+pub(crate) fn get_bool_with_profile_and_target(
+    config: &Config,
+    field: &str,
+    profile: &str,
+    target: Option<&str>,
+    default: bool,
+) -> bool {
+    get_config_value_raw(config, "build", field, profile, target)
+        .and_then(|value| value.as_bool())
+        .unwrap_or(default)
+}
+
 /// Gets a build string value for the given profile without a target.
 pub fn get_build_string_with_profile(config: &Config, field: &str, profile: &str) -> String {
     get_string_with_profile_and_target(config, field, profile, None)
@@ -221,6 +236,60 @@ pub(crate) fn get_list_with_profile_and_target(
         }
     }
     Ok(out)
+}
+
+/// Resolve compiler flags before adding toolchain and dependency options.
+pub(crate) fn resolve_cflags(
+    config: &Config,
+    lang_key: &str,
+    profile: &str,
+    build_target: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let mut build_cflags =
+        get_list_with_profile_and_target(config, "cflags", profile, build_target)?;
+    let freestanding = get_bool_with_profile(config, "freestanding", profile, false);
+    let opt_level = get_string_with_profile_and_target(config, "opt_level", profile, build_target);
+    let debug = get_bool_with_profile(config, "debug", profile, profile != "release");
+    let warnings = get_list_with_profile_and_target(config, "warnings", profile, build_target)?;
+    if build_cflags.is_empty() && !freestanding && !is_bare_metal_target(build_target) {
+        if !opt_level.is_empty() {
+            build_cflags.push(format!("-O{opt_level}"));
+        } else {
+            build_cflags.push(match profile {
+                "release" => "-O3".to_string(),
+                _ => "-O0".to_string(),
+            });
+        }
+        if debug {
+            build_cflags.push("-g".to_string());
+        }
+        if warnings.is_empty() {
+            if profile == "debug" {
+                build_cflags.push("-Wall".to_string());
+                build_cflags.push("-Wextra".to_string());
+            }
+        } else {
+            for w in &warnings {
+                build_cflags.push(format!("-W{w}"));
+            }
+        }
+        match profile {
+            "debug" => {
+                build_cflags.push("-fno-omit-frame-pointer".to_string());
+                build_cflags.push("-DDCR_DEBUG".to_string());
+            }
+            "release" => {
+                build_cflags.push("-DNDEBUG".to_string());
+            }
+            _ => {}
+        }
+    }
+
+    for flag in get_lang_list(config, lang_key, "flags", profile, build_target)? {
+        build_cflags.push(flag);
+    }
+
+    Ok(build_cflags)
 }
 
 /// Gets the list of strings for the given profile without a target.

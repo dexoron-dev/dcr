@@ -37,6 +37,25 @@ pub struct Workspace {
 }
 
 impl Workspace {
+    /// Header search paths shared by the compiler and IDE metadata.
+    pub(crate) fn include_dirs(&self, member: &WorkspaceMember, root: &Path) -> Vec<String> {
+        let mut dirs = Vec::new();
+        for name in &member.deps {
+            if let Some(dep) = self.members.iter().find(|dep| &dep.name == name) {
+                for subdir in ["include", "src", "target/include"] {
+                    let path = dep.path.join(subdir);
+                    if path.is_dir() {
+                        dirs.push(path.to_string_lossy().into_owned());
+                    }
+                }
+            }
+        }
+        if !member.deps.is_empty() {
+            dirs.push(root.join("target/include").to_string_lossy().into_owned());
+        }
+        dirs
+    }
+
     /// Returns the main workspace member, preferring the one with `main: true` or the first member.
     pub fn main_member(&self) -> Option<&WorkspaceMember> {
         self.members

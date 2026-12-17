@@ -194,6 +194,8 @@ pub struct BuildConfig {
     pub workspace_only: bool,
     #[serde(default)]
     pub qt: Option<bool>,
+    #[serde(default)]
+    pub pkg_config_static: Option<bool>,
 }
 
 /// Language configuration can be a single string or array of strings (e.g. for multi-language builds).
@@ -738,12 +740,14 @@ impl Config {
                 )));
             }
         }
-        if let Some(src_disable) = table.get("src_disable")
-            && !src_disable.is_bool()
-        {
-            return Err(ConfigError::Invalid(format!(
-                "build.{profile}.src_disable must be boolean"
-            )));
+        for key in ["src_disable", "pkg_config_static"] {
+            if let Some(value) = table.get(key)
+                && !value.is_bool()
+            {
+                return Err(ConfigError::Invalid(format!(
+                    "build.{profile}.{key} must be boolean"
+                )));
+            }
         }
         for key in [
             "cflags",

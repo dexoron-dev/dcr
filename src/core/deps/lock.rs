@@ -25,6 +25,7 @@ pub struct DepLock {
     pub version: String,
     pub checksum: String,
     pub source: String,
+    pub metadata: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -38,6 +39,7 @@ struct LockPackage {
     version: String,
     source: Option<String>,
     checksum: Option<String>,
+    metadata: Option<String>,
 }
 
 /// Reads dependency entries from an existing lockfile.
@@ -60,6 +62,7 @@ pub fn read_lock(project_root: &Path) -> Result<Vec<DepLock>, String> {
                 version: package.version,
                 checksum: package.checksum.unwrap_or_default(),
                 source: package.source.unwrap_or_default(),
+                metadata: package.metadata.unwrap_or_default(),
             })
         })
         .collect()
@@ -94,6 +97,9 @@ pub fn write_lock(
         out.push_str(&format!("version = \"{}\"\n", escape_value(&pkg.version)));
         out.push_str(&format!("source = \"{}\"\n", escape_value(&pkg.source)));
         out.push_str(&format!("checksum = \"{}\"\n", escape_value(&pkg.checksum)));
+        if !pkg.metadata.is_empty() {
+            out.push_str(&format!("metadata = \"{}\"\n", escape_value(&pkg.metadata)));
+        }
         out.push('\n');
     }
     fs::write(project_root.join("dcr.lock"), out)

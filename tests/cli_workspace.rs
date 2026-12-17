@@ -2,6 +2,118 @@ mod common;
 use common::*;
 
 #[test]
+fn workspace_members_keep_each_others_nested_headers() {
+    let Some(compiler) = available_compiler() else {
+        return;
+    };
+    let root = unique_sandbox_dir("workspace_headers");
+    std::fs::write(
+        root.join("dcr.toml"),
+        r#"
+[package]
+name = "ws"
+version = "0.1.0"
+[build]
+workspace_only = true
+[workspace]
+first = { path = "first" }
+second = { path = "second", deps = ["first"] }
+"#,
+    )
+    .unwrap();
+    for name in ["first", "second"] {
+        let member = root.join(name);
+        std::fs::create_dir_all(member.join("src")).unwrap();
+        std::fs::create_dir_all(member.join("api").join(name)).unwrap();
+        std::fs::write(
+            member.join("dcr.toml"),
+            format!(
+                r#"
+[package]
+name = "{name}"
+version = "0.1.0"
+[build]
+language = "c"
+kind = "staticlib"
+include = ["api"]
+"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            member.join(format!("src/{name}.c")),
+            format!("int {name}(void) {{ return 1; }}\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            member.join(format!("api/{name}/types.h")),
+            format!("int {name}(void);\n"),
+        )
+        .unwrap();
+    }
+
+    let env = [("DCR_COMPILER", compiler)];
+    let build = run_dcr_env(&["build"], &root, &env);
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let include = root.join("target/include");
+    assert!(include.join("first/types.h").is_file());
+    assert!(include.join("second/types.h").is_file());
+
+    let gen_output = run_dcr_env(&["gen", "compile-commands"], &root, &env);
+    assert!(
+        gen_output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&gen_output.stderr)
+    );
+    let db: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.join(".dcr/compile_commands.json")).unwrap())
+            .unwrap();
+    let second = db
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| std::path::Path::new(entry["file"].as_str().unwrap()).ends_with("second.c"))
+        .unwrap();
+    assert!(
+        second["arguments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|arg| arg.as_str()?.strip_prefix("-I"))
+            .any(|dir| std::path::Path::new(dir).join("first/types.h").is_file())
+    );
+
+    std::fs::rename(
+        root.join("first/api/first/types.h"),
+        root.join("first/api/first/new.h"),
+    )
+    .unwrap();
+    let build = run_dcr_env(&["build", "--workspace", "first"], &root, &env);
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    assert!(!include.join("first/types.h").exists());
+    assert!(include.join("first/new.h").is_file());
+    assert!(include.join("second/types.h").is_file());
+
+    std::fs::create_dir_all(root.join("first/api/second")).unwrap();
+    std::fs::write(root.join("first/api/second/types.h"), "conflict").unwrap();
+    let build = run_dcr_env(&["build", "--workspace", "first"], &root, &env);
+    assert!(!build.status.success());
+    assert!(String::from_utf8_lossy(&build.stderr).contains("exported by both"));
+    assert_eq!(
+        std::fs::read_to_string(include.join("second/types.h")).unwrap(),
+        "int second(void);\n"
+    );
+}
+
+#[test]
 fn workspace_build_and_clean_all() {
     let Some(compiler) = available_compiler() else {
         eprintln!("no compiler found; skipping workspace test");

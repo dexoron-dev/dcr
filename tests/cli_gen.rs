@@ -70,6 +70,49 @@ fn gen_compile_commands_in_dcr_dir() {
 }
 
 #[test]
+fn gen_uses_target_flags_and_nested_object_paths() {
+    let root = unique_sandbox_dir("gen_nested");
+    fs::create_dir_all(root.join("src/ast")).unwrap();
+    fs::create_dir_all(root.join("platform/include")).unwrap();
+    fs::write(root.join("src/ast/parser.c"), "int parse(void);\n").unwrap();
+    fs::write(
+        root.join("dcr.toml"),
+        r#"
+[package]
+name = "parser"
+version = "0.1.0"
+[build]
+language = "c"
+target = "x86_64-unknown-linux-gnu"
+compiler = "clang"
+[build.linux]
+include = ["platform/include"]
+cflags = ["-DPLATFORM_FLAG"]
+"#,
+    )
+    .unwrap();
+    let out = run_dcr(&["gen", "compile-commands"], &root);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let db: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join(".dcr/compile_commands.json")).unwrap())
+            .unwrap();
+    let args = db[0]["arguments"].as_array().unwrap();
+    let output = args.iter().position(|arg| arg == "-o").unwrap() + 1;
+    assert!(Path::new(args[output].as_str().unwrap()).ends_with("obj/ast/parser.c.o"));
+    assert!(args.iter().any(|arg| arg == "-DPLATFORM_FLAG"));
+    assert!(!args.iter().any(|arg| arg == "-DDCR_DEBUG"));
+    assert!(
+        args.iter()
+            .filter_map(|arg| arg.as_str()?.strip_prefix("-I"))
+            .any(|dir| Path::new(dir).ends_with("platform/include"))
+    );
+}
+
+#[test]
 fn gen_clangd_not_overwritten_if_custom() {
     let dir = unique_sandbox_dir("gen_clangd");
     let out = run_dcr(&["new", "app", "--vcs", "none"], &dir);
