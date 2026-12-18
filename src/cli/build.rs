@@ -298,35 +298,46 @@ fn resolve_post_build_info(
     if config.is_workspace_only() {
         return None;
     }
-    let name = get_config_str(&config, "package.name");
-    let version = get_config_str(&config, "package.version");
+    project_build_info(root, &config, profile, cli_target, None)
+}
+
+/// Resolve the same artifact for build metadata and installation.
+pub(super) fn project_build_info(
+    root: &Path,
+    config: &Config,
+    profile: &str,
+    cli_target: Option<&str>,
+    workspace_root: Option<&Path>,
+) -> Option<ProjectInfo> {
+    let name = get_config_str(config, "package.name");
+    let version = get_config_str(config, "package.version");
     let build_target = cli_target
         .map(|s| s.to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| get_string_with_profile(&config, "target", profile));
+        .unwrap_or_else(|| get_string_with_profile(config, "target", profile));
     let lookup_target = if build_target.trim().is_empty() {
         default_target_triple()
     } else {
         build_target.clone()
     };
-    let language = get_language_with_profile_or_default(&config, profile);
+    let language = get_language_with_profile_or_default(config, profile);
     let standard =
-        get_string_with_profile_and_target(&config, "standard", profile, Some(&lookup_target));
+        get_string_with_profile_and_target(config, "standard", profile, Some(&lookup_target));
     let cxx_standard =
-        get_string_with_profile_and_target(&config, "cxx_standard", profile, Some(&lookup_target));
+        get_string_with_profile_and_target(config, "cxx_standard", profile, Some(&lookup_target));
     let compiler_s =
-        get_string_with_profile_and_target(&config, "compiler", profile, Some(&lookup_target));
+        get_string_with_profile_and_target(config, "compiler", profile, Some(&lookup_target));
     let kind = normalize_kind(&get_string_with_profile_and_target(
-        &config,
+        config,
         "kind",
         profile,
         Some(&lookup_target),
     ))
     .to_string();
     let output_filename_s =
-        get_string_with_profile_and_target(&config, "filename", profile, Some(&lookup_target));
+        get_string_with_profile_and_target(config, "filename", profile, Some(&lookup_target));
     let output_extension_s =
-        get_string_with_profile_and_target(&config, "extension", profile, Some(&lookup_target));
+        get_string_with_profile_and_target(config, "extension", profile, Some(&lookup_target));
     let output_filename = if output_filename_s.is_empty() {
         None
     } else {
@@ -337,9 +348,9 @@ fn resolve_post_build_info(
     } else {
         Some(output_extension_s)
     };
-    let tc_cc = get_config_opt(&config, "toolchain.cc");
-    let tc_cxx = get_config_opt(&config, "toolchain.cxx");
-    let tc_as = get_config_opt(&config, "toolchain.as");
+    let tc_cc = get_config_opt(config, "toolchain.cc");
+    let tc_cxx = get_config_opt(config, "toolchain.cxx");
+    let tc_as = get_config_opt(config, "toolchain.as");
     let resolved_compiler = resolve_compiler(
         &language,
         &compiler_s,
@@ -347,11 +358,17 @@ fn resolve_post_build_info(
         tc_cxx.as_deref(),
         tc_as.as_deref(),
     );
-    let out_dir = get_string_with_profile(&config, "out_dir", profile);
+    let out_dir = get_string_with_profile(config, "out_dir", profile);
     // Explicit target (CLI or config) changes how the artifact directory is laid out.
     let has_explicit = cli_target.is_some_and(|t| !t.is_empty()) || !build_target.trim().is_empty();
-    let target_dir =
-        resolve_artifact_target_dir(root, None, profile, &build_target, &out_dir, has_explicit);
+    let target_dir = resolve_artifact_target_dir(
+        root,
+        workspace_root,
+        profile,
+        &build_target,
+        &out_dir,
+        has_explicit,
+    );
     let rel = resolve_artifact_path(
         &kind,
         profile,
@@ -402,7 +419,7 @@ fn resolve_post_build_info(
         moc: None,
         uic: None,
         rcc: None,
-        workspace_root: None,
+        workspace_root: workspace_root.map(Path::to_path_buf),
     })
 }
 

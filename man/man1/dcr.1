@@ -1,4 +1,4 @@
-.TH DCR 1 "2026-10-21" "dcr 0.9.5" "DCR Manual"
+.TH DCR 1 "2026-12-18" "dcr 0.9.9" "DCR Manual"
 .SH NAME
 dcr \- Cargo\-like build tool and package manager for C/C++ projects
 .SH SYNOPSIS
@@ -22,6 +22,17 @@ Compile the project. Default profile is \fB\-\-debug\fR.
 .TP
 .B run [\fIoptions\fR]
 Build and run the project. Only available for binary projects.
+.TP
+.B install (\-\-path \fIdirectory\fR | \fIname\fR) [\-\-force]
+Build a release application from a local directory or a configured registry
+and install the executable in the bin directory used by dcrup (default ~/.dcr/bin).
+Use \fBdcr install \-\-path .\fR for the current project.
+Use \fB\-\-force\fR to replace an existing program after a successful build.
+Set \fBDCRUP_BIN\fR to override the destination.
+.TP
+.B fetch [\-\-offline] [\-\-frozen]
+Resolve and cache dependencies without compiling. Offline mode uses local
+sources and caches. Frozen mode also requires matching lockfiles.
 .TP
 .B clean [\fIoptions\fR]
 Remove build artifacts from the target directory.

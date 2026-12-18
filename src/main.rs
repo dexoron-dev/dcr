@@ -50,6 +50,8 @@ fn main() {
         "init" => cli::init::init(rest),
         "setup" => cli::setup::setup(rest),
         "add" => cli::add::add(rest),
+        "fetch" => cli::fetch::fetch(rest),
+        "install" => cli::install::install(rest),
         "build" => cli::build::build(rest),
         "run" => cli::run::run(rest),
         "tree" => cli::tree::tree(rest),

@@ -4,7 +4,12 @@ sidebar_label: Changelog
 
 # Changelog
 
-## 0.9.8 (2026-12-11)
+## 0.9.9  (2026-12-18)
+
+- Build and install release binaries with `dcr install --path .` or `dcr install <name>`. Named installs support Git and local sources in configured indexes.
+- Fetch dependencies without compiling with `dcr fetch`, optionally using `--offline` or `--frozen`.
+
+## 0.9.8 (2026-12-17)
 
 - **Registry resolution** — configured registry URLs now load `index.json`, indexes are cached per registry, priorities are deterministic, and `dcr --output json setup` reports active paths and registries.
 - **Shared DCR directories** — registry setup and dependency resolution use the same `DCR_HOME` and `XDG_CACHE_HOME` rules.

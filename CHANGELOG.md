@@ -1,6 +1,20 @@
 # Changelog
 
-## [v0.9.8] - 2026-12-11 "Registry resolution and shared cache paths"
+## [v0.9.9] - 2026-12-18  "Application installation and dependency fetching"
+
+### RU
+
+- `dcr install --path .` собирает приложение в профиле release и устанавливает его в каталог из `PATH`, который использует dcrup (по умолчанию `~/.dcr/bin`). Флаг `--force` разрешает замену существующего файла.
+- `dcr install <имя>` находит приложение в настроенном реестре или через `DCR_INDEX_PATH`. Индекс поддерживает локальный путь и Git-репозиторий с выбором ревизии.
+- `dcr fetch` загружает зависимости проекта и workspace без компиляции. Доступны `--offline` и `--frozen`.
+
+### EN
+
+- `dcr install --path .` builds a release executable and installs it in dcrup's `bin` directory (default `~/.dcr/bin`). Use `--force` to replace an existing file.
+- `dcr install <name>` looks up applications in configured registries or a local `DCR_INDEX_PATH` index. Entries can point to local sources or Git repositories with a selected ref.
+- `dcr fetch` prepares project and workspace dependencies without compiling, with support for `--offline` and `--frozen`.
+
+## [v0.9.8] - 2026-12-17 "Registry resolution and shared cache paths"
 
 ### RU
 

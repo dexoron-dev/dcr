@@ -1,5 +1,5 @@
 ---
-sidebar_label: Dependency commands (add, tree)
+sidebar_label: Dependency commands (add, fetch, tree)
 ---
 
 # Dependency Commands
@@ -38,6 +38,21 @@ For `pkg-config` dependencies, the referenced packages must already be installed
 and provide `.pc` files. DCR invokes `pkg-config` during the build (using
 `PATH` and `PKG_CONFIG_PATH`) and forwards the returned compiler and linker
 flags; it does not download or build these packages.
+
+## `dcr fetch`
+
+Resolve dependencies for the project, workspace members and transitive DCR
+packages. This prepares the Git and registry caches and writes the lockfiles
+without compiling or running build steps.
+
+```bash
+dcr fetch
+dcr fetch --offline
+dcr fetch --frozen
+```
+
+`--offline` uses local sources and cached checkouts. `--frozen` also requires
+matching lockfiles and leaves them intact.
 
 ## `dcr tree`
 

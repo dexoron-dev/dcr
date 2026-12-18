@@ -476,48 +476,45 @@ pub(crate) fn resolve_package_from_registry_with_options(
     name: &str,
     offline: bool,
 ) -> Result<JsonValue, String> {
-    let config = get_registry_config().ok_or("No registry config found")?;
-    let mut registries: Vec<(&String, &Registry)> = config.registry.iter().collect();
+    let config = get_registry_config();
+    let mut registries: Vec<_> = config.iter().flat_map(|cfg| &cfg.registry).collect();
     registries.sort_by(|(left_name, left), (right_name, right)| {
         right
             .priority
             .cmp(&left.priority)
             .then_with(|| left_name.cmp(right_name))
     });
+    if std::env::var_os("DCR_INDEX_PATH").is_some() {
+        let path = get_index_path();
+        let data = fs::read(&path)
+            .map_err(|e| format!("failed to read registry index {}: {e}", path.display()))?;
+        let index = serde_json::from_slice(&data)
+            .map_err(|e| format!("invalid registry index {}: {e}", path.display()))?;
+        // Preserve the configured registry identity in existing lockfiles.
+        let local_url = format!("file://{}", path.display());
+        let url = registries
+            .first()
+            .map_or(local_url.as_str(), |(_, reg)| reg.url.as_str());
+        return lookup_package(&index, name, url).ok_or_else(|| {
+            format!(
+                "Package {name} not found in registry index {}",
+                path.display()
+            )
+        });
+    }
+    if registries.is_empty() {
+        return Err(
+            "No registry config found. Configure a registry in config.toml or set DCR_INDEX_PATH"
+                .into(),
+        );
+    }
     let mut errors = Vec::new();
 
     for (_registry_name, registry) in registries {
-        let index = if std::env::var_os("DCR_INDEX_PATH").is_some() {
-            let index_path = get_index_path();
-            fs::read_to_string(&index_path)
-                .map_err(|e| {
-                    format!(
-                        "failed to read registry index {}: {e}",
-                        index_path.display()
-                    )
-                })
-                .and_then(|content| {
-                    serde_json::from_str(&content).map_err(|e| {
-                        format!("invalid registry index {}: {e}", index_path.display())
-                    })
-                })
-        } else {
-            read_registry_index(&registry.url, offline)
-        };
-        match index {
+        match read_registry_index(&registry.url, offline) {
             Ok(index) => {
-                if let Some(pkgs) = index.get("packages").and_then(|v| v.as_array()) {
-                    for pkg in pkgs {
-                        if pkg.get("name").and_then(|v| v.as_str()) == Some(name) {
-                            let mut pkg = pkg.clone();
-                            if let Some(object) = pkg.as_object_mut() {
-                                object
-                                    .entry("registry_url")
-                                    .or_insert_with(|| JsonValue::String(registry.url.clone()));
-                            }
-                            return Ok(pkg);
-                        }
-                    }
+                if let Some(pkg) = lookup_package(&index, name, &registry.url) {
+                    return Ok(pkg);
                 }
             }
             Err(error) => errors.push(error),
@@ -531,6 +528,19 @@ pub(crate) fn resolve_package_from_registry_with_options(
             errors.join("; ")
         ))
     }
+}
+
+fn lookup_package(index: &JsonValue, name: &str, registry_url: &str) -> Option<JsonValue> {
+    let mut pkg = index
+        .get("packages")?
+        .as_array()?
+        .iter()
+        .find(|pkg| pkg.get("name").and_then(JsonValue::as_str) == Some(name))?
+        .clone();
+    pkg.as_object_mut()?
+        .entry("registry_url")
+        .or_insert_with(|| JsonValue::String(registry_url.to_string()));
+    Some(pkg)
 }
 
 /// True if the TOML value is a registry-style dependency.
