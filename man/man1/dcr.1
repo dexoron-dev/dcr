@@ -1,4 +1,4 @@
-.TH DCR 1 "2026-12-18" "dcr 0.9.9" "DCR Manual"
+.TH DCR 1 "2026-12-19" "dcr 0.9.9" "DCR Manual"
 .SH NAME
 dcr \- Cargo\-like build tool and package manager for C/C++ projects
 .SH SYNOPSIS
@@ -29,6 +29,14 @@ and install the executable in the bin directory used by dcrup (default ~/.dcr/bi
 Use \fBdcr install \-\-path .\fR for the current project.
 Use \fB\-\-force\fR to replace an existing program after a successful build.
 Set \fBDCRUP_BIN\fR to override the destination.
+.TP
+.B install \-\-list
+List packages installed by DCR, their versions and executable paths.
+Use \fBdcr \-\-output json install \-\-list\fR for machine-readable output.
+.TP
+.B uninstall \fIname\fR
+Remove the executable recorded for the package name shown by
+\fBdcr install \-\-list\fR. DCR preserves files modified since installation.
 .TP
 .B fetch [\-\-offline] [\-\-frozen]
 Resolve and cache dependencies without compiling. Offline mode uses local

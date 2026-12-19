@@ -4,10 +4,14 @@ sidebar_label: Changelog
 
 # Changelog
 
-## 0.9.9  (2026-12-18)
+## 0.9.9  (2026-12-9)
 
 - Build and install release binaries with `dcr install --path .` or `dcr install <name>`. Named installs support Git and local sources in configured indexes.
-- Fetch dependencies without compiling with `dcr fetch`, optionally using `--offline` or `--frozen`.
+- List installed applications with `dcr install --list` and remove them by package name with `dcr uninstall <name>`. DCR keeps executables modified since installation.
+- If the workspace root has no package of its own, `dcr install --path .` installs the workspace's main application.
+- Set `DCRUP_BIN` to choose the installation directory. It takes precedence over `$DCRUP_HOME/bin`.
+- `DCR_INDEX_PATH` lets `dcr install`, `dcr add` and dependency resolution use a local index without a registry entry in `config.toml`.
+- `dcr fetch` downloads direct and transitive dependencies for the project and workspace members and updates `dcr.lock` files without compiling. Use `--offline` to avoid network access or `--frozen` to verify existing lockfiles without rewriting them.
 
 ## 0.9.8 (2026-12-17)
 

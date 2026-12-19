@@ -187,6 +187,8 @@ kind = "bin"
 | `dcr run [--release]` | Build and run |
 | `dcr install --path .` | Build the current application in release mode and install it in dcrup's bin directory (default `~/.dcr/bin`) |
 | `dcr install <name>` | Build and install an application from a configured registry |
+| `dcr install --list` | List installed package names, versions and executable paths |
+| `dcr uninstall <name>` | Remove an application by package name |
 | `dcr fetch` | Cache project dependencies without compiling |
 | `dcr clean` | Remove build artifacts |
 | `dcr test` | Run project tests |

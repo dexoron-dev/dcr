@@ -33,8 +33,9 @@ pub fn help() -> i32 {
         .item("run", "Build and run the project")
         .item(
             "install",
-            "Build and install an application from a path or registry",
+            "Install an application or list installed packages with --list",
         )
+        .item("uninstall <name>", "Remove an application installed by DCR")
         .item("fetch", "Fetch project dependencies without compiling")
         .item("add <name> ...", "Add a dependency to dcr.toml")
         .item("tree", "Display the dependency tree")

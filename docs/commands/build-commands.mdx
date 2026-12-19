@@ -1,5 +1,5 @@
 ---
-sidebar_label: Build commands (build, run, install, clean)
+sidebar_label: Build commands (build, run, install, uninstall, clean)
 ---
 
 # Build Commands
@@ -81,6 +81,32 @@ DCR_INDEX_PATH="$PWD/index.json" dcr install demo
 The package name must match `package.name`. Git entries accept one of
 `branch`, `tag` or `rev`. DCR downloads the sources into its Git cache before
 building them. A local `path` may point to a package directory or its manifest.
+
+### List installed applications
+
+```bash
+dcr install --list
+dcr --output json install --list
+```
+
+The list shows each package name, version and executable path in the selected
+bin directory. JSON output includes a `packages` array with `name`, `version`,
+`path` and `present` fields. A missing executable is marked `(missing)`.
+
+## `dcr uninstall <name>`
+
+```bash
+dcr uninstall demo
+```
+
+Use the package name shown by `dcr install --list`, even if `build.filename`
+renames the executable. Both commands work outside a project directory.
+
+DCR records installations in `.dcr-installed.json` inside the selected bin
+directory. It checks the SHA-256 digest before removing an executable and
+keeps modified files. If the file is already gone, uninstall clears its record.
+For applications installed before tracking was introduced, run the original
+install command with `--force` to rebuild and register them.
 
 ## `dcr clean`
 

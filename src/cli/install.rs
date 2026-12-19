@@ -15,7 +15,10 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+mod inventory;
+
 use crate::cli::build::{build, project_build_info};
+use crate::cli::r#gen::ProjectInfo;
 use crate::core::build::resolve::get_targets;
 use crate::core::build_config::{Config, validate_package_name};
 use crate::core::deps::register;
@@ -24,8 +27,6 @@ use crate::utils::build::{get_config_str, get_string_with_profile};
 use crate::utils::fs::{canonicalize_path, home_dir, with_dir};
 use crate::utils::{help::HelpBuilder, output};
 use std::env;
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 
 enum Source<'a> {
@@ -40,18 +41,49 @@ pub fn install(args: &[String]) -> i32 {
             .note("Defaults to ~/.dcr/bin. Set DCRUP_BIN to override the destination.");
         help.section("USAGE")
             .example("dcr install --path <directory> [--force]")
-            .example("dcr install <name> [--force]");
+            .example("dcr install <name> [--force]")
+            .example("dcr install --list");
         help.section("OPTIONS")
             .item(
                 "--path <directory>",
                 "Use a local project containing dcr.toml",
             )
-            .item("--force", "Replace an existing executable");
+            .item("--force", "Replace an existing executable")
+            .item(
+                "--list",
+                "Show installed packages, versions and executable paths",
+            );
         help.example("dcr install --path .");
         help.render();
         return 0;
     }
-    match run(args) {
+    let result = if matches!(args, [flag] if flag == "--list") {
+        install_dir().and_then(|bin| inventory::list(&bin))
+    } else {
+        run(args)
+    };
+    exit_code(result)
+}
+
+pub fn uninstall(args: &[String]) -> i32 {
+    match args {
+        [arg] if arg == "--help" || arg == "-h" => {
+            let mut help = HelpBuilder::new("dcr uninstall");
+            help.description("Remove an installed application by its package name.")
+                .note("Use dcr install --list to find the package name.");
+            help.section("USAGE").example("dcr uninstall <name>");
+            help.render();
+            0
+        }
+        [name] if !name.is_empty() && !name.starts_with('-') => {
+            exit_code(install_dir().and_then(|bin| inventory::uninstall(&bin, name)))
+        }
+        _ => exit_code(Err("Usage: dcr uninstall <name>".into())),
+    }
+}
+
+fn exit_code(result: Result<(), String>) -> i32 {
+    match result {
         Ok(()) => 0,
         Err(message) => {
             output::error!("{message}");
@@ -103,16 +135,18 @@ fn run(args: &[String]) -> Result<(), String> {
         ));
     }
 
-    let artifact = application_path(&root, &config)?;
-    let filename = artifact.file_name().ok_or("Missing executable filename")?;
-    let current = env::current_exe().map_err(|e| e.to_string())?;
-    let destination = install_dir(&current)?.join(filename);
-    if canonicalize_path(&destination) == canonicalize_path(&current)
-        || filename.eq_ignore_ascii_case("dcr")
-        || filename.eq_ignore_ascii_case("dcr.exe")
-    {
-        return Err("Cannot overwrite DCR itself. Use dcr --update".into());
-    }
+    let info = application_info(&root, &config)?;
+    let artifact = Path::new(
+        info.artifact_path
+            .as_deref()
+            .ok_or("Missing binary output path")?,
+    );
+    let filename = artifact
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or("Missing executable filename")?;
+    let bin = install_dir()?;
+    let destination = inventory::binary_path(&bin, filename)?;
     if !force && destination.symlink_metadata().is_ok() {
         return Err(format!(
             "{} already exists. Use --force to replace it",
@@ -129,7 +163,11 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         Ok(())
     })?;
-    install_binary(&artifact, &destination, force).map_err(|e| {
+    let name = match source {
+        Source::Registry(name) => name,
+        Source::Path(_) => &info.name,
+    };
+    inventory::install(&bin, name, &info.version, filename, artifact, force).map_err(|e| {
         format!(
             "Cannot install {} to {}: {e}",
             artifact.display(),
@@ -138,7 +176,7 @@ fn run(args: &[String]) -> Result<(), String> {
     })?;
     output::emit_event(
         "installed",
-        serde_json::json!({"path": destination}),
+        serde_json::json!({"name": name, "version": info.version, "path": destination}),
         &format!("installed {}", destination.display()),
     );
     Ok(())
@@ -180,7 +218,7 @@ fn registry_source(name: &str) -> Result<PathBuf, String> {
     )
 }
 
-fn application_path(root: &Path, config: &Config) -> Result<PathBuf, String> {
+fn application_info(root: &Path, config: &Config) -> Result<ProjectInfo, String> {
     let mut member_config;
     let workspace;
     let (project, config, workspace_root) = if config.is_workspace_only() {
@@ -209,16 +247,13 @@ fn application_path(root: &Path, config: &Config) -> Result<PathBuf, String> {
             _ => return Err("dcr install requires a single build target".into()),
         }
     };
-    let info = project_build_info(project, config, "release", selected, workspace_root)
+    project_build_info(project, config, "release", selected, workspace_root)
         .filter(|info| info.kind == "bin" && get_config_str(config, "package.type") != "lib")
-        .ok_or("dcr install requires a binary application (build.kind = 'bin')")?;
-    info.artifact_path
-        .map(PathBuf::from)
-        .ok_or_else(|| "Missing binary output path".into())
+        .ok_or_else(|| "dcr install requires a binary application (build.kind = 'bin')".into())
 }
 
 /// Match the public PATH entry chosen by dcrup.sh and dcrup.ps1.
-fn install_dir(_current: &Path) -> Result<PathBuf, String> {
+fn install_dir() -> Result<PathBuf, String> {
     let configured = |key| {
         env::var_os(key)
             .filter(|v| !v.is_empty())
@@ -240,7 +275,8 @@ fn install_dir(_current: &Path) -> Result<PathBuf, String> {
             )
         });
         if system
-            || _current
+            || env::current_exe()
+                .map_err(|e| e.to_string())?
                 .parent()
                 .is_some_and(|dir| dir.as_os_str().eq_ignore_ascii_case(system_bin.as_os_str()))
         {
@@ -251,24 +287,4 @@ fn install_dir(_current: &Path) -> Result<PathBuf, String> {
         .filter(|home| !home.as_os_str().is_empty())
         .map(|home| home.join(".dcr").join("bin"))
         .ok_or_else(|| "Cannot locate the DCR bin directory. Set DCRUP_BIN".into())
-}
-
-/// Publish only a complete executable, even when two installs race.
-fn install_binary(artifact: &Path, destination: &Path, force: bool) -> io::Result<()> {
-    let bin = destination
-        .parent()
-        .ok_or_else(|| io::Error::other("Missing bin directory"))?;
-    let mut source = fs::File::open(artifact)?;
-    fs::create_dir_all(bin)?;
-    let mut temp = tempfile::NamedTempFile::new_in(bin)?;
-    io::copy(&mut source, &mut temp)?;
-    temp.as_file()
-        .set_permissions(source.metadata()?.permissions())?;
-    temp.as_file().sync_all()?;
-    if force {
-        temp.persist(destination)?;
-    } else {
-        temp.persist_noclobber(destination)?;
-    }
-    Ok(())
 }

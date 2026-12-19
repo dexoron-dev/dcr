@@ -1,18 +1,28 @@
 # Changelog
 
-## [v0.9.9] - 2026-12-18  "Application installation and dependency fetching"
+## [v0.9.9] - 2026-12-19  "Application installation and dependency fetching"
 
 ### RU
 
+- `dcr install --list` показывает установленные пакеты, версии и пути к программам. Для скриптов доступен `dcr --output json install --list`.
+- `dcr uninstall <имя>` удаляет программу по имени пакета. Перед удалением DCR сверяет SHA-256 и сохраняет изменённые файлы.
 - `dcr install --path .` собирает приложение в профиле release и устанавливает его в каталог из `PATH`, который использует dcrup (по умолчанию `~/.dcr/bin`). Флаг `--force` разрешает замену существующего файла.
 - `dcr install <имя>` находит приложение в настроенном реестре или через `DCR_INDEX_PATH`. Индекс поддерживает локальный путь и Git-репозиторий с выбором ревизии.
-- `dcr fetch` загружает зависимости проекта и workspace без компиляции. Доступны `--offline` и `--frozen`.
+- Если в корне workspace нет собственного пакета, `dcr install --path .` устанавливает главное приложение workspace.
+- Каталог установки можно задать через `DCRUP_BIN`. Эта переменная имеет приоритет над `$DCRUP_HOME/bin`.
+- `DCR_INDEX_PATH` позволяет искать пакеты в локальном индексе без настройки реестра в `config.toml`. Это работает и для `dcr add`, и при разрешении зависимостей.
+- `dcr fetch` загружает зависимости проекта и участников workspace, включая транзитивные, и обновляет файлы `dcr.lock` без компиляции. С `--offline` команда работает без сети, а с `--frozen` проверяет существующие файлы `dcr.lock` без перезаписи.
 
 ### EN
 
+- `dcr install --list` shows installed packages, versions and executable paths. Use `dcr --output json install --list` for scripts.
+- `dcr uninstall <name>` removes an application by package name. DCR checks its SHA-256 digest and preserves modified files.
 - `dcr install --path .` builds a release executable and installs it in dcrup's `bin` directory (default `~/.dcr/bin`). Use `--force` to replace an existing file.
 - `dcr install <name>` looks up applications in configured registries or a local `DCR_INDEX_PATH` index. Entries can point to local sources or Git repositories with a selected ref.
-- `dcr fetch` prepares project and workspace dependencies without compiling, with support for `--offline` and `--frozen`.
+- If the workspace root has no package of its own, `dcr install --path .` installs the workspace's main application.
+- Set `DCRUP_BIN` to choose the installation directory. It takes precedence over `$DCRUP_HOME/bin`.
+- `DCR_INDEX_PATH` lets `dcr install`, `dcr add` and dependency resolution use a local index without a registry entry in `config.toml`.
+- `dcr fetch` downloads direct and transitive dependencies for the project and workspace members and updates `dcr.lock` files without compiling. Use `--offline` to avoid network access or `--frozen` to verify existing lockfiles without rewriting them.
 
 ## [v0.9.8] - 2026-12-17 "Registry resolution and shared cache paths"
 
