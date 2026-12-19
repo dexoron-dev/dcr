@@ -219,7 +219,7 @@ dependencies = [
 
 [[package]]
 name = "dcr"
-version = "0.9.8"
+version = "0.9.9"
 dependencies = [
  "ctrlc",
  "env_logger",
@@ -231,6 +231,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "toml",
  "toml_edit",
  "ureq",

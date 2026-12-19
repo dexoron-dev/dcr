@@ -1,6 +1,6 @@
 [package]
 name = "dcr"
-version = "0.9.8"
+version = "0.9.9"
 edition = "2024"
 build = "build.rs"
 description = "DCR is a utility for managing C/C++ projects in a Cargo-like style."
@@ -68,6 +68,7 @@ glob = "0.3"
 ureq = { version = "2.10", default-features = false, features = ["json", "native-certs"] }
 serde = { version = "1", features = ["derive"] }
 self-replace = "1"
+tempfile = "3"
 sha2 = "0.10"
 toml = "1.0.3"
 toml_edit = "0.22"

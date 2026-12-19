@@ -31,6 +31,12 @@ pub fn help() -> i32 {
         .item("init", "Initialize the current directory as a project")
         .item("build", "Build the project (default: --debug)")
         .item("run", "Build and run the project")
+        .item(
+            "install",
+            "Install an application or list installed packages with --list",
+        )
+        .item("uninstall <name>", "Remove an application installed by DCR")
+        .item("fetch", "Fetch project dependencies without compiling")
         .item("add <name> ...", "Add a dependency to dcr.toml")
         .item("tree", "Display the dependency tree")
         .item("test", "Run project tests (alias: tests)")
@@ -54,6 +60,7 @@ pub fn help() -> i32 {
         .item("--all", "Clean all workspace members");
     help.example("dcr new hello")
         .example("dcr build --release")
+        .example("dcr install --path .")
         .example("dcr run --debug");
     help.tip("Run 'dcr <command> --help' for command-specific help.");
     help.render();

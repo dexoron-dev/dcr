@@ -1,5 +1,5 @@
 ---
-sidebar_label: Build commands (build, run, clean)
+sidebar_label: Build commands (build, run, install, uninstall, clean)
 ---
 
 # Build Commands
@@ -34,6 +34,79 @@ dcr run --force                   # force rebuild then run
 ```
 
 On a **workspace-only** root: if `[run].cmd` is set, that command is used after build; otherwise DCR delegates to a workspace member.
+
+## `dcr install`
+
+```bash
+dcr install --path .
+dcr install --path "../my app"
+dcr install --path . --force
+dcr install demo
+```
+
+DCR builds the release profile and installs the executable using its configured
+filename and platform extension. The directory passed to `--path` must contain
+`dcr.toml`. A workspace-only root uses its main member. Give the application
+`main = true` in the workspace when it contains several packages.
+
+Applications go into the directory that dcrup uses for `PATH`, even when
+you run DCR through Cargo. The default is `~/.dcr/bin` on Unix and
+`%USERPROFILE%\.dcr\bin` on Windows. A system-wide Windows installation
+uses `%ProgramData%\dcr\bin`.
+
+Set `DCRUP_HOME` to change the installation root or `DCRUP_BIN` to specify
+the exact destination. `DCRUP_BIN` takes precedence. `DCR_HOME` and
+`XDG_CACHE_HOME` control configuration and caches. Use `--force` to replace
+an existing program after a successful build. DCR reports the installed path.
+
+### Installing by name
+
+Named installs use a configured registry or a local `DCR_INDEX_PATH` file.
+While the public registry is in development, you can test with an `index.json`
+next to a local `demo` project, or point an entry at Git.
+
+```json
+{
+  "packages": [
+    { "name": "demo", "path": "demo" },
+    { "name": "my-tool", "git": "https://example.org/my-tool.git", "tag": "v1.0.0" }
+  ]
+}
+```
+
+```bash
+DCR_INDEX_PATH="$PWD/index.json" dcr install demo
+```
+
+The package name must match `package.name`. Git entries accept one of
+`branch`, `tag` or `rev`. DCR downloads the sources into its Git cache before
+building them. A local `path` may point to a package directory or its manifest.
+
+### List installed applications
+
+```bash
+dcr install --list
+dcr --output json install --list
+```
+
+The list shows each package name, version and executable path in the selected
+bin directory. JSON output includes a `packages` array with `name`, `version`,
+`path` and `present` fields. A missing executable is marked `(missing)`.
+
+## `dcr uninstall <name>`
+
+```bash
+dcr uninstall demo
+```
+
+Use the package name shown by `dcr install --list`, even if `build.filename`
+renames the executable. Both commands work outside a project directory.
+
+DCR records installations in `.dcr-installed.json` inside the selected bin
+directory. It checks the SHA-256 digest before removing an executable and
+keeps modified files. If the file is already gone, uninstall clears its record.
+For applications installed before tracking was introduced, run the original
+install command with `--force` to rebuild and register them.
 
 ## `dcr clean`
 
