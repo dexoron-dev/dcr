@@ -206,7 +206,12 @@ fn run_testsuite(profile: &str) -> Result<i32, String> {
             .file_stem()
             .and_then(|v| v.to_str())
             .unwrap_or("test");
-        let obj_path = Path::new("./tests/target").join(format!("{stem}.o"));
+        let extension = if crate::core::build::builder::builder_for(&compiler).id() == "msvc" {
+            "obj"
+        } else {
+            "o"
+        };
+        let obj_path = Path::new("./tests/target").join(format!("{stem}.{extension}"));
         let bin_path =
             Path::new("./tests/target").join(format!("{stem}{}", std::env::consts::EXE_SUFFIX));
 

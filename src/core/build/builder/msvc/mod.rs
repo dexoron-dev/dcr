@@ -100,34 +100,9 @@ pub fn build(ctx: &BuildContext) -> Result<f64, String> {
     if ctx.kind == "sharedlib" {
         cmd.arg("/LD");
     }
-    match ctx.language.to_lowercase().as_str() {
-        "c" => {
-            cmd.arg("/TC");
-        }
-        "c++" | "cpp" | "cxx" => {
-            cmd.arg("/TP");
-        }
-        _ => {
-            return Err("Unsupported language".to_string());
-        }
-    }
-
-    if !ctx.standard.is_empty() {
-        let std_flag = msvc_standard_flag(ctx.language, ctx.standard)?;
-        cmd.arg(std_flag);
-    }
-
-    for obj in &objects {
-        cmd.arg(obj);
-    }
-    if ctx.cflags.is_empty() {
-        for flag in default_flags(ctx.profile) {
-            cmd.arg(flag);
-        }
-    }
-    for flag in ctx.cflags {
-        cmd.arg(flag);
-    }
+    // /TC and /TP force cl to parse even .obj inputs as source files.
+    // Language and compile flags belong only on the /c invocation.
+    cmd.args(&objects);
     let out_path = artifact::output_path(ctx);
     cmd.arg(format!("/Fe:{out_path}"));
     // cl forwards every argument following /link directly to link.exe.
