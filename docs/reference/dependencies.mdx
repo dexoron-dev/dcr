@@ -28,6 +28,57 @@ dcr-math = { git = "https://github.com/dexoron-dev/dcr-math-lib.git", tag = "v0.
 
 Fields: `git`, `branch`, `tag`, `rev`, `mode`, `include`, `lib`, `libs`.
 
+### CMake libraries
+
+Use CMake 3.15 or later and a generator compatible with your compiler. The library must support `add_subdirectory` and expose a linkable target. Only use trusted sources. Both builds and IDE generation execute the dependency's CMake scripts.
+
+For a C++ application, add this to `dcr.toml`:
+
+```toml
+[dependencies.fmt]
+git = "https://github.com/fmtlib/fmt.git"
+tag = "11.1.4"
+provider = "cmake"
+target = "fmt::fmt"
+
+[dependencies.fmt.cmake.options]
+FMT_TEST = false
+FMT_DOC = false
+```
+
+In `src/main.cpp`, try:
+
+```cpp
+#include <fmt/format.h>
+
+int main() {
+    fmt::print("The answer is {}.\n", 42);
+}
+```
+
+Run `dcr run`. The output should be `The answer is 42.` The application needs no CMakeLists.txt.
+
+For a local library, point `path` at the directory containing CMakeLists.txt. The settings table is optional.
+
+```toml
+[dependencies.math]
+path = "../math"
+provider = "cmake"
+target = "math::core"
+
+[dependencies.math.cmake]
+generator = "Ninja"
+# toolchain = "cmake/toolchain.cmake"
+# build_type = "RelWithDebInfo"
+options = { BUILD_SHARED_LIBS = false }
+```
+
+- Choose exactly one source, `path` or `git`. Git accepts a branch, tag or revision. The target may be an alias or an interface library.
+- DCR uses Debug for development and Release for release builds. Override this with `build_type`. Option values can be strings, integers or booleans. Toolchain paths are relative to the application. For cross-compilation, provide a matching CMake toolchain. The DCR target triple alone does not configure CMake.
+- `dcr fetch` caches Git sources and locks the revision, target and settings without running CMake. Then `dcr build --offline --frozen` checks the lock and uses cached sources. Both flags disable CMake FetchContent downloads. Populate nested dependencies first. Arbitrary third-party scripts can still access the network.
+- `dcr build` and `dcr test` build a consumer under `target/cmake`. CMake handles incremental builds. DCR reads public include paths, definitions, flags and transitive link inputs through the File API. Each dependency gets a separate build tree. Targets from separate trees cannot reference each other directly.
+- `dcr gen compile-commands` configures the consumer to get IDE flags. Fetch Git sources first. Build once if the library generates headers during compilation. `dcr tree` shows the selected target.
+
 ### Table (path)
 
 ```toml

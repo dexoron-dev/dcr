@@ -117,6 +117,7 @@ pub fn run_build(
         req.verbose,
         req.workspace.as_deref(),
         ResolveOptions {
+            fetch_only: false,
             offline: req.offline,
             frozen: req.frozen,
         },
@@ -777,6 +778,7 @@ fn build_project_at_inner(
         )?;
     }
 
+    resolved.validate_built_dirs()?;
     let pkg_resolution = resolve_pkg_config(
         &pkg_configs,
         &build_cflags,
@@ -871,7 +873,8 @@ fn build_project_at_inner(
         .map(|f| substitute_vars(f, &version_info, profile, &project_name))
         .collect();
     let tool_execs = resolve_toolchain_execs(&tc_uic, &tc_moc, &tc_rcc, &pkg_configs);
-    let ctx = BuildContext {
+    let mut ctx = BuildContext {
+        force_relink: false,
         profile,
         project_name: &project_name,
         compiler: &resolved_compiler,
@@ -955,7 +958,10 @@ fn build_project_at_inner(
         .target_dir
         .map(|dir| find_target_root(dir, &project_root.join("target")))
         .unwrap_or_else(|| project_root.join("target"));
-    let mut skip = should_skip_build(&ctx, &fingerprint);
+    // External CMake headers are outside the package fingerprint. Consult the
+    // compiler's per-object dependency files even on a project cache hit.
+    ctx.force_relink = force || !should_skip_build(&ctx, &fingerprint);
+    let mut skip = !resolved.has_cmake && !ctx.force_relink;
     if skip && is_library {
         let include = package_root.join("include");
         skip = headers
@@ -1050,6 +1056,7 @@ fn extend_transitive_link_deps(
     consumer_deps.include_dirs.extend(deps.include_dirs);
     consumer_deps.lib_dirs.extend(deps.lib_dirs);
     consumer_deps.libs.extend(deps.libs);
+    consumer_deps.has_cmake |= deps.has_cmake;
     consumer_deps.cflags.extend(deps.cflags);
     consumer_deps.ldflags.extend(deps.ldflags);
     for child_root in deps.package_roots {

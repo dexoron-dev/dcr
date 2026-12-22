@@ -23,6 +23,30 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
+/// Include libraries passed by absolute path in the link freshness check.
+pub(crate) fn needs_relink(
+    objects: &[String],
+    output: &str,
+    ctx: &super::builder::BuildContext,
+) -> bool {
+    ctx.force_relink
+        || needs_link(objects, output)
+        || needs_link(
+            &super::cache::collect_lib_files(ctx)
+                .into_iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect::<Vec<_>>(),
+            output,
+        )
+}
+
+/// A changed public definition or include path invalidates existing objects.
+pub(crate) fn compile_stamp(cmd: &Command, object: &str) -> (PathBuf, String) {
+    use sha2::{Digest, Sha256};
+    let hash = format!("{:x}", Sha256::digest(format!("{cmd:?}")));
+    (Path::new(object).with_extension("cmdhash"), hash)
+}
+
 static OUTPUT_MUTEX: OnceLock<Mutex<()>> = OnceLock::new();
 static PROGRESS_LABEL: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 static PROGRESS_DIRTY: AtomicBool = AtomicBool::new(false);

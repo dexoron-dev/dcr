@@ -16,6 +16,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 /// Core dependency resolver for DCR projects.
+pub(crate) mod cmake;
 pub mod common;
 pub mod lock;
 pub mod register;
@@ -59,7 +60,7 @@ pub fn resolve_deps(
     project_root: &Path,
     options: ResolveOptions,
 ) -> Result<ResolvedDeps, String> {
-    let mut resolved = ResolvedDeps::default();
+    let mut dependencies = Vec::new();
     let project_name = config
         .get("package.name")
         .and_then(|v| v.as_str())
@@ -72,7 +73,7 @@ pub fn resolve_deps(
         .to_string();
 
     let deps_table = config.get("dependencies").and_then(|v| v.as_table());
-    let mut lock_packages: Vec<DepLock> = Vec::new();
+
     let locked_packages = if options.frozen {
         Some(read_lock(project_root)?)
     } else {
@@ -82,7 +83,18 @@ pub fn resolve_deps(
     if let Some(deps) = deps_table {
         // Process each dependency declaration in the TOML table
         for (name, value) in deps {
-            if let Some(packages) = pkg_config_dep(value, name)? {
+            let mut resolved = ResolvedDeps::default();
+            let mut project = None;
+            let is_cmake = value.get("provider").and_then(|v| v.as_str()) == Some("cmake");
+            if is_cmake
+                && (value.get("path").is_some() == value.get("git").is_some()
+                    || pkg_config_dep(value, name)?.is_some())
+            {
+                return Err(format!(
+                    "CMake dependency `{name}` requires exactly one path or git source"
+                ));
+            }
+            let lock = if let Some(packages) = pkg_config_dep(value, name)? {
                 let resolution = resolve_pkg_config(
                     &packages,
                     &[],
@@ -99,13 +111,13 @@ pub fn resolve_deps(
                 )?;
                 resolved.cflags.extend(resolution.cflags);
                 resolved.ldflags.extend(resolution.ldflags);
-                lock_packages.push(DepLock {
+                DepLock {
                     name: name.clone(),
                     version: resolution.versions.join(","),
                     checksum: String::new(),
                     source: format!("pkg-config+{}", packages.join(",")),
                     metadata: format!("executable={}", resolution.executable),
-                });
+                }
             } else if register::is_registry_dep(value) {
                 let pkg_info = register::resolve_package_from_registry_with_options(
                     name,
@@ -131,7 +143,7 @@ pub fn resolve_deps(
                     .package_roots
                     .push(dep_root.to_string_lossy().to_string());
 
-                lock_packages.push(DepLock {
+                DepLock {
                     name: name.clone(),
                     version: pkg_info
                         .get("version")
@@ -147,89 +159,24 @@ pub fn resolve_deps(
                             .unwrap_or("https://dcr-registry.pages.dev")
                     ),
                     metadata: String::new(),
-                });
+                }
             } else if let Some(path) = path_dep_path(value) {
                 let dep_root = canonicalize_path(&project_root.join(path));
-                let dcr_package_name = package_name(&dep_root);
-                let use_dcr_package = use_dcr_package(value, dcr_package_name.is_some(), name)?;
-                if let Some(table) = value.as_table() {
-                    if let Some(includes) = table.get("include").and_then(|v| v.as_array()) {
-                        for inc in includes {
-                            if let Some(inc_str) = inc.as_str() {
-                                let include_dir = dep_root.join(inc_str);
-                                if !use_dcr_package {
-                                    require_dependency_dir(name, "include", inc_str, &include_dir)?;
-                                }
-                                resolved.include_dirs.push(
-                                    canonicalize_path(&include_dir)
-                                        .to_string_lossy()
-                                        .to_string(),
-                                );
-                            }
-                        }
-                    } else {
-                        push_if_exists(&mut resolved.include_dirs, &dep_root.join("include"));
-                        push_package_output_dirs(&mut resolved, &dep_root);
-                    }
-
-                    if let Some(lib_dirs) = table.get("lib").and_then(|v| v.as_array()) {
-                        for lib_dir in lib_dirs {
-                            if let Some(lib_dir_str) = lib_dir.as_str() {
-                                let lib_dir = dep_root.join(lib_dir_str);
-                                if !use_dcr_package {
-                                    require_dependency_dir(name, "lib", lib_dir_str, &lib_dir)?;
-                                }
-                                resolved.lib_dirs.push(
-                                    canonicalize_path(&lib_dir).to_string_lossy().to_string(),
-                                );
-                            }
-                        }
-                    } else {
-                        push_default_lib_dirs(&mut resolved.lib_dirs, &dep_root);
-                    }
-
-                    if let Some(libs) = table.get("libs").and_then(|v| v.as_array()) {
-                        for lib in libs {
-                            if let Some(lib_str) = lib.as_str() {
-                                resolved.libs.push(lib_str.to_string());
-                            }
-                        }
-                    } else {
-                        let fallback = dcr_package_name.as_deref().unwrap_or(name);
-                        resolved.libs.push(package_link_name(
-                            &dep_root, fallback, profile, target, None,
-                        ));
-                    }
+                if is_cmake {
+                    project = Some(
+                        cmake::Project::parse(dep_root.clone(), value)
+                            .map_err(|e| format!("CMake dependency `{name}`: {e}"))?,
+                    );
                 } else {
-                    push_if_exists(&mut resolved.include_dirs, &dep_root.join("include"));
-                    push_package_output_dirs(&mut resolved, &dep_root);
-                    push_default_lib_dirs(&mut resolved.lib_dirs, &dep_root);
-                    let fallback = dcr_package_name.as_deref().unwrap_or(name);
-                    resolved.libs.push(package_link_name(
-                        &dep_root, fallback, profile, target, None,
-                    ));
+                    resolved = resolve_layout("Path", name, value, &dep_root, profile, target)?;
                 }
-
-                if use_dcr_package {
-                    resolved
-                        .package_roots
-                        .push(dep_root.to_string_lossy().to_string());
-                    push_package_output_dirs(&mut resolved, &dep_root);
-                } else if !has_complete_prebuilt_layout(value) {
-                    return Err(format!(
-                        "Path dependency `{}` has no dcr.toml; prebuilt mode requires {}",
-                        name,
-                        prebuilt_missing_fields(value).join(", ")
-                    ));
-                }
-
-                lock_packages.push(DepLock {
+                DepLock {
                     name: name.clone(),
                     version: dep_version(&dep_root),
                     checksum: String::new(),
                     source: format!("path+{}", dep_root.display()),
                     metadata: String::new(),
-                });
+                }
             } else if let Some(git_info) = git_dep(value)? {
                 let locked_commit = locked_packages.as_ref().and_then(|packages| {
                     packages
@@ -252,61 +199,51 @@ pub fn resolve_deps(
                     options.offline || options.frozen,
                     locked_commit,
                 )?;
-                let dcr_package_name = package_name(&dep_root);
-                let use_dcr_package = use_dcr_package(value, dcr_package_name.is_some(), name)?;
-                let (has_include, has_lib, has_libs) = value
-                    .as_table()
-                    .map(|table| {
-                        push_explicit_layout(
-                            &mut resolved,
-                            &dep_root,
-                            table,
-                            name,
-                            !use_dcr_package,
-                        )
-                    })
-                    .transpose()?
-                    .unwrap_or((false, false, false));
-                if !has_include {
-                    push_if_exists(&mut resolved.include_dirs, &dep_root.join("include"));
-                }
-                if use_dcr_package {
-                    push_package_output_dirs(&mut resolved, &dep_root);
-                }
-                if !has_lib {
-                    push_default_lib_dirs(&mut resolved.lib_dirs, &dep_root);
-                }
-                if !has_libs {
-                    let fallback = dcr_package_name.as_deref().unwrap_or(name);
-                    resolved.libs.push(package_link_name(
-                        &dep_root, fallback, profile, target, None,
-                    ));
-                }
-                if use_dcr_package {
-                    resolved
-                        .package_roots
-                        .push(dep_root.to_string_lossy().to_string());
-                } else if !(has_include && has_lib && has_libs) {
-                    return Err(format!(
-                        "Git dependency `{}` has no dcr.toml; prebuilt mode requires {}",
-                        name,
-                        prebuilt_missing_fields(value).join(", ")
-                    ));
+                if is_cmake {
+                    project = Some(
+                        cmake::Project::parse(dep_root.clone(), value)
+                            .map_err(|e| format!("CMake dependency `{name}`: {e}"))?,
+                    );
+                } else {
+                    resolved = resolve_layout("Git", name, value, &dep_root, profile, target)?;
                 }
                 let commit = register::git_commit(&dep_root)?;
                 let source = git_source(&git_info, &commit);
-                lock_packages.push(DepLock {
+                DepLock {
                     name: name.clone(),
                     version: git_info.version.unwrap_or(commit.clone()),
                     checksum: commit.clone(),
                     source,
                     metadata: String::new(),
-                });
-            }
+                }
+            } else {
+                continue;
+            };
+            dependencies.push(ResolvedDependency {
+                lock,
+                usage: resolved,
+                project,
+            });
         }
     }
+    let mut lock_packages = Vec::new();
+    let mut resolved = ResolvedDeps::default();
+    let mut projects = Vec::new();
+    for ResolvedDependency {
+        mut lock,
+        usage,
+        project,
+    } in dependencies
+    {
+        if let Some(project) = project {
+            lock.metadata = project.metadata.clone();
+            projects.push((lock.name.clone(), project));
+        }
+        lock_packages.push(lock);
+        resolved.merge(usage);
+    }
 
-    // Write the lock file with all resolved dependencies
+    // Validate before executing dependency-provided CMake scripts.
     if options.frozen {
         let locked = locked_packages.as_deref().unwrap_or_default();
         if locked.len() != lock_packages.len()
@@ -315,12 +252,23 @@ pub fn resolve_deps(
                     || expected.version != actual.version
                     || expected.checksum != actual.checksum
                     || expected.source != actual.source
-                    || (!expected.metadata.is_empty() && expected.metadata != actual.metadata)
+                    || ((!expected.metadata.is_empty() || actual.metadata.starts_with("cmake:"))
+                        && expected.metadata != actual.metadata)
             })
         {
             return Err("frozen mode: dcr.lock does not match resolved dependencies".to_string());
         }
-    } else {
+    }
+    if !options.fetch_only {
+        for (name, project) in projects {
+            resolved.merge(
+                project
+                    .resolve(config, project_root, profile, target, options, true)
+                    .map_err(|e| format!("CMake dependency `{name}`: {e}"))?,
+            );
+        }
+    }
+    if !options.frozen {
         write_lock(
             project_root,
             &project_name,
@@ -330,6 +278,103 @@ pub fn resolve_deps(
     }
 
     Ok(resolved)
+}
+
+fn resolve_layout(
+    source: &'static str,
+    name: &str,
+    value: &toml::Value,
+    dep_root: &Path,
+    profile: &str,
+    target: Option<&str>,
+) -> Result<ResolvedDeps, String> {
+    let mut resolved = ResolvedDeps::default();
+    let dcr_package_name = package_name(dep_root);
+    let use_dcr_package = use_dcr_package(value, dcr_package_name.is_some(), name)?;
+    let (has_include, has_lib, has_libs) = value
+        .as_table()
+        .map(|table| {
+            push_explicit_layout(
+                &mut resolved,
+                dep_root,
+                table,
+                name,
+                source,
+                !use_dcr_package,
+            )
+        })
+        .transpose()?
+        .unwrap_or((false, false, false));
+    if !has_include {
+        push_if_exists(&mut resolved.include_dirs, &dep_root.join("include"));
+    }
+    if use_dcr_package {
+        push_package_output_dirs(&mut resolved, dep_root);
+    }
+    if !has_lib {
+        push_default_lib_dirs(&mut resolved.lib_dirs, dep_root);
+    }
+    if !has_libs {
+        let fallback = dcr_package_name.as_deref().unwrap_or(name);
+        resolved
+            .libs
+            .push(package_link_name(dep_root, fallback, profile, target, None));
+    }
+    if use_dcr_package {
+        resolved
+            .package_roots
+            .push(dep_root.to_string_lossy().to_string());
+        for field in ["include", "lib"] {
+            for dir in value
+                .get(field)
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str())
+            {
+                resolved.required_dirs.push(common::RequiredDir {
+                    source,
+                    name: name.to_owned(),
+                    field,
+                    declared: dir.to_owned(),
+                    root: dep_root.to_owned(),
+                });
+            }
+        }
+    } else if !(has_include && has_lib && has_libs) {
+        return Err(format!(
+            "{source} dependency `{}` has no dcr.toml; prebuilt mode requires {}",
+            name,
+            prebuilt_missing_fields(value).join(", ")
+        ));
+    }
+
+    Ok(resolved)
+}
+
+impl ResolvedDeps {
+    pub(crate) fn validate_built_dirs(&self) -> Result<(), String> {
+        for dir in &self.required_dirs {
+            // DCR packages export conventional include/lib directories under target/.
+            if dir.declared == dir.field && dir.root.join("target").join(dir.field).is_dir() {
+                continue;
+            }
+            require_dependency_dir(
+                dir.source,
+                &dir.name,
+                dir.field,
+                &dir.declared,
+                &dir.root.join(&dir.declared),
+            )?;
+        }
+        Ok(())
+    }
+}
+
+struct ResolvedDependency {
+    lock: DepLock,
+    usage: ResolvedDeps,
+    project: Option<cmake::Project>,
 }
 
 /// Git dependency specification (url + optional version/ref for the lockfile).
@@ -458,6 +503,7 @@ fn push_if_exists(paths: &mut Vec<String>, path: &Path) {
 
 /// Rejects an explicitly declared dependency directory before compiler invocation.
 fn require_dependency_dir(
+    source: &str,
     dependency_name: &str,
     field: &str,
     declared_path: &str,
@@ -467,7 +513,7 @@ fn require_dependency_dir(
         Ok(())
     } else {
         Err(format!(
-            "Path dependency `{dependency_name}` declares {field} directory `{declared_path}`, but it does not exist at {}",
+            "{source} dependency `{dependency_name}` declares {field} directory `{declared_path}`, but it does not exist at {}",
             path.display()
         ))
     }
@@ -487,18 +533,19 @@ fn push_explicit_layout(
     dep_root: &Path,
     table: &toml::map::Map<String, toml::Value>,
     dependency_name: &str,
+    source: &str,
     validate_dirs: bool,
 ) -> Result<(bool, bool, bool), String> {
     let mut has_include = false;
     let mut has_lib = false;
     let mut has_libs = false;
     if let Some(includes) = table.get("include").and_then(|v| v.as_array()) {
-        has_include = true;
+        has_include = !includes.is_empty();
         for inc in includes {
             if let Some(path) = inc.as_str() {
                 let include_dir = dep_root.join(path);
                 if validate_dirs {
-                    require_dependency_dir(dependency_name, "include", path, &include_dir)?;
+                    require_dependency_dir(source, dependency_name, "include", path, &include_dir)?;
                 }
                 resolved.include_dirs.push(
                     canonicalize_path(&include_dir)
@@ -509,12 +556,12 @@ fn push_explicit_layout(
         }
     }
     if let Some(lib_dirs) = table.get("lib").and_then(|v| v.as_array()) {
-        has_lib = true;
+        has_lib = !lib_dirs.is_empty();
         for path in lib_dirs {
             if let Some(path) = path.as_str() {
                 let lib_dir = dep_root.join(path);
                 if validate_dirs {
-                    require_dependency_dir(dependency_name, "lib", path, &lib_dir)?;
+                    require_dependency_dir(source, dependency_name, "lib", path, &lib_dir)?;
                 }
                 resolved
                     .lib_dirs
@@ -523,7 +570,7 @@ fn push_explicit_layout(
         }
     }
     if let Some(libs) = table.get("libs").and_then(|v| v.as_array()) {
-        has_libs = true;
+        has_libs = !libs.is_empty();
         for lib in libs {
             if let Some(name) = lib.as_str() {
                 resolved.libs.push(name.to_string());
@@ -531,18 +578,6 @@ fn push_explicit_layout(
         }
     }
     Ok((has_include, has_lib, has_libs))
-}
-
-/// Reports whether a source without a DCR manifest fully describes its prebuilt layout.
-fn has_complete_prebuilt_layout(value: &toml::Value) -> bool {
-    value.as_table().is_some_and(|table| {
-        ["include", "lib", "libs"].iter().all(|field| {
-            table
-                .get(*field)
-                .and_then(|value| value.as_array())
-                .is_some_and(|values| !values.is_empty())
-        })
-    })
 }
 
 fn prebuilt_missing_fields(value: &toml::Value) -> Vec<&'static str> {

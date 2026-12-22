@@ -60,6 +60,7 @@ fn resolve_deps_for_gen(
     profile: &str,
     project_root: &Path,
     pkg_config_static: bool,
+    triple: &str,
 ) -> Result<GenDeps, String> {
     let Some(deps_table) = config.get("dependencies").and_then(|v| v.as_table()) else {
         return Ok(GenDeps::default());
@@ -107,6 +108,27 @@ fn resolve_deps_for_gen(
             continue;
         };
 
+        if field("provider") == Some("cmake") {
+            let project =
+                crate::core::deps::cmake::Project::parse(canonicalize_path(&dep_path), value)
+                    .map_err(|e| {
+                        format!(
+                            "CMake dependency `{name}`: {e}. Run dcr fetch first for Git sources"
+                        )
+                    })?;
+            let usage = project.resolve(
+                config,
+                project_root,
+                profile,
+                Some(triple),
+                Default::default(),
+                false,
+            )?;
+            include_dirs.extend(usage.include_dirs);
+            cflags.extend(usage.cflags);
+            ldflags.extend(usage.ldflags);
+            continue;
+        }
         // include dirs — use explicit list or fall back to <dep>/include if it exists
         let include_raws: Option<Vec<String>> =
             tbl.get("include").and_then(|v| v.as_array()).map(|arr| {
@@ -398,7 +420,8 @@ fn collect_project_info_inner(
             .filter(|v| !v.trim().is_empty())
     });
 
-    let resolved = resolve_deps_for_gen(&config, profile, &root, pkg_config_static)?;
+    let resolved =
+        resolve_deps_for_gen(&config, profile, &root, pkg_config_static, &lookup_target)?;
     let pkg_resolution = resolve_pkg_config(
         &pkg_configs,
         &base_cflags,
@@ -521,6 +544,7 @@ fn collect_project_info_inner(
         lib_dirs: &resolved.lib_dirs,
         libs: &resolved.libs,
         cflags: &resolved_cflags,
+        force_relink: false,
         ldflags: &resolved_ldflags,
         output_filename: output_filename.as_deref(),
         output_extension: output_extension.as_deref(),

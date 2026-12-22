@@ -4,6 +4,12 @@ sidebar_label: Changelog
 
 # Changelog
 
+## 0.10.0 (unreleased)
+
+- Link local or Git CMake targets with `provider = "cmake"` and `target`. Configure generator, toolchain, build type and cache options in the manifest.
+- Use CMake usage requirements in builds, tests and IDE metadata. Fetch sources without compiling and check target settings with `--frozen`.
+- Recompile when compiler arguments change and relink when library files change. Validate declared DCR package directories after building.
+
 ## 0.9.9  (2026-12-9)
 
 - Build and install release binaries with `dcr install --path .` or `dcr install <name>`. Named installs support Git and local sources in configured indexes.

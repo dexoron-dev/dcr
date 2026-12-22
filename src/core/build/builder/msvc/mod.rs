@@ -142,7 +142,7 @@ pub fn build(ctx: &BuildContext) -> Result<f64, String> {
     }
     let out_path = artifact::output_path(ctx);
 
-    if !common::needs_link(&objects, &out_path) {
+    if !common::needs_relink(&objects, &out_path, ctx) {
         let elapsed = common::elapsed_secs(start_time);
         return Ok(elapsed);
     }
@@ -170,7 +170,7 @@ fn link_flat_msvc(
     start_time: Instant,
 ) -> Result<f64, String> {
     let out_path = artifact::flat_output_path(ctx);
-    if !common::needs_link(objects, &out_path) {
+    if !common::needs_relink(objects, &out_path, ctx) {
         return Ok(common::elapsed_secs(start_time));
     }
     fs::create_dir_all(obj_dir).map_err(|e| format!("obj dir error: {e}"))?;
@@ -313,10 +313,6 @@ fn build_object(
         fs::create_dir_all(parent).map_err(|err| format!("obj dir error: {err}"))?;
     }
 
-    if !common::needs_rebuild(source, obj_path) {
-        return Ok(());
-    }
-
     let mut cmd = Command::new(compiler);
     cmd.arg("/nologo");
 
@@ -364,6 +360,12 @@ fn build_object(
     cmd.arg("/c").arg(source).arg(format!("/Fo:{}", obj_path));
     cmd.arg("/showIncludes");
 
+    let (stamp, hash) = common::compile_stamp(&cmd, obj_path);
+    if !common::needs_rebuild(source, obj_path)
+        && fs::read_to_string(&stamp).ok().as_ref() == Some(&hash)
+    {
+        return Ok(());
+    }
     if std::env::var("DCR_DEBUG").is_ok() {
         eprintln!("[dcr] {:?}", cmd);
     }
@@ -419,5 +421,5 @@ fn build_object(
     }
     fs::write(&d_path, d_content).map_err(|err| format!("d file error: {err}"))?;
 
-    Ok(())
+    fs::write(stamp, hash).map_err(|e| e.to_string())
 }

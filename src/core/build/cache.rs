@@ -38,6 +38,8 @@ pub(crate) fn compute_build_fingerprint(
     lib_files: &[PathBuf],
 ) -> Result<String, String> {
     let mut hasher = Sha256::new();
+    // Invalidate outputs cached before link inputs participated in relinking.
+    hasher.update(b"dcr-build-v2\0");
     hasher.update(ctx.profile.as_bytes());
     hasher.update(ctx.project_name.as_bytes());
     hasher.update(ctx.compiler.as_bytes());
@@ -243,7 +245,12 @@ fn is_header_file(path: &Path) -> bool {
 
 /// Collects library files from lib directories using platform-specific candidates.
 pub(crate) fn collect_lib_files(ctx: &BuildContext) -> Vec<PathBuf> {
-    let mut out = Vec::new();
+    let mut out: Vec<PathBuf> = ctx
+        .ldflags
+        .iter()
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.is_file())
+        .collect();
     for dir in ctx.lib_dirs {
         let dir_path = Path::new(dir);
         for lib in ctx.libs {

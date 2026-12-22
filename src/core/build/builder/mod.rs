@@ -50,6 +50,8 @@ pub struct BuildContext<'a> {
     pub lib_dirs: &'a [String],
     pub libs: &'a [String],
     pub cflags: &'a [String],
+    /// The project fingerprint changed even if cached libraries predate the output.
+    pub force_relink: bool,
     pub ldflags: &'a [String],
     pub output_filename: Option<&'a str>,
     pub output_extension: Option<&'a str>,

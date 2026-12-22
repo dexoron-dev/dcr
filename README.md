@@ -25,7 +25,7 @@
 - **Cargo-like workflow** — `build`, `run`, `clean`, `test`, `add`, `fmt`
 - **Cross-compilation** — full target triple support with short names
 - **IDE integration** — VS Code, CLion, `compile_commands.json` out of the box
-- **Dependencies** — path, git, and registry-based with lock file
+- **Dependencies** — path, Git, CMake targets, pkg-config and registries with a lock file
 - **Man pages** — `man dcr` and per-command pages (`man dcr-build`, `man dcr-new`, etc.)
 
 ---
@@ -175,6 +175,24 @@ kind = "bin"
 ```
 
 ---
+
+## CMake libraries
+
+Add a target to a C++ project's `dcr.toml` and run `dcr build`. DCR generates the consumer project and links the library. Install CMake and a compatible build tool first.
+
+```toml
+[dependencies.fmt]
+git = "https://github.com/fmtlib/fmt.git"
+tag = "11.1.4"
+provider = "cmake"
+target = "fmt::fmt"
+
+[dependencies.fmt.cmake.options]
+FMT_TEST = false
+FMT_DOC = false
+```
+
+See [CMake dependencies](docs/reference/dependencies.mdx#cmake-libraries) for local sources, toolchains and offline builds.
 
 ## Base Commands
 

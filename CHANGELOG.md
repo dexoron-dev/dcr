@@ -1,5 +1,19 @@
 # Changelog
 
+## [v0.10.0] - Unreleased
+
+### RU
+
+- Для библиотек CMake из Git или локальной папки укажите `provider = "cmake"` и `target`. В манифесте можно выбрать генератор, файл toolchain, тип сборки и параметры CMake.
+- Сборка, тесты и генерация данных для IDE учитывают требования цели CMake. Команда `fetch` получает исходники без компиляции, а `--frozen` проверяет параметры цели.
+- DCR пересобирает объектные файлы при изменении аргументов компилятора, повторяет линковку после обновления библиотек и проверяет объявленные каталоги пакетов DCR после сборки.
+
+### EN
+
+- Link local or Git CMake targets with `provider = "cmake"` and `target`. Configure generator, toolchain, build type and cache options in the manifest.
+- Use CMake usage requirements in builds, tests and IDE metadata. Fetch sources without compiling and check target settings with `--frozen`.
+- Recompile when compiler arguments change and relink when library files change. Validate declared DCR package directories after building.
+
 ## [v0.9.9] - 2026-12-19  "Application installation and dependency fetching"
 
 ### RU

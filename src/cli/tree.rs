@@ -104,6 +104,13 @@ fn print_deps(
             }
         }
 
+        if value.get("provider").and_then(Value::as_str) == Some("cmake") {
+            version = format!(
+                " (cmake: {})",
+                value.get("target").and_then(Value::as_str).unwrap_or("?")
+            );
+            sub_deps = None;
+        }
         if version.is_empty() {
             version = match value {
                 Value::String(s) if s.starts_with("git:") || s.starts_with("github:") => {
