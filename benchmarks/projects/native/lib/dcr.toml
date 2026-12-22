@@ -1,0 +1,9 @@
+[package]
+name = "core"
+version = "1.0.0"
+dcr-version = "0.10.0"
+[build]
+kind = "staticlib"
+language = "c"
+compiler = "gcc"
+cflags = ["-O2","-DNDEBUG"]

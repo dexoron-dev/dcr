@@ -310,6 +310,18 @@ fn path_dcr_dependency_is_built_before_consumer() {
         "path dependency build failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+    let info: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(app.join(".dcr/build-info.json")).unwrap()).unwrap();
+    let binary = app.join(info["artifact_path"].as_str().unwrap());
+    let modified = || std::fs::metadata(&binary).unwrap().modified().unwrap();
+    let before = modified();
+    let repeated = run_dcr_env(&["build"], &app, &[("DCR_COMPILER", compiler)]);
+    assert!(repeated.status.success());
+    assert_eq!(
+        before,
+        modified(),
+        "unchanged path dependency caused a relink"
+    );
     assert!(dep.join("target/include/mathlib.h").is_file());
     let lib_name = if cfg!(windows) {
         "libmath.lib"

@@ -34,6 +34,7 @@ fn exercise(git: bool) {
         lib.join("CMakeLists.txt"),
         r#"cmake_minimum_required(VERSION 3.15)
 project(example LANGUAGES C)
+file(APPEND "${CMAKE_CURRENT_SOURCE_DIR}/configure-count" "x")
 if(DEFINED ENV{DCR_TEST_COMPILER} AND NOT CMAKE_C_COMPILER_ID STREQUAL EXPECTED_ID)
   message(FATAL_ERROR "Expected ${EXPECTED_ID}, got ${CMAKE_C_COMPILER_ID}")
 endif()
@@ -103,6 +104,16 @@ ENABLE_ANSWER = true
 EXPECTED_ID = "{expected_id}"
 "#
     );
+    let use_ninja = !git
+        && Command::new("ninja")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success());
+    let manifest = if use_ninja {
+        manifest.replace("[dependencies.example.cmake.options]", "[dependencies.example.cmake]\ngenerator = \"Ninja\"\n[dependencies.example.cmake.options]")
+    } else {
+        manifest
+    };
     fs::write(app.join("dcr.toml"), &manifest).unwrap();
     fs::write(
         app.join("src/main.c"),
@@ -133,6 +144,44 @@ EXPECTED_ID = "{expected_id}"
     assert!(lock.contains("cmake:example::api"));
     assert!(check(&["tree"]).contains("example::api"));
     check(&["build", "--offline", "--frozen"]);
+    if use_ninja {
+        let count = || {
+            fs::read_to_string(lib.join("configure-count"))
+                .unwrap()
+                .len()
+        };
+        let initial = count();
+        check(&["build", "--offline", "--frozen"]);
+        assert_eq!(count(), initial, "unchanged Ninja project reconfigured");
+        let cmake = lib.join("CMakeLists.txt");
+        let original = fs::read_to_string(&cmake).unwrap();
+        fs::write(&cmake, original.replace("ANSWER=42", "ANSWER=41")).unwrap();
+        check(&["build", "--offline", "--frozen"]);
+        assert!(count() > initial, "CMake input change was ignored");
+        let artifact = || {
+            let metadata: serde_json::Value =
+                serde_json::from_slice(&fs::read(app.join(".dcr/build-info.json")).unwrap())
+                    .unwrap();
+            Command::new(metadata["artifact_path"].as_str().unwrap())
+                .current_dir(&app)
+                .status()
+                .unwrap()
+                .code()
+        };
+        assert_eq!(artifact(), Some(1), "new public definition was not applied");
+        fs::write(&cmake, original).unwrap();
+        check(&["build", "--offline", "--frozen"]);
+        assert_eq!(artifact(), Some(0));
+        let before_force = count();
+        check(&["build", "--force", "--offline", "--frozen"]);
+        assert!(count() > before_force);
+        let before_online = count();
+        check(&["build"]);
+        assert!(
+            count() > before_online,
+            "offline settings leaked into online build"
+        );
+    }
     check(&["build", "--release", "--offline", "--frozen"]);
     check(&["gen", "compile-commands"]);
     let cc = fs::read_to_string(app.join(".dcr/compile_commands.json")).unwrap();

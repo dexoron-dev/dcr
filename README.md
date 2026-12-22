@@ -240,6 +240,14 @@ other in [docs/](docs/), `dcr --help` and `dcr <command> --help`
 
 ---
 
+## Build benchmarks
+
+[Run the Linux benchmarks](benchmarks/README.md) or inspect the [build system results](benchmarks/results/systems/results.md) and [Cargo profile comparison](benchmarks/results/builds/results.md). The runner uses binaries under this checkout's `target/` directory and checks the output of each C or C++ application.
+
+```sh
+python3 benchmarks/bench.py --build --systems dcr make --tests c:clean c:noop --formats csv md
+```
+
 ## Documentation
 
 Full docs at **[dcr.dexoron.su](https://dcr.dexoron.su)** or in the [`docs/`](docs/) directory.

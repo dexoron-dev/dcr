@@ -15,6 +15,7 @@ pub struct ResolvedDeps {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ResolveOptions {
     pub fetch_only: bool,
+    pub force_configure: bool,
     pub offline: bool,
     pub frozen: bool,
 }

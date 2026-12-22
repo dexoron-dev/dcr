@@ -1,0 +1,23 @@
+rule cc
+  command = gcc -O2 -DNDEBUG -Ilib/src -MMD -MF $out.d -c $in -o $out
+  depfile = $out.d
+  deps = gcc
+rule link
+  command = gcc $in  -o $out
+rule ar
+  command = ar rcs $out $in
+build bench: link a0.o a1.o a2.o a3.o a4.o a5.o a6.o a7.o a8.o a9.o a10.o a11.o a12.o lib/libcore.a
+build a0.o: cc src/main.c
+build a1.o: cc src/u0.c
+build a2.o: cc src/u1.c
+build a3.o: cc src/u2.c
+build a4.o: cc src/u3.c
+build a5.o: cc src/u4.c
+build a6.o: cc src/u5.c
+build a7.o: cc src/u6.c
+build a8.o: cc src/u7.c
+build a9.o: cc src/u8.c
+build a10.o: cc src/u9.c
+build a11.o: cc src/u10.c
+build a12.o: cc src/u11.c
+default bench

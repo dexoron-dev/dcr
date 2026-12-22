@@ -200,14 +200,16 @@ pub fn builder_for(compiler: &str) -> &'static dyn Builder {
 
 /// Main build entrypoint that validates the compiler and delegates to the selected builder.
 pub fn build(ctx: &BuildContext) -> Result<f64, String> {
-    if !check_compiler_exists(ctx.compiler) {
+    // Avoid spawning a compiler just to check --version on every build.
+    // Preserve the missing-tool diagnostic when the real invocation fails.
+    let result = builder_for(ctx.compiler).build(ctx);
+    if result.is_err() && !check_compiler_exists(ctx.compiler) {
         return Err(format!(
             "Compiler not found: {}. Make sure it is installed and available in PATH.",
             ctx.compiler
         ));
     }
-    // Delegate to the concrete builder's build method.
-    builder_for(ctx.compiler).build(ctx)
+    result
 }
 
 /// True if `compiler --version` can be spawned (exit status is ignored).

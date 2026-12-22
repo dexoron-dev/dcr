@@ -465,8 +465,8 @@ impl Config {
 
     /// Retrieves a nested value from the config data using dot-separated path.
     pub fn get(&self, key: &str) -> Option<&Value> {
-        let parts: Vec<&str> = key.split('.').collect();
-        get_path(&self.data, &parts)
+        key.split('.')
+            .try_fold(&self.data, |value, part| value.get(part))
     }
 
     #[allow(dead_code)]
@@ -966,14 +966,6 @@ fn ordered_table_keys(tbl: &Map<String, Value>) -> Vec<String> {
     rest.sort();
     keys.extend(rest);
     keys
-}
-
-fn get_path<'a>(value: &'a Value, path: &[&str]) -> Option<&'a Value> {
-    let mut current = value;
-    for key in path {
-        current = current.as_table()?.get(*key)?;
-    }
-    Some(current)
 }
 
 fn set_path(value: &mut Value, path: &[&str], new_value: Value) -> Result<(), ConfigError> {

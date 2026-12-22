@@ -54,35 +54,36 @@ pub(crate) fn project_compiler(
 /// then {section}.{profile}.{field}, {section}.{field}.
 ///
 /// Returns the value if found, otherwise None.
-pub(crate) fn get_config_value_raw(
-    config: &Config,
+pub(crate) fn get_config_value_raw<'a>(
+    config: &'a Config,
     section: &str,
     field: &str,
     profile: &str,
     target: Option<&str>,
-) -> Option<toml::Value> {
-    let mut keys: Vec<String> = Vec::new();
-    if let Some(t) = target {
-        let full = normalize_target_os(t);
-        keys.push(format!("{section}.{full}.{profile}.{field}"));
-        keys.push(format!("{section}.{profile}.{full}.{field}"));
-        keys.push(format!("{section}.{full}.{field}"));
-        // Users write `[build.windows]` while the build target is a full
-        // triple; accept the short OS name as an alias, after the exact keys.
-        if let Some(short) = short_target_name(full) {
-            keys.push(format!("{section}.{short}.{profile}.{field}"));
-            keys.push(format!("{section}.{profile}.{short}.{field}"));
-            keys.push(format!("{section}.{short}.{field}"));
-        }
-    }
-    keys.push(format!("{section}.{profile}.{field}"));
-    keys.push(format!("{section}.{field}"));
-    for key in keys {
-        if let Some(val) = config.get(&key) {
-            return Some(val.clone());
-        }
-    }
-    None
+) -> Option<&'a toml::Value> {
+    // Traverse the TOML tree directly instead of constructing and splitting
+    // eight dotted strings for every field (including absent sections).
+    let base = config.get(section)?;
+    let lookup = |node: &'a toml::Value, key: &str| key.split('.').try_fold(node, |v, k| v.get(k));
+    let profiled = lookup(base, profile);
+    let at_target = |name: &str| {
+        let node = lookup(base, name);
+        node.and_then(|v| lookup(v, profile))
+            .and_then(|v| lookup(v, field))
+            .or_else(|| {
+                profiled
+                    .and_then(|v| lookup(v, name))
+                    .and_then(|v| lookup(v, field))
+            })
+            .or_else(|| node.and_then(|v| lookup(v, field)))
+    };
+    target
+        .and_then(|t| {
+            let full = normalize_target_os(t);
+            at_target(full).or_else(|| short_target_name(full).and_then(at_target))
+        })
+        .or_else(|| profiled.and_then(|v| lookup(v, field)))
+        .or_else(|| lookup(base, field))
 }
 
 /// Short OS alias accepted in target-specific config sections.
@@ -191,7 +192,7 @@ pub(crate) fn get_lang_list(
     target: Option<&str>,
 ) -> Result<Vec<String>, String> {
     match get_config_value_raw(config, &format!("build.{lang}"), field, profile, target) {
-        Some(val) => parse_string_array(&val, field),
+        Some(val) => parse_string_array(val, field),
         None => Ok(Vec::new()),
     }
 }
@@ -231,11 +232,11 @@ pub(crate) fn get_list_with_profile_and_target(
             let is_base = inherit
                 && config
                     .get(&format!("build.{field}"))
-                    .map(|v| v == &val)
+                    .map(|v| v == val)
                     .unwrap_or(false);
             // Skip re-adding the base list when this is the base definition to prevent duplication
             if !is_base {
-                let custom = parse_string_array(&val, &format!("build.{field}"))?;
+                let custom = parse_string_array(val, &format!("build.{field}"))?;
                 if inherit {
                     out.extend(custom);
                 } else {

@@ -118,6 +118,7 @@ pub fn run_build(
         req.workspace.as_deref(),
         ResolveOptions {
             fetch_only: false,
+            force_configure: req.force,
             offline: req.offline,
             frozen: req.frozen,
         },

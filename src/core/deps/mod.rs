@@ -497,7 +497,7 @@ fn path_dep_path(value: &toml::Value) -> Option<&str> {
 /// Adds a directory path to the list if it exists on the filesystem.
 fn push_if_exists(paths: &mut Vec<String>, path: &Path) {
     if path.exists() {
-        paths.push(path.to_string_lossy().to_string());
+        push_unique_path(paths, path.to_path_buf());
     }
 }
 
@@ -863,6 +863,10 @@ mod tests {
         std::fs::create_dir_all(root.join("target").join("lib")).unwrap();
         let mut paths = Vec::new();
         push_default_lib_dirs(&mut paths, &root);
+        assert_eq!(paths.len(), 1);
+        // Package outputs are already registered before the first build.
+        push_default_lib_dirs(&mut paths, &root);
+        assert_eq!(paths.len(), 1);
         assert!(paths.iter().any(|p| {
             let n = p.replace('\\', "/");
             n.ends_with("target/lib")

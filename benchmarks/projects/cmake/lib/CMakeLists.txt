@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.15)
+project(core LANGUAGES C)
+add_library(core STATIC src/b0.c src/b1.c src/b2.c src/b3.c)
+target_include_directories(core PUBLIC src)
+target_compile_options(core PRIVATE -O2 -DNDEBUG)

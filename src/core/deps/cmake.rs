@@ -213,8 +213,49 @@ target_link_libraries(dcr_probe PRIVATE "${{DCR_TARGET}}")
             };
             cmd.arg(format!("-D{key}={val}"));
         }
-        run(&mut cmd)?;
+        let reply = api.join("reply");
+        // A Ninja graph with CMake regeneration enabled already tracks the
+        // project's configure inputs. Never skip Ninja: it owns source, header,
+        // generated-file and custom-command dependencies.
+        let ninja = generator == Some("Ninja")
+            && !settings.options.contains_key("CMAKE_MAKE_PROGRAM")
+            && settings.toolchain.is_none();
+        let stamp = dir.join("configured");
+        let signature = configure_signature(&cmd);
+        let reuse = build
+            && !mode.force_configure
+            && ninja
+            && out.join("build.ninja").is_file()
+            && fs::read_to_string(&stamp).is_ok_and(|s| s == signature)
+            && reusable_cache(&out);
+        if !reuse {
+            if ninja {
+                write_changed(&stamp, "")?;
+            }
+            run(&mut cmd)?;
+            if ninja {
+                write_changed(&stamp, &signature)?;
+            }
+        }
         if build {
+            if reuse {
+                let mut backend = Command::new("ninja");
+                backend.arg("-C").arg(&out);
+                if let Some(jobs) =
+                    std::env::var_os("CMAKE_BUILD_PARALLEL_LEVEL").filter(|s| !s.is_empty())
+                {
+                    backend.arg("-j").arg(jobs);
+                }
+                run(backend.arg("dcr_probe"))?;
+                // Regeneration can replace the entire File API reply. If it
+                // was removed independently, restore it via normal configure.
+                if let Ok(usage) = read_usage(&out, &reply, kind) {
+                    return Ok(usage);
+                }
+                write_changed(&stamp, "")?;
+                run(&mut cmd)?;
+                write_changed(&stamp, &signature)?;
+            }
             run(Command::new("cmake").arg("--build").arg(&out).args([
                 "--config",
                 kind,
@@ -222,8 +263,39 @@ target_link_libraries(dcr_probe PRIVATE "${{DCR_TARGET}}")
                 "dcr_probe",
             ]))?;
         }
-        read_usage(&out, &api.join("reply"), kind)
+        read_usage(&out, &reply, kind)
     }
+}
+
+fn configure_signature(cmd: &Command) -> String {
+    let mut hash = Sha256::new();
+    for arg in cmd.get_args() {
+        hash.update(arg.as_encoded_bytes());
+        hash.update([0]);
+    }
+    // CMake scripts may consult arbitrary ENV variables. Persist only the
+    // digest, not their contents. Sort for stable results across processes.
+    for (key, value) in std::env::vars_os().collect::<BTreeMap<_, _>>() {
+        hash.update(key.as_encoded_bytes());
+        hash.update([0]);
+        hash.update(value.as_encoded_bytes());
+        hash.update([0]);
+    }
+    format!("{:x}", hash.finalize())
+}
+
+fn reusable_cache(out: &Path) -> bool {
+    let Ok(cache) = fs::read_to_string(out.join("CMakeCache.txt")) else {
+        return false;
+    };
+    cache.lines().any(|l| l == "CMAKE_GENERATOR:INTERNAL=Ninja")
+        && cache.lines().any(|l| {
+            l.strip_prefix("CMAKE_MAKE_PROGRAM:FILEPATH=")
+                .is_some_and(|p| Path::new(p).file_stem().is_some_and(|s| s == "ninja"))
+        })
+        && !cache
+            .lines()
+            .any(|l| l.starts_with("CMAKE_SUPPRESS_REGENERATION:"))
 }
 
 fn io(e: std::io::Error) -> String {

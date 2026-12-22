@@ -4,12 +4,20 @@
 
 ### RU
 
+- При повторной сборке CMake-зависимостей с Ninja DCR использует готовый граф, если настройки и окружение не изменились. `dcr build --force` заново запускает конфигурацию.
+- Исправлена лишняя линковка при первом повторе сборки с локальным пакетом DCR. Если содержимое `dcr.lock` не изменилось, DCR сохраняет время изменения файла.
+- Стандартные запросы `pkg-config` выполняются параллельно. Для пользовательских обёрток сохранён последовательный порядок.
+- Добавлен [бенчмарк](benchmarks/README.md) с 42 сценариями. Можно сравнить DCR с Make, Ninja, CMake и Meson или проверить несколько сборок DCR из `target/`. Отчёты доступны в CSV, Markdown, HTML и PDF.
 - Для библиотек CMake из Git или локальной папки укажите `provider = "cmake"` и `target`. В манифесте можно выбрать генератор, файл toolchain, тип сборки и параметры CMake.
 - Сборка, тесты и генерация данных для IDE учитывают требования цели CMake. Команда `fetch` получает исходники без компиляции, а `--frozen` проверяет параметры цели.
 - DCR пересобирает объектные файлы при изменении аргументов компилятора, повторяет линковку после обновления библиотек и проверяет объявленные каталоги пакетов DCR после сборки.
 
 ### EN
 
+- Reuse the generated Ninja graph for eligible CMake dependencies when configuration and environment match. Use `dcr build --force` to reconfigure.
+- Avoid an unnecessary relink after building a local DCR package. Preserve the modification time of unchanged lockfiles.
+- Run independent queries to the default `pkg-config` in parallel. Keep custom wrappers sequential.
+- Add a [benchmark suite](benchmarks/README.md) with 42 scenarios, selectable tests, comparisons of DCR binaries under `target/`, and CSV, Markdown, HTML and PDF reports.
 - Link local or Git CMake targets with `provider = "cmake"` and `target`. Configure generator, toolchain, build type and cache options in the manifest.
 - Use CMake usage requirements in builds, tests and IDE metadata. Fetch sources without compiling and check target settings with `--frozen`.
 - Recompile when compiler arguments change and relink when library files change. Validate declared DCR package directories after building.
