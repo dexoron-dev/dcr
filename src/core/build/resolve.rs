@@ -20,6 +20,32 @@ use crate::utils::build::{
     get_bool_with_profile, get_config_str, is_bare_metal_target, normalize_target_os, profile_table,
 };
 
+/// Use the same target, profile and environment precedence for DCR and CMake.
+pub(crate) fn project_compiler(
+    config: &Config,
+    language: &str,
+    profile: &str,
+    target: Option<&str>,
+) -> String {
+    use crate::utils::build::{primary_language, resolve_compiler};
+    let compiler = get_lang_string(
+        config,
+        &primary_language(language),
+        "compiler",
+        profile,
+        target,
+    )
+    .unwrap_or_else(|| get_string_with_profile_and_target(config, "compiler", profile, target));
+    let tool = |key| get_config_value(config, "toolchain", key, profile, target);
+    resolve_compiler(
+        language,
+        &compiler,
+        tool("cc").as_deref(),
+        tool("cxx").as_deref(),
+        tool("as").as_deref(),
+    )
+}
+
 /// Retrieves a raw TOML value from the config using a prioritized lookup order based on target, profile, and base sections.
 ///
 /// The keys are checked in this order:
@@ -252,39 +278,49 @@ pub(crate) fn resolve_cflags(
     let debug = get_bool_with_profile(config, "debug", profile, profile != "release");
     let warnings = get_list_with_profile_and_target(config, "warnings", profile, build_target)?;
     if build_cflags.is_empty() && !freestanding && !is_bare_metal_target(build_target) {
-        if !opt_level.is_empty() {
-            build_cflags.push(format!("-O{opt_level}"));
+        if super::builder::builder_for(&project_compiler(config, lang_key, profile, build_target))
+            .id()
+            == "msvc"
+        {
+            build_cflags.extend(
+                super::builder::msvc::default_flags(profile)
+                    .iter()
+                    .map(|s| s.to_string()),
+            );
         } else {
-            build_cflags.push(match profile {
-                "release" => "-O3".to_string(),
-                _ => "-O0".to_string(),
-            });
-        }
-        if debug {
-            build_cflags.push("-g".to_string());
-        }
-        if warnings.is_empty() {
-            if profile == "debug" {
-                build_cflags.push("-Wall".to_string());
-                build_cflags.push("-Wextra".to_string());
+            if !opt_level.is_empty() {
+                build_cflags.push(format!("-O{opt_level}"));
+            } else {
+                build_cflags.push(match profile {
+                    "release" => "-O3".to_string(),
+                    _ => "-O0".to_string(),
+                });
             }
-        } else {
-            for w in &warnings {
-                build_cflags.push(format!("-W{w}"));
+            if debug {
+                build_cflags.push("-g".to_string());
             }
-        }
-        match profile {
-            "debug" => {
-                build_cflags.push("-fno-omit-frame-pointer".to_string());
-                build_cflags.push("-DDCR_DEBUG".to_string());
+            if warnings.is_empty() {
+                if profile == "debug" {
+                    build_cflags.push("-Wall".to_string());
+                    build_cflags.push("-Wextra".to_string());
+                }
+            } else {
+                for w in &warnings {
+                    build_cflags.push(format!("-W{w}"));
+                }
             }
-            "release" => {
-                build_cflags.push("-DNDEBUG".to_string());
+            match profile {
+                "debug" => {
+                    build_cflags.push("-fno-omit-frame-pointer".to_string());
+                    build_cflags.push("-DDCR_DEBUG".to_string());
+                }
+                "release" => {
+                    build_cflags.push("-DNDEBUG".to_string());
+                }
+                _ => {}
             }
-            _ => {}
         }
     }
-
     for flag in get_lang_list(config, lang_key, "flags", profile, build_target)? {
         build_cflags.push(flag);
     }

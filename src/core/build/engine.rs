@@ -43,7 +43,7 @@ use crate::utils::build::{
     PkgConfigOptions, default_target_triple, get_bool_with_profile, get_config_opt, get_config_str,
     get_language_with_profile, normalize_kind, normalize_platform, normalize_target_os,
     parse_version_info, prepend_clang_target_flag, primary_language, resolve_artifact_target_dir,
-    resolve_compiler, resolve_pkg_config, resolve_tool, substitute_vars,
+    resolve_pkg_config, resolve_tool, substitute_vars,
 };
 use crate::utils::fs::check_dir;
 use std::fs;
@@ -504,10 +504,6 @@ fn build_project_at_inner(
     let build_language = get_language_with_profile(&config, profile)?;
     let build_qt = get_bool_with_profile(&config, "qt", profile, false);
     let lang_key = primary_language(&build_language);
-    let project_compiler = get_lang_string(&config, &lang_key, "compiler", profile, build_target)
-        .unwrap_or_else(|| {
-            get_string_with_profile_and_target(&config, "compiler", profile, build_target)
-        });
     let build_standard = get_lang_string(&config, &lang_key, "standard", profile, build_target)
         .unwrap_or_else(|| {
             get_string_with_profile_and_target(&config, "standard", profile, build_target)
@@ -523,12 +519,6 @@ fn build_project_at_inner(
     if build_type.is_empty() {
         build_type = get_config_str(&config, "package.type");
     }
-    let tc_cc = get_config_value(&config, "toolchain", "cc", profile, build_target)
-        .or_else(|| get_config_opt(&config, "toolchain.cc"));
-    let tc_cxx = get_config_value(&config, "toolchain", "cxx", profile, build_target)
-        .or_else(|| get_config_opt(&config, "toolchain.cxx"));
-    let tc_as = get_config_value(&config, "toolchain", "as", profile, build_target)
-        .or_else(|| get_config_opt(&config, "toolchain.as"));
     let tc_ar = get_config_value(&config, "toolchain", "ar", profile, build_target)
         .or_else(|| get_config_opt(&config, "toolchain.ar"));
     let tc_ld = get_config_value(&config, "toolchain", "ld", profile, build_target)
@@ -585,12 +575,11 @@ fn build_project_at_inner(
     let build_steps = get_build_steps_with_profile(&config, "steps", profile)?;
     let build_post_steps = get_build_steps_with_profile(&config, "post_steps", profile)?;
 
-    let resolved_compiler = resolve_compiler(
+    let resolved_compiler = crate::core::build::resolve::project_compiler(
+        &config,
         &build_language,
-        &project_compiler,
-        tc_cc.as_deref(),
-        tc_cxx.as_deref(),
-        tc_as.as_deref(),
+        profile,
+        build_target,
     );
     let resolved_linker = resolve_tool("DCR_LD", tc_ld.as_deref());
     // The host triple is still used for native target-specific configuration and

@@ -32,6 +32,8 @@ Fields: `git`, `branch`, `tag`, `rev`, `mode`, `include`, `lib`, `libs`.
 
 Use CMake 3.15 or later and a generator compatible with your compiler. The library must support `add_subdirectory` and expose a linkable target. Only use trusted sources. Both builds and IDE generation execute the dependency's CMake scripts.
 
+On Windows, choose the application compiler in `[build]`. Use `compiler = "gcc"` or `"g++"` for MinGW, or `compiler = "cl"` from a Visual Studio Developer Command Prompt for MSVC. DCR uses the active compiler independently of the Rust target used to build DCR. It prefers Ninja and falls back to MinGW Makefiles or NMake Makefiles. An explicit generator or toolchain takes precedence. Use a matching architecture and runtime for the application and its libraries.
+
 For a C++ application, add this to `dcr.toml`:
 
 ```toml

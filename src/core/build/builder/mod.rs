@@ -168,7 +168,12 @@ impl Builder for Llc {
 
 pub fn builder_for(compiler: &str) -> &'static dyn Builder {
     // Normalize compiler name to lowercase for matching.
-    let c = compiler.to_lowercase();
+    let name = compiler
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(compiler)
+        .to_lowercase();
+    let c = name.strip_suffix(".exe").unwrap_or(&name);
     if c.contains("clang-cl") {
         return &Msvc;
     }
@@ -246,6 +251,7 @@ mod tests {
         assert_eq!(builder_for("fasm").id(), "fasm");
         assert_eq!(builder_for("ml64").id(), "masm");
         assert_eq!(builder_for("cl").id(), "msvc");
+        assert_eq!(builder_for(r"C:\VS\CL.EXE").id(), "msvc");
         assert_eq!(builder_for("clang-cl").id(), "msvc");
     }
 }

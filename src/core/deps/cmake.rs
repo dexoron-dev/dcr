@@ -99,12 +99,47 @@ impl Project {
             } else {
                 "Debug"
             });
-        let cpp = primary_language(&get_language_with_profile_or_default(config, profile)) == "cxx";
+        let language = get_language_with_profile_or_default(config, profile);
+        let cpp = primary_language(&language) == "cxx";
+        let compiler =
+            crate::core::build::resolve::project_compiler(config, &language, profile, triple);
+        let msvc = crate::core::build::builder::builder_for(&compiler).id() == "msvc";
+        let env_generator = std::env::var("CMAKE_GENERATOR").ok();
+        let generator = settings
+            .generator
+            .as_deref()
+            .or(env_generator.as_deref())
+            .or_else(|| {
+                if !cfg!(windows) {
+                    return None;
+                }
+                if Command::new("ninja")
+                    .arg("--version")
+                    .output()
+                    .is_ok_and(|o| o.status.success())
+                {
+                    Some("Ninja")
+                } else if msvc {
+                    Some("NMake Makefiles")
+                } else {
+                    Some("MinGW Makefiles")
+                }
+            });
+        let visual = generator.is_some_and(|g| g.starts_with("Visual Studio"));
+        if cfg!(windows)
+            && settings.toolchain.is_none()
+            && ((visual && !msvc && !compiler.is_empty())
+                || (msvc && generator == Some("MinGW Makefiles")))
+        {
+            return Err(format!(
+                "CMake generator {generator:?} is incompatible with {compiler}. Use Ninja or select a matching compiler"
+            ));
+        }
         let (lang, ext) = if cpp { ("CXX", "cpp") } else { ("C", "c") };
         let key = format!(
             "{:x}",
             Sha256::digest(format!(
-                "{}:{}:{kind}:{lang}:{triple:?}",
+                "{}:{}:{kind}:{lang}:{triple:?}:{compiler}:{generator:?}",
                 self.source.display(),
                 self.metadata
             ))
@@ -151,7 +186,16 @@ target_link_libraries(dcr_probe PRIVATE "${{DCR_TARGET}}")
                     "OFF"
                 }
             ));
-        if let Some(generator) = &settings.generator {
+        if cfg!(windows) && settings.toolchain.is_none() {
+            if !visual && !compiler.is_empty() {
+                cmd.arg(format!("-DCMAKE_{lang}_COMPILER={compiler}"));
+            }
+            if msvc {
+                // cl defaults to /MT unless the application explicitly selects another CRT.
+                cmd.arg("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded");
+            }
+        }
+        if let Some(generator) = generator {
             cmd.arg("-G").arg(generator);
         }
         if let Some(path) = &settings.toolchain {

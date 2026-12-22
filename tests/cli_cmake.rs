@@ -13,10 +13,16 @@ fn cmake_git_fetch_and_offline_build() {
 }
 
 fn exercise(git: bool) {
-    let Some(compiler) = available_compiler() else {
-        return;
+    let required = std::env::var("DCR_TEST_COMPILER").ok();
+    let compiler = match required.as_deref().or_else(|| available_compiler()) {
+        Some(c) => c,
+        None => return,
     };
     if Command::new("cmake").arg("--version").output().is_err() || (git && !is_git_in_path()) {
+        assert!(
+            required.is_none(),
+            "CMake and Git are required in the toolchain matrix"
+        );
         return;
     }
     let root = unique_sandbox_dir("cmake");
@@ -28,6 +34,9 @@ fn exercise(git: bool) {
         lib.join("CMakeLists.txt"),
         r#"cmake_minimum_required(VERSION 3.15)
 project(example LANGUAGES C)
+if(DEFINED ENV{DCR_TEST_COMPILER} AND NOT CMAKE_C_COMPILER_ID STREQUAL EXPECTED_ID)
+  message(FATAL_ERROR "Expected ${EXPECTED_ID}, got ${CMAKE_C_COMPILER_ID}")
+endif()
 if(NOT ENABLE_ANSWER)
   message(FATAL_ERROR "missing option")
 endif()
@@ -77,6 +86,7 @@ target_compile_options(other PUBLIC -DPROPAGATED=1)
     } else {
         "path = \"../local library\"".to_string()
     };
+    let expected_id = if compiler == "cl" { "MSVC" } else { "GNU" };
     let manifest = format!(
         r#"[package]
 name = "app"
@@ -90,6 +100,7 @@ provider = "cmake"
 target = "example::api"
 [dependencies.example.cmake.options]
 ENABLE_ANSWER = true
+EXPECTED_ID = "{expected_id}"
 "#
     );
     fs::write(app.join("dcr.toml"), &manifest).unwrap();
@@ -122,6 +133,7 @@ ENABLE_ANSWER = true
     assert!(lock.contains("cmake:example::api"));
     assert!(check(&["tree"]).contains("example::api"));
     check(&["build", "--offline", "--frozen"]);
+    check(&["build", "--release", "--offline", "--frozen"]);
     check(&["gen", "compile-commands"]);
     let cc = fs::read_to_string(app.join(".dcr/compile_commands.json")).unwrap();
     assert!(cc.contains("ANSWER=42") && cc.contains("public headers"));

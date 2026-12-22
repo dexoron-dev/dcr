@@ -31,8 +31,7 @@ use crate::core::workspace::parse_workspace;
 use crate::utils::build::{
     PkgConfigOptions, default_target_triple, get_bool_with_profile, get_config_opt, get_config_str,
     get_language_with_profile_or_default, get_string_with_profile, normalize_kind,
-    normalize_platform, primary_language, resolve_artifact_target_dir, resolve_compiler,
-    resolve_pkg_config,
+    normalize_platform, primary_language, resolve_artifact_target_dir, resolve_pkg_config,
 };
 use crate::utils::fs::{
     absolute_join, atomic_write, canonicalize_path, ensure_dcr_dir, find_project_root,
@@ -347,8 +346,6 @@ fn collect_project_info_inner(
         get_string_with_profile_and_target(&config, "standard", profile, Some(&lookup_target));
     let cxx_standard =
         get_string_with_profile_and_target(&config, "cxx_standard", profile, Some(&lookup_target));
-    let compiler_s =
-        get_string_with_profile_and_target(&config, "compiler", profile, Some(&lookup_target));
     let kind_raw =
         get_string_with_profile_and_target(&config, "kind", profile, Some(&lookup_target));
     let kind = normalize_kind(&kind_raw).to_string();
@@ -369,9 +366,6 @@ fn collect_project_info_inner(
         Some(output_extension_s)
     };
 
-    let tc_cc = get_config_opt(&config, "toolchain.cc");
-    let tc_cxx = get_config_opt(&config, "toolchain.cxx");
-    let tc_as = get_config_opt(&config, "toolchain.as");
     let tc_ar = get_config_opt(&config, "toolchain.ar");
     let tc_ld = get_config_opt(&config, "toolchain.ld");
     let tc_moc = get_config_opt(&config, "toolchain.moc");
@@ -401,12 +395,11 @@ fn collect_project_info_inner(
         false,
     );
 
-    let resolved_compiler = resolve_compiler(
+    let resolved_compiler = crate::core::build::resolve::project_compiler(
+        &config,
         &language,
-        &compiler_s,
-        tc_cc.as_deref(),
-        tc_cxx.as_deref(),
-        tc_as.as_deref(),
+        profile,
+        Some(&lookup_target),
     );
 
     let resolved_linker = tc_ld.or_else(|| {

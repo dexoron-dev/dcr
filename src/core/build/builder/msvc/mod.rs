@@ -128,25 +128,23 @@ pub fn build(ctx: &BuildContext) -> Result<f64, String> {
     for flag in ctx.cflags {
         cmd.arg(flag);
     }
-    for dir in ctx.lib_dirs {
-        cmd.arg(format!("/LIBPATH:{dir}"));
-    }
-    for lib in ctx.libs {
-        push_msvc_lib(&mut cmd, lib);
-    }
-    if !ctx.ldflags.is_empty() {
-        cmd.arg("/link");
-        for flag in ctx.ldflags {
-            cmd.arg(flag);
-        }
-    }
     let out_path = artifact::output_path(ctx);
-
+    cmd.arg(format!("/Fe:{out_path}"));
+    // cl forwards every argument following /link directly to link.exe.
+    if !ctx.lib_dirs.is_empty() || !ctx.libs.is_empty() || !ctx.ldflags.is_empty() {
+        cmd.arg("/link");
+        for dir in ctx.lib_dirs {
+            cmd.arg(format!("/LIBPATH:{dir}"));
+        }
+        for lib in ctx.libs {
+            push_msvc_lib(&mut cmd, lib);
+        }
+        cmd.args(ctx.ldflags);
+    }
     if !common::needs_relink(&objects, &out_path, ctx) {
         let elapsed = common::elapsed_secs(start_time);
         return Ok(elapsed);
     }
-    cmd.arg("-o").arg(out_path);
 
     if ctx.verbose || std::env::var("DCR_DEBUG").is_ok() {
         eprintln!("[dcr] {:?}", cmd);
@@ -230,7 +228,7 @@ fn source_extensions(language: &str) -> Vec<&'static str> {
 }
 
 /// Maps the language and standard version to the corresponding MSVC flag string.
-fn msvc_standard_flag(language: &str, standard: &str) -> Result<String, String> {
+pub(crate) fn msvc_standard_flag(language: &str, standard: &str) -> Result<String, String> {
     let lang = language.to_lowercase();
     let std = standard.to_lowercase();
     if lang == "c" {
@@ -272,7 +270,7 @@ fn msvc_arch_flag(platform: Option<&str>) -> Option<&'static str> {
 }
 
 /// Returns default compiler flags for the specified build profile.
-fn default_flags(profile: &str) -> &'static [&'static str] {
+pub(crate) fn default_flags(profile: &str) -> &'static [&'static str] {
     match profile {
         "release" => &["/O2", "/DNDEBUG"],
         "debug" => &["/Od", "/Zi", "/W4", "/DDCR_DEBUG", "/Oy-"],
@@ -357,7 +355,7 @@ fn build_object(
         cmd.arg(format!("/I{dir}"));
     }
 
-    cmd.arg("/c").arg(source).arg(format!("/Fo:{}", obj_path));
+    cmd.arg("/c").arg(source).arg(format!("/Fo{}", obj_path));
     cmd.arg("/showIncludes");
 
     let (stamp, hash) = common::compile_stamp(&cmd, obj_path);
