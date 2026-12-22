@@ -4,7 +4,7 @@ sidebar_label: Changelog
 
 # Changelog
 
-## 0.10.0 (unreleased)
+## 0.10.0 (2026-12-22)
 
 - Reuse the generated Ninja graph for eligible CMake dependencies when configuration and environment match. Use `dcr build --force` to reconfigure.
 - Avoid an unnecessary relink after building a local DCR package. Preserve the modification time of unchanged lockfiles.
@@ -14,7 +14,7 @@ sidebar_label: Changelog
 - Use CMake usage requirements in builds, tests and IDE metadata. Fetch sources without compiling and check target settings with `--frozen`.
 - Recompile when compiler arguments change and relink when library files change. Validate declared DCR package directories after building.
 
-## 0.9.9  (2026-12-9)
+## 0.9.9  (2026-12-19)
 
 - Build and install release binaries with `dcr install --path .` or `dcr install <name>`. Named installs support Git and local sources in configured indexes.
 - List installed applications with `dcr install --list` and remove them by package name with `dcr uninstall <name>`. DCR keeps executables modified since installation.

@@ -1,6 +1,6 @@
 # Changelog
 
-## [v0.10.0] - Unreleased
+## [v0.10.0] - 2026-12-22 "CMake Integration & Incremental Build Optimization"
 
 ### RU
 
