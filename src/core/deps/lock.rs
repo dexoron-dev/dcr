@@ -102,8 +102,11 @@ pub fn write_lock(
         }
         out.push('\n');
     }
-    fs::write(project_root.join("dcr.lock"), out)
-        .map_err(|err| format!("Failed to write dcr.lock: {err}"))?;
+    let path = project_root.join("dcr.lock");
+    if fs::read(&path).is_ok_and(|bytes| bytes == out.as_bytes()) {
+        return Ok(());
+    }
+    fs::write(path, out).map_err(|err| format!("Failed to write dcr.lock: {err}"))?;
     Ok(())
 }
 

@@ -1,0 +1,15 @@
+# Optional batch of Cargo variants. Each gets its own target/bench-matrix/<name>/.
+[balanced]
+opt-level = 2
+lto = "thin"
+codegen-units = 8
+
+[speed]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+
+[small]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1

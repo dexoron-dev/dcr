@@ -50,6 +50,8 @@ pub struct BuildContext<'a> {
     pub lib_dirs: &'a [String],
     pub libs: &'a [String],
     pub cflags: &'a [String],
+    /// The project fingerprint changed even if cached libraries predate the output.
+    pub force_relink: bool,
     pub ldflags: &'a [String],
     pub output_filename: Option<&'a str>,
     pub output_extension: Option<&'a str>,
@@ -166,7 +168,12 @@ impl Builder for Llc {
 
 pub fn builder_for(compiler: &str) -> &'static dyn Builder {
     // Normalize compiler name to lowercase for matching.
-    let c = compiler.to_lowercase();
+    let name = compiler
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(compiler)
+        .to_lowercase();
+    let c = name.strip_suffix(".exe").unwrap_or(&name);
     if c.contains("clang-cl") {
         return &Msvc;
     }
@@ -193,14 +200,16 @@ pub fn builder_for(compiler: &str) -> &'static dyn Builder {
 
 /// Main build entrypoint that validates the compiler and delegates to the selected builder.
 pub fn build(ctx: &BuildContext) -> Result<f64, String> {
-    if !check_compiler_exists(ctx.compiler) {
+    // Avoid spawning a compiler just to check --version on every build.
+    // Preserve the missing-tool diagnostic when the real invocation fails.
+    let result = builder_for(ctx.compiler).build(ctx);
+    if result.is_err() && !check_compiler_exists(ctx.compiler) {
         return Err(format!(
             "Compiler not found: {}. Make sure it is installed and available in PATH.",
             ctx.compiler
         ));
     }
-    // Delegate to the concrete builder's build method.
-    builder_for(ctx.compiler).build(ctx)
+    result
 }
 
 /// True if `compiler --version` can be spawned (exit status is ignored).
@@ -244,6 +253,7 @@ mod tests {
         assert_eq!(builder_for("fasm").id(), "fasm");
         assert_eq!(builder_for("ml64").id(), "masm");
         assert_eq!(builder_for("cl").id(), "msvc");
+        assert_eq!(builder_for(r"C:\VS\CL.EXE").id(), "msvc");
         assert_eq!(builder_for("clang-cl").id(), "msvc");
     }
 }

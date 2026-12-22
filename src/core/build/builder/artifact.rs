@@ -273,7 +273,7 @@ pub(crate) fn link_flat_binary(
     start_time: Instant,
 ) -> Result<f64, String> {
     let out_path = flat_output_path(ctx);
-    if !common::needs_link(objects, &out_path) {
+    if !common::needs_relink(objects, &out_path, ctx) {
         return Ok(common::elapsed_secs(start_time));
     }
 
@@ -397,7 +397,7 @@ pub(crate) fn link_binary(
 
     let out_path = output_path(ctx);
 
-    if !common::needs_link(objects, &out_path) {
+    if !common::needs_relink(objects, &out_path, ctx) {
         return Ok(common::elapsed_secs(start_time));
     }
     cmd.arg("-o").arg(out_path);

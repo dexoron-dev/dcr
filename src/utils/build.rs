@@ -621,15 +621,30 @@ pub fn resolve_pkg_config(
     let mut versions = Vec::with_capacity(pkgs.len());
     let executable = pkg_config_executable();
     for pkg in pkgs {
-        let c_out = run_pkg_config_with_options(pkg, "--cflags", options)?;
-        let l_out = run_pkg_config_with_options(pkg, "--libs", options)?;
-        cflags.extend(split_flags(&c_out));
-        ldflags.extend(split_flags(&l_out));
-        versions.push(
-            run_pkg_config_with_options(pkg, "--modversion", options)?
-                .trim()
-                .to_string(),
-        );
+        // Independent reads. Keep custom PKG_CONFIG wrappers sequential and
+        // preserve the order of diagnostics and flags across packages.
+        let query = |arg: &str| run_pkg_config_with_options(pkg, arg, options);
+        let (c_out, l_out, version) = if executable == "pkg-config" {
+            std::thread::scope(|scope| {
+                let c = scope.spawn(|| query("--cflags"));
+                let l = scope.spawn(|| query("--libs"));
+                let version = query("--modversion");
+                (
+                    c.join().expect("pkg-config cflags worker"),
+                    l.join().expect("pkg-config libs worker"),
+                    version,
+                )
+            })
+        } else {
+            (
+                Ok(query("--cflags")?),
+                Ok(query("--libs")?),
+                query("--modversion"),
+            )
+        };
+        cflags.extend(split_flags(&c_out?));
+        ldflags.extend(split_flags(&l_out?));
+        versions.push(version?.trim().to_owned());
     }
     Ok(PkgConfigResolution {
         cflags,

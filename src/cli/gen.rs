@@ -31,8 +31,7 @@ use crate::core::workspace::parse_workspace;
 use crate::utils::build::{
     PkgConfigOptions, default_target_triple, get_bool_with_profile, get_config_opt, get_config_str,
     get_language_with_profile_or_default, get_string_with_profile, normalize_kind,
-    normalize_platform, primary_language, resolve_artifact_target_dir, resolve_compiler,
-    resolve_pkg_config,
+    normalize_platform, primary_language, resolve_artifact_target_dir, resolve_pkg_config,
 };
 use crate::utils::fs::{
     absolute_join, atomic_write, canonicalize_path, ensure_dcr_dir, find_project_root,
@@ -60,6 +59,7 @@ fn resolve_deps_for_gen(
     profile: &str,
     project_root: &Path,
     pkg_config_static: bool,
+    triple: &str,
 ) -> Result<GenDeps, String> {
     let Some(deps_table) = config.get("dependencies").and_then(|v| v.as_table()) else {
         return Ok(GenDeps::default());
@@ -107,6 +107,27 @@ fn resolve_deps_for_gen(
             continue;
         };
 
+        if field("provider") == Some("cmake") {
+            let project =
+                crate::core::deps::cmake::Project::parse(canonicalize_path(&dep_path), value)
+                    .map_err(|e| {
+                        format!(
+                            "CMake dependency `{name}`: {e}. Run dcr fetch first for Git sources"
+                        )
+                    })?;
+            let usage = project.resolve(
+                config,
+                project_root,
+                profile,
+                Some(triple),
+                Default::default(),
+                false,
+            )?;
+            include_dirs.extend(usage.include_dirs);
+            cflags.extend(usage.cflags);
+            ldflags.extend(usage.ldflags);
+            continue;
+        }
         // include dirs — use explicit list or fall back to <dep>/include if it exists
         let include_raws: Option<Vec<String>> =
             tbl.get("include").and_then(|v| v.as_array()).map(|arr| {
@@ -325,8 +346,6 @@ fn collect_project_info_inner(
         get_string_with_profile_and_target(&config, "standard", profile, Some(&lookup_target));
     let cxx_standard =
         get_string_with_profile_and_target(&config, "cxx_standard", profile, Some(&lookup_target));
-    let compiler_s =
-        get_string_with_profile_and_target(&config, "compiler", profile, Some(&lookup_target));
     let kind_raw =
         get_string_with_profile_and_target(&config, "kind", profile, Some(&lookup_target));
     let kind = normalize_kind(&kind_raw).to_string();
@@ -347,9 +366,6 @@ fn collect_project_info_inner(
         Some(output_extension_s)
     };
 
-    let tc_cc = get_config_opt(&config, "toolchain.cc");
-    let tc_cxx = get_config_opt(&config, "toolchain.cxx");
-    let tc_as = get_config_opt(&config, "toolchain.as");
     let tc_ar = get_config_opt(&config, "toolchain.ar");
     let tc_ld = get_config_opt(&config, "toolchain.ld");
     let tc_moc = get_config_opt(&config, "toolchain.moc");
@@ -379,12 +395,11 @@ fn collect_project_info_inner(
         false,
     );
 
-    let resolved_compiler = resolve_compiler(
+    let resolved_compiler = crate::core::build::resolve::project_compiler(
+        &config,
         &language,
-        &compiler_s,
-        tc_cc.as_deref(),
-        tc_cxx.as_deref(),
-        tc_as.as_deref(),
+        profile,
+        Some(&lookup_target),
     );
 
     let resolved_linker = tc_ld.or_else(|| {
@@ -398,7 +413,8 @@ fn collect_project_info_inner(
             .filter(|v| !v.trim().is_empty())
     });
 
-    let resolved = resolve_deps_for_gen(&config, profile, &root, pkg_config_static)?;
+    let resolved =
+        resolve_deps_for_gen(&config, profile, &root, pkg_config_static, &lookup_target)?;
     let pkg_resolution = resolve_pkg_config(
         &pkg_configs,
         &base_cflags,
@@ -521,6 +537,7 @@ fn collect_project_info_inner(
         lib_dirs: &resolved.lib_dirs,
         libs: &resolved.libs,
         cflags: &resolved_cflags,
+        force_relink: false,
         ldflags: &resolved_ldflags,
         output_filename: output_filename.as_deref(),
         output_extension: output_extension.as_deref(),

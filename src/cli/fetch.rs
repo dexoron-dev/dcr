@@ -25,7 +25,10 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 pub fn fetch(args: &[String]) -> i32 {
-    let mut options = ResolveOptions::default();
+    let mut options = ResolveOptions {
+        fetch_only: true,
+        ..Default::default()
+    };
     for arg in args {
         match arg.as_str() {
             "--help" | "-h" => {

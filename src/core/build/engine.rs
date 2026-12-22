@@ -43,7 +43,7 @@ use crate::utils::build::{
     PkgConfigOptions, default_target_triple, get_bool_with_profile, get_config_opt, get_config_str,
     get_language_with_profile, normalize_kind, normalize_platform, normalize_target_os,
     parse_version_info, prepend_clang_target_flag, primary_language, resolve_artifact_target_dir,
-    resolve_compiler, resolve_pkg_config, resolve_tool, substitute_vars,
+    resolve_pkg_config, resolve_tool, substitute_vars,
 };
 use crate::utils::fs::check_dir;
 use std::fs;
@@ -117,6 +117,8 @@ pub fn run_build(
         req.verbose,
         req.workspace.as_deref(),
         ResolveOptions {
+            fetch_only: false,
+            force_configure: req.force,
             offline: req.offline,
             frozen: req.frozen,
         },
@@ -503,10 +505,6 @@ fn build_project_at_inner(
     let build_language = get_language_with_profile(&config, profile)?;
     let build_qt = get_bool_with_profile(&config, "qt", profile, false);
     let lang_key = primary_language(&build_language);
-    let project_compiler = get_lang_string(&config, &lang_key, "compiler", profile, build_target)
-        .unwrap_or_else(|| {
-            get_string_with_profile_and_target(&config, "compiler", profile, build_target)
-        });
     let build_standard = get_lang_string(&config, &lang_key, "standard", profile, build_target)
         .unwrap_or_else(|| {
             get_string_with_profile_and_target(&config, "standard", profile, build_target)
@@ -522,12 +520,6 @@ fn build_project_at_inner(
     if build_type.is_empty() {
         build_type = get_config_str(&config, "package.type");
     }
-    let tc_cc = get_config_value(&config, "toolchain", "cc", profile, build_target)
-        .or_else(|| get_config_opt(&config, "toolchain.cc"));
-    let tc_cxx = get_config_value(&config, "toolchain", "cxx", profile, build_target)
-        .or_else(|| get_config_opt(&config, "toolchain.cxx"));
-    let tc_as = get_config_value(&config, "toolchain", "as", profile, build_target)
-        .or_else(|| get_config_opt(&config, "toolchain.as"));
     let tc_ar = get_config_value(&config, "toolchain", "ar", profile, build_target)
         .or_else(|| get_config_opt(&config, "toolchain.ar"));
     let tc_ld = get_config_value(&config, "toolchain", "ld", profile, build_target)
@@ -584,12 +576,11 @@ fn build_project_at_inner(
     let build_steps = get_build_steps_with_profile(&config, "steps", profile)?;
     let build_post_steps = get_build_steps_with_profile(&config, "post_steps", profile)?;
 
-    let resolved_compiler = resolve_compiler(
+    let resolved_compiler = crate::core::build::resolve::project_compiler(
+        &config,
         &build_language,
-        &project_compiler,
-        tc_cc.as_deref(),
-        tc_cxx.as_deref(),
-        tc_as.as_deref(),
+        profile,
+        build_target,
     );
     let resolved_linker = resolve_tool("DCR_LD", tc_ld.as_deref());
     // The host triple is still used for native target-specific configuration and
@@ -777,6 +768,7 @@ fn build_project_at_inner(
         )?;
     }
 
+    resolved.validate_built_dirs()?;
     let pkg_resolution = resolve_pkg_config(
         &pkg_configs,
         &build_cflags,
@@ -871,7 +863,8 @@ fn build_project_at_inner(
         .map(|f| substitute_vars(f, &version_info, profile, &project_name))
         .collect();
     let tool_execs = resolve_toolchain_execs(&tc_uic, &tc_moc, &tc_rcc, &pkg_configs);
-    let ctx = BuildContext {
+    let mut ctx = BuildContext {
+        force_relink: false,
         profile,
         project_name: &project_name,
         compiler: &resolved_compiler,
@@ -955,7 +948,10 @@ fn build_project_at_inner(
         .target_dir
         .map(|dir| find_target_root(dir, &project_root.join("target")))
         .unwrap_or_else(|| project_root.join("target"));
-    let mut skip = should_skip_build(&ctx, &fingerprint);
+    // External CMake headers are outside the package fingerprint. Consult the
+    // compiler's per-object dependency files even on a project cache hit.
+    ctx.force_relink = force || !should_skip_build(&ctx, &fingerprint);
+    let mut skip = !resolved.has_cmake && !ctx.force_relink;
     if skip && is_library {
         let include = package_root.join("include");
         skip = headers
@@ -1050,6 +1046,7 @@ fn extend_transitive_link_deps(
     consumer_deps.include_dirs.extend(deps.include_dirs);
     consumer_deps.lib_dirs.extend(deps.lib_dirs);
     consumer_deps.libs.extend(deps.libs);
+    consumer_deps.has_cmake |= deps.has_cmake;
     consumer_deps.cflags.extend(deps.cflags);
     consumer_deps.ldflags.extend(deps.ldflags);
     for child_root in deps.package_roots {

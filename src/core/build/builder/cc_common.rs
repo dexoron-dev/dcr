@@ -142,11 +142,6 @@ fn build_object(
         fs::create_dir_all(parent).map_err(|err| format!("obj dir error: {err}"))?;
     }
 
-    // Skip if object is already up to date
-    if !common::needs_rebuild(source, obj_path) {
-        return Ok(());
-    }
-
     let mut cmd = Command::new(compiler);
     cmd.arg("-c");
 
@@ -221,11 +216,18 @@ fn build_object(
     let d_path = Path::new(obj_path).with_extension("d");
     cmd.arg("-MMD").arg("-MF").arg(&d_path);
 
+    let (stamp, hash) = common::compile_stamp(&cmd, obj_path);
+    if !common::needs_rebuild(source, obj_path)
+        && fs::read_to_string(&stamp).ok().as_ref() == Some(&hash)
+    {
+        return Ok(());
+    }
     if ctx.verbose || std::env::var("DCR_DEBUG").is_ok() {
         eprintln!("[dcr] {:?}", cmd);
     }
 
-    common::run_command_sync_output(&mut cmd)
+    common::run_command_sync_output(&mut cmd)?;
+    fs::write(stamp, hash).map_err(|e| e.to_string())
 }
 
 /// Returns the assembly language flag for the compiler based on source extension.

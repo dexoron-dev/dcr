@@ -1,0 +1,16 @@
+[package]
+name = "bench"
+version = "1.0.0"
+dcr-version = "0.10.0"
+[build]
+kind = "bin"
+language = "c"
+compiler = "gcc"
+cflags = ["-O2","-DNDEBUG"]
+[dependencies.core]
+path="lib"
+provider="cmake"
+target="core"
+[dependencies.core.cmake]
+generator="Ninja"
+options={CMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG"}

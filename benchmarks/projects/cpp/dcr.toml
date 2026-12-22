@@ -1,0 +1,9 @@
+[package]
+name = "bench"
+version = "1.0.0"
+dcr-version = "0.10.0"
+[build]
+kind = "bin"
+language = "cpp"
+compiler = "g++"
+cflags = ["-O2","-DNDEBUG"]

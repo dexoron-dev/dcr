@@ -25,9 +25,8 @@ use crate::core::build::resolve::{
 };
 use crate::core::build_config::Config;
 use crate::utils::build::{
-    PkgConfigOptions, default_target_triple, get_config_opt, get_config_str,
-    get_language_with_profile, get_list_with_profile, get_string_with_profile, resolve_compiler,
-    resolve_pkg_config,
+    PkgConfigOptions, default_target_triple, get_config_str, get_language_with_profile,
+    get_list_with_profile, get_string_with_profile, resolve_pkg_config,
 };
 use crate::utils::fs::{find_project_root, with_dir};
 use std::fs;
@@ -121,26 +120,24 @@ fn run_testsuite(profile: &str) -> Result<i32, String> {
         build_target.clone()
     };
     let language = get_language_with_profile(&config, profile)?;
-    let compiler_cfg =
-        get_string_with_profile_and_target(&config, "compiler", profile, Some(&lookup_target));
     let standard =
         get_string_with_profile_and_target(&config, "standard", profile, Some(&lookup_target));
     let package_type = get_config_str(&config, "package.type");
     let build_kind =
         get_string_with_profile_and_target(&config, "kind", profile, Some(&lookup_target));
-    let tc_cc = get_config_opt(&config, "toolchain.cc");
-    let tc_cxx = get_config_opt(&config, "toolchain.cxx");
-    let tc_as = get_config_opt(&config, "toolchain.as");
-    let compiler = resolve_compiler(
+    let compiler = crate::core::build::resolve::project_compiler(
+        &config,
         &language,
-        &compiler_cfg,
-        tc_cc.as_deref(),
-        tc_cxx.as_deref(),
-        tc_as.as_deref(),
+        profile,
+        Some(&lookup_target),
     );
 
-    let mut cflags: Vec<String> = flags(profile)
-        .unwrap_or(&[])
+    let mut cflags: Vec<String> =
+        if crate::core::build::builder::builder_for(&compiler).id() == "msvc" {
+            crate::core::build::builder::msvc::default_flags(profile)
+        } else {
+            flags(profile).unwrap_or(&[])
+        }
         .iter()
         .map(|v| v.to_string())
         .collect();
@@ -209,7 +206,12 @@ fn run_testsuite(profile: &str) -> Result<i32, String> {
             .file_stem()
             .and_then(|v| v.to_str())
             .unwrap_or("test");
-        let obj_path = Path::new("./tests/target").join(format!("{stem}.o"));
+        let extension = if crate::core::build::builder::builder_for(&compiler).id() == "msvc" {
+            "obj"
+        } else {
+            "o"
+        };
+        let obj_path = Path::new("./tests/target").join(format!("{stem}.{extension}"));
         let bin_path =
             Path::new("./tests/target").join(format!("{stem}{}", std::env::consts::EXE_SUFFIX));
 
@@ -351,9 +353,21 @@ fn compile_test_source(
     obj_path: &Path,
 ) -> Result<(), String> {
     let mut cmd = Command::new(compiler);
-    cmd.arg("-c").arg(source).arg("-o").arg(obj_path);
-    if !standard.trim().is_empty() {
-        cmd.arg(format!("-std={}", standard.trim()));
+    if crate::core::build::builder::builder_for(compiler).id() == "msvc" {
+        cmd.args(["/nologo", "/c"])
+            .arg(source)
+            .arg(format!("/Fo{}", obj_path.display()));
+        if !standard.trim().is_empty() {
+            cmd.arg(crate::core::build::builder::msvc::msvc_standard_flag(
+                "c",
+                standard.trim(),
+            )?);
+        }
+    } else {
+        cmd.arg("-c").arg(source).arg("-o").arg(obj_path);
+        if !standard.trim().is_empty() {
+            cmd.arg(format!("-std={}", standard.trim()));
+        }
     }
     for flag in cflags {
         cmd.arg(flag);
@@ -380,20 +394,32 @@ fn link_test_binary(
     bin_path: &Path,
 ) -> Result<(), String> {
     let mut cmd = Command::new(compiler);
-    cmd.arg(obj_path);
+    let msvc = crate::core::build::builder::builder_for(compiler).id() == "msvc";
+    if msvc {
+        cmd.arg("/nologo")
+            .arg(format!("/Fe:{}", bin_path.display()))
+            .arg(obj_path)
+            .arg("/link");
+    } else {
+        cmd.arg(obj_path).arg("-o").arg(bin_path);
+    }
     if let Some(lib) = project_lib {
         if Path::new(lib).is_absolute() {
             // A custom `filename`/`extension` produced a non-conventional
             // artifact name; link the packaged file directly.
             cmd.arg(lib);
         } else {
-            cmd.arg("-Ltarget/lib").arg(format!("-l{lib}"));
+            if msvc {
+                cmd.arg("/LIBPATH:target/lib").arg(format!("{lib}.lib"));
+            } else {
+                cmd.arg("-Ltarget/lib").arg(format!("-l{lib}"));
+            }
         }
     }
     for flag in ldflags {
         cmd.arg(flag);
     }
-    cmd.arg("-o").arg(bin_path);
+
     let output = cmd
         .output()
         .map_err(|e| format!("Failed to link {}: {e}", bin_path.display()))?;

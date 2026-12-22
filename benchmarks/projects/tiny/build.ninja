@@ -1,0 +1,11 @@
+rule cc
+  command = gcc -O2 -DNDEBUG  -MMD -MF $out.d -c $in -o $out
+  depfile = $out.d
+  deps = gcc
+rule link
+  command = gcc $in  -o $out
+rule ar
+  command = ar rcs $out $in
+build bench: link a0.o
+build a0.o: cc src/main.c
+default bench

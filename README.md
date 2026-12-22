@@ -25,7 +25,7 @@
 - **Cargo-like workflow** — `build`, `run`, `clean`, `test`, `add`, `fmt`
 - **Cross-compilation** — full target triple support with short names
 - **IDE integration** — VS Code, CLion, `compile_commands.json` out of the box
-- **Dependencies** — path, git, and registry-based with lock file
+- **Dependencies** — path, Git, CMake targets, pkg-config and registries with a lock file
 - **Man pages** — `man dcr` and per-command pages (`man dcr-build`, `man dcr-new`, etc.)
 
 ---
@@ -176,6 +176,24 @@ kind = "bin"
 
 ---
 
+## CMake libraries
+
+Add a target to a C++ project's `dcr.toml` and run `dcr build`. DCR generates the consumer project and links the library. Install CMake and a compatible build tool first.
+
+```toml
+[dependencies.fmt]
+git = "https://github.com/fmtlib/fmt.git"
+tag = "11.1.4"
+provider = "cmake"
+target = "fmt::fmt"
+
+[dependencies.fmt.cmake.options]
+FMT_TEST = false
+FMT_DOC = false
+```
+
+See [CMake dependencies](docs/reference/dependencies.mdx#cmake-libraries) for local sources, toolchains and offline builds.
+
 ## Base Commands
 
 | Command | Description |
@@ -221,6 +239,14 @@ other in [docs/](docs/), `dcr --help` and `dcr <command> --help`
 </div>
 
 ---
+
+## Build benchmarks
+
+[Run the Linux benchmarks](benchmarks/README.md) or inspect the [build system results](benchmarks/results/systems/results.md) and [Cargo profile comparison](benchmarks/results/builds/results.md). The runner uses binaries under this checkout's `target/` directory and checks the output of each C or C++ application.
+
+```sh
+python3 benchmarks/bench.py --build --systems dcr make --tests c:clean c:noop --formats csv md
+```
 
 ## Documentation
 

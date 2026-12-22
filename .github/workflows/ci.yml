@@ -132,6 +132,50 @@ jobs:
         if: always()
         run: sccache --show-stats || true
 
+  windows-cmake:
+    name: CMake Windows ${{ matrix.abi }} (x64)
+    needs: checks
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: gnu
+            compiler: gcc
+          - abi: msvc
+            compiler: cl
+    env:
+      DCR_TEST_COMPILER: ${{ matrix.compiler }}
+      RUST_TARGET: x86_64-pc-windows-${{ matrix.abi }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ env.RUST_TARGET }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dcr-cmake-${{ matrix.abi }}
+      - name: Initialize MSVC tools
+        if: matrix.abi == 'msvc'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw "Visual C++ tools not found" }
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          foreach ($key in 'INCLUDE','LIB','LIBPATH') {
+            "$key=$([Environment]::GetEnvironmentVariable($key))" >> $env:GITHUB_ENV
+          }
+          Split-Path (Get-Command cl.exe).Source >> $env:GITHUB_PATH
+          Split-Path (Get-Command rc.exe).Source >> $env:GITHUB_PATH
+      - name: Build DCR and exercise local and Git CMake dependencies
+        shell: pwsh
+        run: |
+          Get-Command cmake, ninja, ${{ matrix.compiler }}
+          cargo build --locked --target $env:RUST_TARGET
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:CARGO_BIN_EXE_dcr = (Resolve-Path "target/$env:RUST_TARGET/debug/dcr.exe").Path
+          cargo test --locked --target $env:RUST_TARGET --test cli_cmake -- --nocapture
+
   test-archive-linux:
     name: archive feature smoke
     needs: checks

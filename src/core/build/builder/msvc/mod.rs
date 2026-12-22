@@ -100,53 +100,26 @@ pub fn build(ctx: &BuildContext) -> Result<f64, String> {
     if ctx.kind == "sharedlib" {
         cmd.arg("/LD");
     }
-    match ctx.language.to_lowercase().as_str() {
-        "c" => {
-            cmd.arg("/TC");
-        }
-        "c++" | "cpp" | "cxx" => {
-            cmd.arg("/TP");
-        }
-        _ => {
-            return Err("Unsupported language".to_string());
-        }
-    }
-
-    if !ctx.standard.is_empty() {
-        let std_flag = msvc_standard_flag(ctx.language, ctx.standard)?;
-        cmd.arg(std_flag);
-    }
-
-    for obj in &objects {
-        cmd.arg(obj);
-    }
-    if ctx.cflags.is_empty() {
-        for flag in default_flags(ctx.profile) {
-            cmd.arg(flag);
-        }
-    }
-    for flag in ctx.cflags {
-        cmd.arg(flag);
-    }
-    for dir in ctx.lib_dirs {
-        cmd.arg(format!("/LIBPATH:{dir}"));
-    }
-    for lib in ctx.libs {
-        push_msvc_lib(&mut cmd, lib);
-    }
-    if !ctx.ldflags.is_empty() {
-        cmd.arg("/link");
-        for flag in ctx.ldflags {
-            cmd.arg(flag);
-        }
-    }
+    // /TC and /TP force cl to parse even .obj inputs as source files.
+    // Language and compile flags belong only on the /c invocation.
+    cmd.args(&objects);
     let out_path = artifact::output_path(ctx);
-
-    if !common::needs_link(&objects, &out_path) {
+    cmd.arg(format!("/Fe:{out_path}"));
+    // cl forwards every argument following /link directly to link.exe.
+    if !ctx.lib_dirs.is_empty() || !ctx.libs.is_empty() || !ctx.ldflags.is_empty() {
+        cmd.arg("/link");
+        for dir in ctx.lib_dirs {
+            cmd.arg(format!("/LIBPATH:{dir}"));
+        }
+        for lib in ctx.libs {
+            push_msvc_lib(&mut cmd, lib);
+        }
+        cmd.args(ctx.ldflags);
+    }
+    if !common::needs_relink(&objects, &out_path, ctx) {
         let elapsed = common::elapsed_secs(start_time);
         return Ok(elapsed);
     }
-    cmd.arg("-o").arg(out_path);
 
     if ctx.verbose || std::env::var("DCR_DEBUG").is_ok() {
         eprintln!("[dcr] {:?}", cmd);
@@ -170,7 +143,7 @@ fn link_flat_msvc(
     start_time: Instant,
 ) -> Result<f64, String> {
     let out_path = artifact::flat_output_path(ctx);
-    if !common::needs_link(objects, &out_path) {
+    if !common::needs_relink(objects, &out_path, ctx) {
         return Ok(common::elapsed_secs(start_time));
     }
     fs::create_dir_all(obj_dir).map_err(|e| format!("obj dir error: {e}"))?;
@@ -230,7 +203,7 @@ fn source_extensions(language: &str) -> Vec<&'static str> {
 }
 
 /// Maps the language and standard version to the corresponding MSVC flag string.
-fn msvc_standard_flag(language: &str, standard: &str) -> Result<String, String> {
+pub(crate) fn msvc_standard_flag(language: &str, standard: &str) -> Result<String, String> {
     let lang = language.to_lowercase();
     let std = standard.to_lowercase();
     if lang == "c" {
@@ -272,7 +245,7 @@ fn msvc_arch_flag(platform: Option<&str>) -> Option<&'static str> {
 }
 
 /// Returns default compiler flags for the specified build profile.
-fn default_flags(profile: &str) -> &'static [&'static str] {
+pub(crate) fn default_flags(profile: &str) -> &'static [&'static str] {
     match profile {
         "release" => &["/O2", "/DNDEBUG"],
         "debug" => &["/Od", "/Zi", "/W4", "/DDCR_DEBUG", "/Oy-"],
@@ -311,10 +284,6 @@ fn build_object(
 ) -> Result<(), String> {
     if let Some(parent) = Path::new(obj_path).parent() {
         fs::create_dir_all(parent).map_err(|err| format!("obj dir error: {err}"))?;
-    }
-
-    if !common::needs_rebuild(source, obj_path) {
-        return Ok(());
     }
 
     let mut cmd = Command::new(compiler);
@@ -361,9 +330,15 @@ fn build_object(
         cmd.arg(format!("/I{dir}"));
     }
 
-    cmd.arg("/c").arg(source).arg(format!("/Fo:{}", obj_path));
+    cmd.arg("/c").arg(source).arg(format!("/Fo{}", obj_path));
     cmd.arg("/showIncludes");
 
+    let (stamp, hash) = common::compile_stamp(&cmd, obj_path);
+    if !common::needs_rebuild(source, obj_path)
+        && fs::read_to_string(&stamp).ok().as_ref() == Some(&hash)
+    {
+        return Ok(());
+    }
     if std::env::var("DCR_DEBUG").is_ok() {
         eprintln!("[dcr] {:?}", cmd);
     }
@@ -419,5 +394,5 @@ fn build_object(
     }
     fs::write(&d_path, d_content).map_err(|err| format!("d file error: {err}"))?;
 
-    Ok(())
+    fs::write(stamp, hash).map_err(|e| e.to_string())
 }
