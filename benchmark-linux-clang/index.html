@@ -1,0 +1,427 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Сколько времени занимает сборка · DCR 0.10.1  /  CLANG  /  Linux x86_64  /  2026-12-25</title><style>/* DCR Benchmarks — aligned with the DCR website design system (../Site) */
+:root {
+  --bg: #1a1a1f;
+  --bg-deep: #121217;
+  --surface: #212126;
+  --surface-elevated: #27272e;
+  --surface-head: #1c1d24;
+  --border: #2e2e37;
+  --hairline: rgba(255, 255, 255, 0.08);
+  --grid-line: rgba(255, 255, 255, 0.045);
+  --text: #e4e4e7;
+  --muted: #93939d;
+  --amber: #eab308;
+  --blue: #4a5fd9;
+  --blue-soft: rgba(74, 95, 217, 0.16);
+  --blue-text: #9db0ff;
+  --cyan: #22d3ee;
+  --green: #22c55e;
+  --green-soft: rgba(34, 197, 94, 0.14);
+  --green-text: #4ade80;
+  --red: #ef4444;
+  --red-soft: rgba(239, 68, 68, 0.14);
+  --red-text: #f87171;
+  --yellow: #facc15;
+  --bar-bg: rgba(148, 163, 184, 0.35);
+  --bar-focus: rgba(74, 95, 217, 0.85);
+  --bar-best: #22c55e;
+  --bar-worse: #ef4444;
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --font-sans: "Onest", "DejaVu Sans", "Liberation Sans", system-ui, -apple-system, sans-serif;
+  --font-display: "Unbounded", "Onest", "DejaVu Sans", "Liberation Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "DejaVu Sans Mono", "Liberation Mono", monospace;
+}
+
+body.light {
+  --bg: #f3f5fa;
+  --bg-deep: #e8edf6;
+  --surface: #ffffff;
+  --surface-elevated: #f6f8fc;
+  --surface-head: #eef2fa;
+  --border: #d8e0ee;
+  --hairline: rgba(15, 23, 42, 0.08);
+  --grid-line: rgba(15, 23, 42, 0.045);
+  --text: #182235;
+  --muted: #56657c;
+  --amber: #b45309;
+  --blue: #3b4ec7;
+  --blue-soft: #edf2ff;
+  --blue-text: #2741b2;
+  --cyan: #0891b2;
+  --green: #16a34a;
+  --green-soft: #dcfce7;
+  --green-text: #15803d;
+  --red: #dc2626;
+  --red-soft: #fee2e2;
+  --red-text: #b91c1c;
+  --bar-bg: #cbd5e1;
+  --bar-focus: #4a5fd9;
+  --bar-best: #16a34a;
+  --bar-worse: #dc2626;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.45 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  margin: 0 auto;
+  max-width: 1400px;
+  padding: 28px 28px 40px;
+  background-color: var(--bg);
+  background-image:
+    linear-gradient(128deg, rgba(30, 58, 138, 0.24) 0%, rgba(15, 23, 42, 0.12) 48%, transparent 80%),
+    linear-gradient(235deg, rgba(30, 58, 138, 0.18) 0%, transparent 55%);
+  background-attachment: fixed;
+}
+
+body.light {
+  background-image: none;
+}
+
+/* Hero header styled after DCR site landing */
+header.hero {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background-color: var(--surface);
+  background-image:
+    repeating-linear-gradient(to right, var(--grid-line) 0 1px, transparent 1px 65px),
+    repeating-linear-gradient(to bottom, var(--grid-line) 0 1px, transparent 1px 65px),
+    linear-gradient(132deg, rgba(30, 58, 138, 0.42) 0%, rgba(15, 23, 42, 0.55) 60%, rgba(2, 6, 23, 0.65) 100%);
+  padding: 28px 32px 26px;
+}
+
+body.light header.hero {
+  background-image:
+    repeating-linear-gradient(to right, var(--grid-line) 0 1px, transparent 1px 65px),
+    repeating-linear-gradient(to bottom, var(--grid-line) 0 1px, transparent 1px 65px),
+    linear-gradient(132deg, rgba(74, 95, 217, 0.1) 0%, rgba(234, 179, 8, 0.06) 100%);
+}
+
+.hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.hero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgba(26, 26, 31, 0.72);
+  color: var(--cyan);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+}
+
+body.light .hero-badge {
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.dot.red { background: var(--red); }
+.dot.yellow { background: var(--yellow); }
+.dot.green { background: var(--green); }
+
+h1 {
+  margin: 14px 0 10px;
+  color: var(--amber);
+  font-family: var(--font-display);
+  font-size: 36px;
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -0.6px;
+}
+
+.hero-sub {
+  margin: 0;
+  color: var(--text);
+  font-size: 16px;
+}
+
+.hero-env {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+}
+
+/* KPI summary strip */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.kpi {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  padding: 16px 18px;
+}
+
+.kpi-label {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+}
+
+.kpi-value {
+  margin-top: 6px;
+  font-family: var(--font-mono);
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.kpi-value.accent { color: var(--amber); }
+.kpi-value.good { color: var(--green-text); }
+.kpi-value.bad { color: var(--red-text); }
+.kpi-value.brand { color: var(--blue-text); }
+
+.kpi-sub {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Terminal-framed sections */
+section {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  margin-top: 18px;
+  overflow: hidden;
+}
+
+.sec-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 18px;
+  background: var(--surface-head);
+  border-bottom: 1px solid var(--border);
+}
+
+.sec-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+h2 {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.sec-note {
+  margin: 0;
+  padding: 12px 18px 4px;
+  color: var(--muted);
+  font-size: 14.5px;
+}
+
+.sec-body {
+  padding: 8px 18px 18px;
+}
+
+/* Legend toolbar */
+.legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 18px 2px 0;
+  color: var(--muted);
+  font-size: 14.5px;
+}
+
+.legend-actions {
+  display: flex;
+  gap: 8px;
+}
+
+button {
+  color: var(--text);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  padding: 6px 13px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: var(--blue);
+  background: var(--surface-elevated);
+}
+
+/* Tables */
+.scroll {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  min-width: 720px;
+  font-variant-numeric: tabular-nums;
+}
+
+th, td {
+  text-align: right;
+  font-size: 14.5px;
+  padding: 11px 12px;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+th:first-child {
+  text-align: left;
+  width: 24%;
+  font-weight: 600;
+}
+
+thead th {
+  background: var(--surface-head);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  border-top: 1px solid var(--border);
+}
+
+tbody tr:last-child th,
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+td {
+  position: relative;
+  font-family: var(--font-mono);
+}
+
+td b {
+  font-weight: 700;
+}
+
+td.focus {
+  background: var(--blue-soft);
+  color: var(--blue-text);
+}
+
+td.best {
+  background: var(--green-soft);
+  color: var(--green-text);
+}
+
+td.worse {
+  background: var(--red-soft);
+  color: var(--red-text);
+}
+
+small {
+  display: block;
+  color: var(--muted);
+  font-size: 11.5px;
+  margin-top: 2px;
+}
+
+td i {
+  display: block;
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  background: var(--bar-bg);
+}
+
+td.focus i { background: var(--bar-focus); }
+td.best i { background: var(--bar-best); }
+td.worse i { background: var(--bar-worse); }
+
+.compact small {
+  display: none;
+}
+
+ul {
+  padding-left: 20px;
+  margin: 8px 0 12px;
+}
+
+li {
+  margin: 6px 0;
+  color: var(--text);
+  font-size: 14.5px;
+}
+
+.meta {
+  border-top: 1px solid var(--border);
+  padding-top: 9px;
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+@media print {
+  body {
+    max-width: none;
+    padding: 20px 24px 0;
+    background-attachment: scroll;
+  }
+  .legend-actions, button { display: none !important; }
+  .scroll { overflow: visible; }
+  section { break-inside: avoid; }
+  * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+}
+
+@media screen and (max-width: 900px) {
+  body { padding: 12px; }
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  h1 { font-size: 26px; }
+  th:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; }
+}
+</style><body><header class="hero"><div class="hero-top"><span class="hero-badge">DCR 0.10.1  /  CLANG  /  Linux x86_64  /  2026-12-25</span><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><h1>Сколько времени занимает сборка</h1><p class="hero-sub">Вариантов: 5   ·   Сценариев: 76   ·   Повторов: 5   ·   Замеров: 2040</p><p class="hero-env">AMD EPYC 9V74 80-Core Processor  ·  CPU 0, 1, 2, 3  ·  clang -O2 -DNDEBUG</p></header><div class="kpi-grid"><div class="kpi"><div class="kpi-label">Лидер рейтинга</div><div class="kpi-value good">DCR · release</div><div class="kpi-sub">Индекс 1.062× · 19/76 побед</div></div><div class="kpi"><div class="kpi-label">DCR · release</div><div class="kpi-value accent">1.062×</div><div class="kpi-sub">#1 место · 19/76 первых мест</div></div><div class="kpi"><div class="kpi-label">Отставания &gt;20%</div><div class="kpi-value ">9 / 76</div><div class="kpi-sub">сценариев у DCR · release</div></div><div class="kpi"><div class="kpi-label">Компилятор</div><div class="kpi-value ">CLANG</div><div class="kpi-sub">clang · -O2 -DNDEBUG</div></div></div><section><div class="sec-bar"><div class="sec-title-wrap"><h2>Итоги</h2></div><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><p class="sec-note">Индекс — среднее геометрическое отношения времени к лучшему в каждом тесте. Меньше — лучше. Вес сценариев одинаковый.</p><div class="sec-body"><div class="scroll"><table><thead><tr><th>Система</th><th>Индекс</th><th>Первых мест</th><th>Отставание &gt;20%</th></tr></thead><tbody><tr><th>DCR · release</th><td>1.062×</td><td>19 / 76</td><td>9 / 76</td></tr><tr><th>Ninja</th><td>1.068×</td><td>6 / 76</td><td>8 / 76</td></tr><tr><th>GNU Make</th><td>1.157×</td><td>33 / 76</td><td>18 / 76</td></tr><tr><th>CMake + Ninja</th><td>1.244×</td><td>6 / 76</td><td>27 / 76</td></tr><tr><th>Meson + Ninja</th><td>1.295×</td><td>12 / 76</td><td>24 / 76</td></tr></tbody></table></div></div></section><section><div class="sec-bar"><div class="sec-title-wrap"><h2>Сравнение по сценариям</h2></div><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><p class="sec-note">Для каждой пары считаем, где первая сборка быстрее второй, сопоставима с ней или медленнее. Порог — 5%.</p><div class="sec-body"><div class="scroll"><table><thead><tr><th>Пара</th><th>Быстрее</th><th>В пределах ±5%</th><th>Медленнее</th></tr></thead><tbody><tr><th>DCR · release / GNU Make</th><td>12</td><td>60</td><td>4</td></tr><tr><th>DCR · release / Ninja</th><td>9</td><td>59</td><td>8</td></tr><tr><th>DCR · release / CMake + Ninja</th><td>27</td><td>43</td><td>6</td></tr><tr><th>DCR · release / Meson + Ninja</th><td>24</td><td>43</td><td>9</td></tr></tbody></table></div></div></section><div class="legend"><span>Медианы в миллисекундах. Под каждым значением — минимум и максимум. Зелёным выделен лучший результат в строке.</span><div class="legend-actions"><button onclick="document.body.classList.toggle('compact')">Разброс</button><button onclick="document.body.classList.toggle('light')">Тема</button></div></div><section><div class="sec-bar"><div class="sec-title-wrap"><h2>01 · Первая сборка</h2></div><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><p class="sec-note">Новый каталог. Время конфигурации генераторов включено.</p><div class="sec-body"><div class="scroll"><table><thead><tr><th>Проект</th><th>DCR · release</th><th>GNU Make</th><th>Ninja</th><th>CMake + Ninja</th><th>Meson + Ninja</th></tr></thead><tbody><tr><th>C · 1 файл</th><td class="focus" title="58.531 · 58.270 · 58.550 · 59.370 · 60.077"><b>58.55</b><small>58.27 – 60.08</small><i style="width:10.36%"></i></td><td class="best" title="60.174 · 55.759 · 57.342 · 56.694 · 57.700"><b>57.34</b><small>55.76 – 60.17</small><i style="width:10.14%"></i></td><td class="" title="58.910 · 57.894 · 58.324 · 57.798 · 60.456"><b>58.32</b><small>57.80 – 60.46</small><i style="width:10.32%"></i></td><td class="" title="227.355 · 227.534 · 225.549 · 229.698 · 232.967"><b>227.53</b><small>225.55 – 232.97</small><i style="width:40.25%"></i></td><td class="" title="565.178 · 573.791 · 564.097 · 585.013 · 565.359"><b>565.36</b><small>564.10 – 585.01</small><i style="width:100.00%"></i></td></tr><tr><th>C · 13 файлов</th><td class="focus" title="145.456 · 144.039 · 144.014 · 146.505 · 158.102"><b>145.46</b><small>144.01 – 158.10</small><i style="width:22.13%"></i></td><td class="best" title="145.952 · 143.306 · 144.054 · 141.419 · 142.788"><b>143.31</b><small>141.42 – 145.95</small><i style="width:21.81%"></i></td><td class="" title="146.612 · 142.084 · 146.296 · 147.455 · 149.484"><b>146.61</b><small>142.08 – 149.48</small><i style="width:22.31%"></i></td><td class="" title="314.925 · 319.984 · 316.382 · 318.718 · 317.388"><b>317.39</b><small>314.93 – 319.98</small><i style="width:48.29%"></i></td><td class="" title="651.853 · 657.193 · 657.174 · 664.491 · 668.272"><b>657.19</b><small>651.85 – 668.27</small><i style="width:100.00%"></i></td></tr><tr><th>C++ · 7 файлов</th><td class="focus" title="253.890 · 254.881 · 258.111 · 255.858 · 257.433"><b>255.86</b><small>253.89 – 258.11</small><i style="width:29.76%"></i></td><td class="best" title="253.287 · 254.359 · 254.779 · 253.918 · 252.405"><b>253.92</b><small>252.41 – 254.78</small><i style="width:29.54%"></i></td><td class="" title="256.352 · 256.072 · 255.067 · 258.901 · 254.801"><b>256.07</b><small>254.80 – 258.90</small><i style="width:29.79%"></i></td><td class="" title="532.300 · 537.742 · 531.771 · 550.526 · 534.897"><b>534.90</b><small>531.77 – 550.53</small><i style="width:62.22%"></i></td><td class="" title="855.144 · 896.398 · 855.784 · 868.814 · 859.681"><b>859.68</b><small>855.14 – 896.40</small><i style="width:100.00%"></i></td></tr><tr><th>C · 64 файла</th><td class="focus" title="532.630 · 530.027 · 538.721 · 538.122 · 534.153"><b>534.15</b><small>530.03 – 538.72</small><i style="width:49.77%"></i></td><td class="best" title="529.903 · 525.433 · 520.567 · 526.695 · 521.082"><b>525.43</b><small>520.57 – 529.90</small><i style="width:48.96%"></i></td><td class="" title="541.930 · 540.510 · 548.925 · 536.861 · 548.423"><b>541.93</b><small>536.86 – 548.92</small><i style="width:50.50%"></i></td><td class="" title="718.718 · 709.361 · 725.235 · 720.215 · 717.734"><b>718.72</b><small>709.36 – 725.24</small><i style="width:66.97%"></i></td><td class="" title="1128.875 · 1073.172 · 1054.928 · 1081.825 · 1068.548"><b>1073.17</b><small>1054.93 – 1128.87</small><i style="width:100.00%"></i></td></tr><tr><th>Своя библиотека</th><td class="focus" title="217.427 · 217.269 · 216.804 · 226.017 · 220.137"><b>217.43</b><small>216.80 – 226.02</small><i style="width:31.98%"></i></td><td class="" title="214.121 · 214.310 · 213.819 · 211.543 · 223.944"><b>214.12</b><small>211.54 – 223.94</small><i style="width:31.49%"></i></td><td class="best" title="201.920 · 198.954 · 196.135 · 195.284 · 195.101"><b>196.14</b><small>195.10 – 201.92</small><i style="width:28.85%"></i></td><td class="" title="404.753 · 406.745 · 403.178 · 406.315 · 423.584"><b>406.31</b><small>403.18 – 423.58</small><i style="width:59.76%"></i></td><td class="" title="692.620 · 673.830 · 679.862 · 704.825 · 675.835"><b>679.86</b><small>673.83 – 704.83</small><i style="width:100.00%"></i></td></tr><tr><th>Workspace · 2 либы + bin</th><td class="focus" title="257.365 · 259.008 · 266.640 · 258.072 · 258.595"><b>258.60</b><small>257.36 – 266.64</small><i style="width:37.63%"></i></td><td class="" title="211.133 · 209.363 · 209.003 · 210.986 · 221.322"><b>210.99</b><small>209.00 – 221.32</small><i style="width:30.70%"></i></td><td class="best" title="194.893 · 199.245 · 198.062 · 200.655 · 203.131"><b>199.25</b><small>194.89 – 203.13</small><i style="width:28.99%"></i></td><td class="" title="431.403 · 416.681 · 423.695 · 424.946 · 481.591"><b>424.95</b><small>416.68 – 481.59</small><i style="width:61.84%"></i></td><td class="" title="683.528 · 687.205 · 688.367 · 711.947 · 686.723"><b>687.20</b><small>683.53 – 711.95</small><i style="width:100.00%"></i></td></tr><tr><th>Библиотека CMake</th><td class="focus" title="431.955 · 437.418 · 431.908 · 456.580 · 432.247"><b>432.25</b><small>431.91 – 456.58</small><i style="width:44.99%"></i></td><td class="" title="426.648 · 425.407 · 425.166 · 421.351 · 425.030"><b>425.17</b><small>421.35 – 426.65</small><i style="width:44.26%"></i></td><td class="" title="429.593 · 431.108 · 429.074 · 433.273 · 431.406"><b>431.11</b><small>429.07 – 433.27</small><i style="width:44.87%"></i></td><td class="best" title="405.088 · 416.156 · 408.111 · 408.363 · 421.953"><b>408.36</b><small>405.09 – 421.95</small><i style="width:42.51%"></i></td><td class="" title="938.301 · 960.714 · 963.754 · 970.535 · 946.705"><b>960.71</b><small>938.30 – 970.54</small><i style="width:100.00%"></i></td></tr><tr><th>zlib · pkg-config</th><td class="focus" title="139.618 · 144.648 · 140.827 · 145.381 · 141.860"><b>141.86</b><small>139.62 – 145.38</small><i style="width:18.43%"></i></td><td class="best" title="143.321 · 137.635 · 139.210 · 139.016 · 138.965"><b>139.02</b><small>137.64 – 143.32</small><i style="width:18.06%"></i></td><td class="" title="143.193 · 143.306 · 145.914 · 134.772 · 144.274"><b>143.31</b><small>134.77 – 145.91</small><i style="width:18.61%"></i></td><td class="" title="361.990 · 327.444 · 327.887 · 327.573 · 341.168"><b>327.89</b><small>327.44 – 361.99</small><i style="width:42.59%"></i></td><td class="" title="794.755 · 763.485 · 781.991 · 768.279 · 769.904"><b>769.90</b><small>763.49 – 794.75</small><i style="width:100.00%"></i></td></tr><tr><th>Локальная .a</th><td class="focus" title="143.368 · 147.298 · 145.826 · 147.735 · 146.393"><b>146.39</b><small>143.37 – 147.73</small><i style="width:22.37%"></i></td><td class="best" title="141.507 · 142.362 · 143.886 · 140.566 · 141.419"><b>141.51</b><small>140.57 – 143.89</small><i style="width:21.63%"></i></td><td class="" title="202.939 · 148.301 · 148.063 · 140.238 · 150.067"><b>148.30</b><small>140.24 – 202.94</small><i style="width:22.67%"></i></td><td class="" title="357.513 · 316.994 · 317.898 · 317.894 · 316.812"><b>317.89</b><small>316.81 – 357.51</small><i style="width:48.59%"></i></td><td class="" title="656.080 · 657.380 · 650.608 · 647.635 · 654.275"><b>654.27</b><small>647.64 – 657.38</small><i style="width:100.00%"></i></td></tr><tr><th>Локальная .so</th><td class="focus" title="144.850 · 144.090 · 148.264 · 144.986 · 142.233"><b>144.85</b><small>142.23 – 148.26</small><i style="width:22.21%"></i></td><td class="best" title="141.956 · 141.956 · 141.736 · 143.241 · 142.869"><b>141.96</b><small>141.74 – 143.24</small><i style="width:21.77%"></i></td><td class="" title="146.797 · 146.455 · 145.480 · 146.566 · 145.532"><b>146.46</b><small>145.48 – 146.80</small><i style="width:22.46%"></i></td><td class="" title="316.215 · 317.133 · 324.392 · 330.355 · 333.265"><b>324.39</b><small>316.21 – 333.27</small><i style="width:49.75%"></i></td><td class="" title="649.148 · 655.703 · 652.090 · 651.914 · 652.907"><b>652.09</b><small>649.15 – 655.70</small><i style="width:100.00%"></i></td></tr><tr><th>Real · Lua 5.4.7 CLI</th><td class="focus" title="1691.583 · 1703.555 · 1691.984 · 1687.132 · 1679.054"><b>1691.58</b><small>1679.05 – 1703.56</small><i style="width:76.83%"></i></td><td class="best" title="1667.620 · 1683.396 · 1684.171 · 1725.063 · 1721.953"><b>1684.17</b><small>1667.62 – 1725.06</small><i style="width:76.49%"></i></td><td class="" title="1692.103 · 1688.300 · 1685.766 · 1691.838 · 1690.685"><b>1690.68</b><small>1685.77 – 1692.10</small><i style="width:76.79%"></i></td><td class="" title="1867.507 · 1856.534 · 1861.700 · 1847.544 · 1865.615"><b>1861.70</b><small>1847.54 – 1867.51</small><i style="width:84.56%"></i></td><td class="" title="2201.734 · 2202.272 · 2230.871 · 2197.795 · 2198.995"><b>2201.73</b><small>2197.80 – 2230.87</small><i style="width:100.00%"></i></td></tr><tr><th>Real · SQLite 3 CLI</th><td class="focus" title="18475.729 · 18312.897 · 18316.760 · 18457.884 · 18375.058"><b>18375.06</b><small>18312.90 – 18475.73</small><i style="width:97.18%"></i></td><td class="" title="18439.262 · 18407.206 · 18402.139 · 18417.382 · 18342.268"><b>18407.21</b><small>18342.27 – 18439.26</small><i style="width:97.35%"></i></td><td class="best" title="18382.411 · 18343.695 · 18374.910 · 18355.294 · 18329.023"><b>18355.29</b><small>18329.02 – 18382.41</small><i style="width:97.07%"></i></td><td class="" title="18555.485 · 18610.529 · 18575.930 · 18543.827 · 18526.083"><b>18555.49</b><small>18526.08 – 18610.53</small><i style="width:98.13%"></i></td><td class="" title="18856.776 · 18952.195 · 19266.956 · 18868.554 · 18908.923"><b>18908.92</b><small>18856.78 – 19266.96</small><i style="width:100.00%"></i></td></tr><tr><th>Real · Zstandard 1.5.7 CLI</th><td class="focus" title="5050.886 · 5063.036 · 5053.664 · 5028.576 · 5048.434"><b>5050.89</b><small>5028.58 – 5063.04</small><i style="width:90.14%"></i></td><td class="best" title="5016.067 · 5034.537 · 5101.575 · 5046.574 · 5059.030"><b>5046.57</b><small>5016.07 – 5101.57</small><i style="width:90.06%"></i></td><td class="" title="5102.682 · 5034.020 · 5076.236 · 5051.286 · 5063.907"><b>5063.91</b><small>5034.02 – 5102.68</small><i style="width:90.37%"></i></td><td class="" title="5263.702 · 5267.384 · 5245.931 · 5272.263 · 5264.175"><b>5264.17</b><small>5245.93 – 5272.26</small><i style="width:93.94%"></i></td><td class="" title="5603.683 · 5568.188 · 5675.668 · 5659.420 · 5547.660"><b>5603.68</b><small>5547.66 – 5675.67</small><i style="width:100.00%"></i></td></tr><tr><th>Real · fmt 11.1.4 (CMake)</th><td class="focus" title="2980.512 · 2968.154 · 2982.634 · 2968.261 · 2968.773"><b>2968.77</b><small>2968.15 – 2982.63</small><i style="width:82.00%"></i></td><td class="" title="2961.488 · 2970.820 · 2976.197 · 2973.737 · 3023.314"><b>2973.74</b><small>2961.49 – 3023.31</small><i style="width:82.14%"></i></td><td class="" title="2966.120 · 2963.877 · 2972.199 · 2981.348 · 2969.053"><b>2969.05</b><small>2963.88 – 2981.35</small><i style="width:82.01%"></i></td><td class="best" title="2615.854 · 2770.347 · 2774.652 · 2772.363 · 2752.868"><b>2770.35</b><small>2615.85 – 2774.65</small><i style="width:76.52%"></i></td><td class="" title="4582.572 · 3609.702 · 3714.788 · 3615.620 · 3620.310"><b>3620.31</b><small>3609.70 – 4582.57</small><i style="width:100.00%"></i></td></tr></tbody></table></div></div></section><section><div class="sec-bar"><div class="sec-title-wrap"><h2>02 · Полная пересборка</h2></div><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><p class="sec-note">Объекты, собранные архивы и приложение удалены. Конфигурация сохранена.</p><div class="sec-body"><div class="scroll"><table><thead><tr><th>Проект</th><th>DCR · release</th><th>GNU Make</th><th>Ninja</th><th>CMake + Ninja</th><th>Meson + Ninja</th></tr></thead><tbody><tr><th>C · 1 файл</th><td class="focus" title="57.381 · 59.575 · 57.548 · 57.446 · 58.422"><b>57.55</b><small>57.38 – 59.57</small><i style="width:98.40%"></i></td><td class="" title="60.981 · 56.263 · 57.796 · 55.425 · 59.048"><b>57.80</b><small>55.43 – 60.98</small><i style="width:98.83%"></i></td><td class="best" title="58.771 · 57.202 · 56.811 · 57.288 · 58.151"><b>57.29</b><small>56.81 – 58.77</small><i style="width:97.96%"></i></td><td class="" title="58.482 · 59.065 · 57.737 · 57.852 · 60.415"><b>58.48</b><small>57.74 – 60.41</small><i style="width:100.00%"></i></td><td class="" title="58.289 · 58.836 · 58.409 · 63.039 · 57.992"><b>58.41</b><small>57.99 – 63.04</small><i style="width:99.88%"></i></td></tr><tr><th>C · 13 файлов</th><td class="focus" title="146.603 · 144.017 · 143.377 · 146.477 · 147.343"><b>146.48</b><small>143.38 – 147.34</small><i style="width:99.43%"></i></td><td class="best" title="146.933 · 144.661 · 143.256 · 144.761 · 145.743"><b>144.76</b><small>143.26 – 146.93</small><i style="width:98.27%"></i></td><td class="" title="145.801 · 147.717 · 146.315 · 144.974 · 146.525"><b>146.32</b><small>144.97 – 147.72</small><i style="width:99.32%"></i></td><td class="" title="145.936 · 147.312 · 145.099 · 147.819 · 152.627"><b>147.31</b><small>145.10 – 152.63</small><i style="width:100.00%"></i></td><td class="" title="146.051 · 143.762 · 146.234 · 148.397 · 146.418"><b>146.23</b><small>143.76 – 148.40</small><i style="width:99.27%"></i></td></tr><tr><th>C++ · 7 файлов</th><td class="focus" title="255.229 · 255.345 · 253.988 · 254.371 · 252.727"><b>254.37</b><small>252.73 – 255.35</small><i style="width:98.50%"></i></td><td class="" title="254.457 · 254.357 · 256.428 · 254.838 · 252.663"><b>254.46</b><small>252.66 – 256.43</small><i style="width:98.53%"></i></td><td class="" title="256.530 · 256.565 · 255.813 · 256.405 · 254.457"><b>256.40</b><small>254.46 – 256.56</small><i style="width:99.29%"></i></td><td class="" title="258.393 · 260.526 · 257.220 · 257.411 · 258.244"><b>258.24</b><small>257.22 – 260.53</small><i style="width:100.00%"></i></td><td class="best" title="240.215 · 241.138 · 236.742 · 239.667 · 237.672"><b>239.67</b><small>236.74 – 241.14</small><i style="width:92.81%"></i></td></tr><tr><th>C · 64 файла</th><td class="focus" title="546.421 · 546.605 · 539.092 · 559.693 · 544.535"><b>546.42</b><small>539.09 – 559.69</small><i style="width:100.00%"></i></td><td class="best" title="540.101 · 541.043 · 533.831 · 537.504 · 553.334"><b>540.10</b><small>533.83 – 553.33</small><i style="width:98.84%"></i></td><td class="" title="540.971 · 543.137 · 560.356 · 541.015 · 542.831"><b>542.83</b><small>540.97 – 560.36</small><i style="width:99.34%"></i></td><td class="" title="542.589 · 545.445 · 562.899 · 544.314 · 539.887"><b>544.31</b><small>539.89 – 562.90</small><i style="width:99.61%"></i></td><td class="" title="547.068 · 543.309 · 545.879 · 544.688 · 554.521"><b>545.88</b><small>543.31 – 554.52</small><i style="width:99.90%"></i></td></tr><tr><th>Своя библиотека</th><td class="focus" title="218.054 · 219.643 · 219.105 · 223.630 · 216.464"><b>219.11</b><small>216.46 – 223.63</small><i style="width:92.23%"></i></td><td class="" title="214.661 · 215.707 · 214.124 · 212.635 · 226.475"><b>214.66</b><small>212.63 – 226.47</small><i style="width:90.35%"></i></td><td class="" title="196.024 · 202.350 · 192.101 · 197.171 · 195.152"><b>196.02</b><small>192.10 – 202.35</small><i style="width:82.51%"></i></td><td class="" title="236.225 · 237.575 · 240.627 · 235.160 · 243.237"><b>237.57</b><small>235.16 – 243.24</small><i style="width:100.00%"></i></td><td class="best" title="171.474 · 169.138 · 168.654 · 178.417 · 168.837"><b>169.14</b><small>168.65 – 178.42</small><i style="width:71.19%"></i></td></tr><tr><th>Workspace · 2 либы + bin</th><td class="focus" title="261.851 · 260.843 · 264.569 · 260.881 · 262.005"><b>261.85</b><small>260.84 – 264.57</small><i style="width:100.00%"></i></td><td class="" title="217.053 · 214.264 · 212.437 · 213.147 · 218.583"><b>214.26</b><small>212.44 – 218.58</small><i style="width:81.83%"></i></td><td class="" title="193.440 · 198.317 · 200.618 · 198.012 · 200.887"><b>198.32</b><small>193.44 – 200.89</small><i style="width:75.74%"></i></td><td class="" title="253.130 · 253.696 · 254.999 · 256.008 · 254.232"><b>254.23</b><small>253.13 – 256.01</small><i style="width:97.09%"></i></td><td class="best" title="185.859 · 174.189 · 176.137 · 185.495 · 177.077"><b>177.08</b><small>174.19 – 185.86</small><i style="width:67.63%"></i></td></tr><tr><th>Библиотека CMake</th><td class="focus" title="261.820 · 260.996 · 261.346 · 262.570 · 265.172"><b>261.82</b><small>261.00 – 265.17</small><i style="width:97.43%"></i></td><td class="" title="258.652 · 263.000 · 260.555 · 261.907 · 257.389"><b>260.55</b><small>257.39 – 263.00</small><i style="width:96.96%"></i></td><td class="" title="261.488 · 273.267 · 259.078 · 260.278 · 261.567"><b>261.49</b><small>259.08 – 273.27</small><i style="width:97.31%"></i></td><td class="best" title="240.346 · 238.960 · 235.892 · 238.804 · 245.513"><b>238.96</b><small>235.89 – 245.51</small><i style="width:88.93%"></i></td><td class="" title="270.993 · 270.507 · 263.676 · 268.716 · 262.467"><b>268.72</b><small>262.47 – 270.99</small><i style="width:100.00%"></i></td></tr><tr><th>zlib · pkg-config</th><td class="focus" title="146.360 · 141.411 · 142.614 · 140.431 · 142.406"><b>142.41</b><small>140.43 – 146.36</small><i style="width:98.68%"></i></td><td class="best" title="140.925 · 143.887 · 140.522 · 140.215 · 140.035"><b>140.52</b><small>140.03 – 143.89</small><i style="width:97.37%"></i></td><td class="" title="144.311 · 145.075 · 147.599 · 138.616 · 141.869"><b>144.31</b><small>138.62 – 147.60</small><i style="width:100.00%"></i></td><td class="" title="150.987 · 144.470 · 139.904 · 142.860 · 142.674"><b>142.86</b><small>139.90 – 150.99</small><i style="width:98.99%"></i></td><td class="" title="144.433 · 140.154 · 143.092 · 148.051 · 141.556"><b>143.09</b><small>140.15 – 148.05</small><i style="width:99.16%"></i></td></tr><tr><th>Локальная .a</th><td class="focus" title="146.249 · 147.979 · 145.964 · 147.569 · 145.530"><b>146.25</b><small>145.53 – 147.98</small><i style="width:99.24%"></i></td><td class="best" title="144.576 · 143.993 · 144.141 · 143.567 · 143.714"><b>143.99</b><small>143.57 – 144.58</small><i style="width:97.71%"></i></td><td class="" title="145.355 · 147.104 · 147.368 · 148.689 · 154.949"><b>147.37</b><small>145.36 – 154.95</small><i style="width:100.00%"></i></td><td class="" title="145.410 · 147.275 · 145.821 · 148.543 · 147.977"><b>147.28</b><small>145.41 – 148.54</small><i style="width:99.94%"></i></td><td class="" title="146.889 · 147.333 · 146.663 · 145.893 · 146.814"><b>146.81</b><small>145.89 – 147.33</small><i style="width:99.62%"></i></td></tr><tr><th>Локальная .so</th><td class="focus" title="150.756 · 144.983 · 147.995 · 154.388 · 147.712"><b>148.00</b><small>144.98 – 154.39</small><i style="width:97.36%"></i></td><td class="best" title="145.295 · 144.892 · 146.944 · 148.226 · 144.889"><b>145.29</b><small>144.89 – 148.23</small><i style="width:95.58%"></i></td><td class="" title="149.148 · 145.856 · 146.204 · 145.696 · 147.033"><b>146.20</b><small>145.70 – 149.15</small><i style="width:96.18%"></i></td><td class="" title="147.743 · 147.661 · 152.012 · 152.838 · 153.387"><b>152.01</b><small>147.66 – 153.39</small><i style="width:100.00%"></i></td><td class="" title="147.291 · 145.890 · 148.153 · 147.315 · 145.734"><b>147.29</b><small>145.73 – 148.15</small><i style="width:96.89%"></i></td></tr><tr><th>Real · Lua 5.4.7 CLI</th><td class="focus" title="1682.877 · 1691.465 · 1688.578 · 1679.761 · 1681.865"><b>1682.88</b><small>1679.76 – 1691.47</small><i style="width:99.31%"></i></td><td class="best" title="1682.048 · 1693.072 · 1679.900 · 1672.504 · 1688.815"><b>1682.05</b><small>1672.50 – 1693.07</small><i style="width:99.26%"></i></td><td class="" title="1673.110 · 1688.412 · 1686.966 · 1685.761 · 1685.987"><b>1685.99</b><small>1673.11 – 1688.41</small><i style="width:99.49%"></i></td><td class="" title="1683.585 · 1703.091 · 1690.711 · 1686.329 · 1693.356"><b>1690.71</b><small>1683.59 – 1703.09</small><i style="width:99.77%"></i></td><td class="" title="1690.466 · 1691.488 · 1695.247 · 1698.611 · 1694.607"><b>1694.61</b><small>1690.47 – 1698.61</small><i style="width:100.00%"></i></td></tr><tr><th>Real · SQLite 3 CLI</th><td class="focus" title="18338.186 · 18369.387 · 18439.330 · 18547.121 · 18346.410"><b>18369.39</b><small>18338.19 – 18547.12</small><i style="width:99.67%"></i></td><td class="" title="18401.274 · 18430.564 · 18457.065 · 18371.914 · 18439.590"><b>18430.56</b><small>18371.91 – 18457.06</small><i style="width:100.00%"></i></td><td class="" title="18398.009 · 18420.442 · 18485.839 · 18361.492 · 18316.792"><b>18398.01</b><small>18316.79 – 18485.84</small><i style="width:99.82%"></i></td><td class="" title="18418.014 · 18400.859 · 18442.938 · 18343.857 · 18492.612"><b>18418.01</b><small>18343.86 – 18492.61</small><i style="width:99.93%"></i></td><td class="best" title="18330.645 · 18334.628 · 18396.625 · 18350.139 · 18376.064"><b>18350.14</b><small>18330.64 – 18396.63</small><i style="width:99.56%"></i></td></tr><tr><th>Real · Zstandard 1.5.7 CLI</th><td class="focus" title="5075.114 · 5053.787 · 5091.308 · 5066.783 · 5097.504"><b>5075.11</b><small>5053.79 – 5097.50</small><i style="width:99.52%"></i></td><td class="best" title="5035.792 · 5033.540 · 5031.621 · 5041.885 · 5050.851"><b>5035.79</b><small>5031.62 – 5050.85</small><i style="width:98.75%"></i></td><td class="" title="5045.761 · 5050.058 · 5085.387 · 5030.046 · 5069.424"><b>5050.06</b><small>5030.05 – 5085.39</small><i style="width:99.03%"></i></td><td class="" title="5108.634 · 5082.918 · 5126.738 · 5099.487 · 5085.099"><b>5099.49</b><small>5082.92 – 5126.74</small><i style="width:100.00%"></i></td><td class="" title="5072.287 · 5045.888 · 5048.323 · 5030.756 · 5048.476"><b>5048.32</b><small>5030.76 – 5072.29</small><i style="width:99.00%"></i></td></tr><tr><th>Real · fmt 11.1.4 (CMake)</th><td class="focus" title="2620.169 · 2585.893 · 2587.746 · 2595.059 · 2615.558"><b>2595.06</b><small>2585.89 – 2620.17</small><i style="width:99.89%"></i></td><td class="" title="2581.077 · 2587.020 · 2625.859 · 2575.734 · 2585.209"><b>2585.21</b><small>2575.73 – 2625.86</small><i style="width:99.51%"></i></td><td class="" title="2598.359 · 2583.666 · 2598.008 · 2585.461 · 2626.845"><b>2598.01</b><small>2583.67 – 2626.84</small><i style="width:100.00%"></i></td><td class="best" title="2399.350 · 2415.433 · 2389.886 · 2399.848 · 2389.160"><b>2399.35</b><small>2389.16 – 2415.43</small><i style="width:92.35%"></i></td><td class="" title="2591.849 · 2595.555 · 2616.105 · 2633.011 · 2592.347"><b>2595.55</b><small>2591.85 – 2633.01</small><i style="width:99.91%"></i></td></tr></tbody></table></div></div></section><section><div class="sec-bar"><div class="sec-title-wrap"><h2>03 · Без изменений</h2></div><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><p class="sec-note">Первый повтор сразу после успешной сборки.</p><div class="sec-body"><div class="scroll"><table><thead><tr><th>Проект</th><th>DCR · release</th><th>GNU Make</th><th>Ninja</th><th>CMake + Ninja</th><th>Meson + Ninja</th></tr></thead><tbody><tr><th>C · 1 файл</th><td class="best" title="1.297 · 1.308 · 1.271 · 1.282 · 1.334"><b>1.30</b><small>1.27 – 1.33</small><i style="width:64.79%"></i></td><td class="" title="1.319 · 1.258 · 1.310 · 1.307 · 1.321"><b>1.31</b><small>1.26 – 1.32</small><i style="width:65.41%"></i></td><td class="" title="1.540 · 1.554 · 1.597 · 1.545 · 1.583"><b>1.55</b><small>1.54 – 1.60</small><i style="width:77.60%"></i></td><td class="" title="1.990 · 2.000 · 2.006 · 2.002 · 2.031"><b>2.00</b><small>1.99 – 2.03</small><i style="width:100.00%"></i></td><td class="" title="1.768 · 1.732 · 1.684 · 1.740 · 1.703"><b>1.73</b><small>1.68 – 1.77</small><i style="width:86.50%"></i></td></tr><tr><th>C · 13 файлов</th><td class="best" title="1.386 · 1.375 · 1.343 · 1.342 · 1.319"><b>1.34</b><small>1.32 – 1.39</small><i style="width:55.23%"></i></td><td class="" title="2.431 · 2.396 · 2.453 · 2.426 · 2.438"><b>2.43</b><small>2.40 – 2.45</small><i style="width:100.00%"></i></td><td class="" title="1.691 · 1.642 · 1.643 · 1.655 · 1.879"><b>1.65</b><small>1.64 – 1.88</small><i style="width:68.07%"></i></td><td class="" title="2.147 · 2.096 · 2.137 · 2.142 · 2.212"><b>2.14</b><small>2.10 – 2.21</small><i style="width:88.13%"></i></td><td class="" title="1.838 · 1.798 · 1.778 · 1.772 · 1.760"><b>1.78</b><small>1.76 – 1.84</small><i style="width:73.15%"></i></td></tr><tr><th>C++ · 7 файлов</th><td class="best" title="1.350 · 1.325 · 1.337 · 1.346 · 1.357"><b>1.35</b><small>1.32 – 1.36</small><i style="width:67.27%"></i></td><td class="" title="1.829 · 1.837 · 1.809 · 1.815 · 1.819"><b>1.82</b><small>1.81 – 1.84</small><i style="width:90.93%"></i></td><td class="" title="1.449 · 1.639 · 1.452 · 1.460 · 1.434"><b>1.45</b><small>1.43 – 1.64</small><i style="width:72.55%"></i></td><td class="" title="1.985 · 2.016 · 1.989 · 2.001 · 2.019"><b>2.00</b><small>1.99 – 2.02</small><i style="width:100.00%"></i></td><td class="" title="1.897 · 1.875 · 1.865 · 1.892 · 1.872"><b>1.88</b><small>1.87 – 1.90</small><i style="width:93.73%"></i></td></tr><tr><th>C · 64 файла</th><td class="best" title="1.501 · 1.505 · 1.509 · 1.524 · 1.501"><b>1.50</b><small>1.50 – 1.52</small><i style="width:17.69%"></i></td><td class="" title="8.617 · 8.500 · 8.561 · 8.350 · 8.508"><b>8.51</b><small>8.35 – 8.62</small><i style="width:100.00%"></i></td><td class="" title="1.964 · 1.933 · 1.973 · 1.930 · 1.924"><b>1.93</b><small>1.92 – 1.97</small><i style="width:22.71%"></i></td><td class="" title="2.633 · 2.664 · 2.708 · 2.680 · 2.693"><b>2.68</b><small>2.63 – 2.71</small><i style="width:31.50%"></i></td><td class="" title="2.233 · 2.204 · 2.190 · 2.229 · 2.224"><b>2.22</b><small>2.19 – 2.23</small><i style="width:26.13%"></i></td></tr><tr><th>Своя библиотека</th><td class="best" title="1.701 · 1.644 · 1.727 · 1.615 · 1.651"><b>1.65</b><small>1.61 – 1.73</small><i style="width:59.62%"></i></td><td class="" title="2.758 · 2.767 · 2.804 · 2.768 · 2.925"><b>2.77</b><small>2.76 – 2.93</small><i style="width:100.00%"></i></td><td class="" title="1.728 · 1.679 · 1.690 · 1.669 · 1.729"><b>1.69</b><small>1.67 – 1.73</small><i style="width:61.04%"></i></td><td class="" title="2.142 · 2.210 · 2.212 · 2.223 · 2.283"><b>2.21</b><small>2.14 – 2.28</small><i style="width:79.89%"></i></td><td class="" title="1.851 · 1.874 · 1.859 · 1.869 · 1.881"><b>1.87</b><small>1.85 – 1.88</small><i style="width:67.50%"></i></td></tr><tr><th>Workspace · 2 либы + bin</th><td class="focus" title="1.821 · 1.852 · 1.867 · 1.801 · 1.824"><b>1.82</b><small>1.80 – 1.87</small><i style="width:63.83%"></i></td><td class="" title="2.807 · 2.858 · 2.856 · 2.873 · 2.926"><b>2.86</b><small>2.81 – 2.93</small><i style="width:100.00%"></i></td><td class="best" title="1.702 · 1.768 · 1.689 · 1.721 · 1.768"><b>1.72</b><small>1.69 – 1.77</small><i style="width:60.21%"></i></td><td class="" title="2.286 · 2.267 · 2.251 · 2.260 · 2.246"><b>2.26</b><small>2.25 – 2.29</small><i style="width:79.07%"></i></td><td class="" title="1.851 · 1.867 · 1.895 · 1.880 · 1.979"><b>1.88</b><small>1.85 – 1.98</small><i style="width:65.79%"></i></td></tr><tr><th>Библиотека CMake</th><td class="focus" title="3.932 · 3.822 · 3.874 · 3.958 · 4.044"><b>3.93</b><small>3.82 – 4.04</small><i style="width:88.80%"></i></td><td class="" title="4.437 · 4.433 · 4.395 · 4.428 · 4.340"><b>4.43</b><small>4.34 – 4.44</small><i style="width:100.00%"></i></td><td class="" title="3.395 · 3.377 · 3.387 · 3.393 · 3.374"><b>3.39</b><small>3.37 – 3.39</small><i style="width:76.48%"></i></td><td class="best" title="2.293 · 2.271 · 2.206 · 2.192 · 2.299"><b>2.27</b><small>2.19 – 2.30</small><i style="width:51.28%"></i></td><td class="" title="3.525 · 3.508 · 3.649 · 3.536 · 3.579"><b>3.54</b><small>3.51 – 3.65</small><i style="width:79.84%"></i></td></tr><tr><th>zlib · pkg-config</th><td class="best" title="1.360 · 1.392 · 1.373 · 1.381 · 1.423"><b>1.38</b><small>1.36 – 1.42</small><i style="width:57.25%"></i></td><td class="" title="2.388 · 2.430 · 2.371 · 2.412 · 2.412"><b>2.41</b><small>2.37 – 2.43</small><i style="width:100.00%"></i></td><td class="" title="1.652 · 1.663 · 1.694 · 1.581 · 1.656"><b>1.66</b><small>1.58 – 1.69</small><i style="width:68.65%"></i></td><td class="" title="2.244 · 2.397 · 2.266 · 2.285 · 2.296"><b>2.28</b><small>2.24 – 2.40</small><i style="width:94.73%"></i></td><td class="" title="1.970 · 1.946 · 1.939 · 1.956 · 1.918"><b>1.95</b><small>1.92 – 1.97</small><i style="width:80.67%"></i></td></tr><tr><th>Локальная .a</th><td class="best" title="1.394 · 1.421 · 1.435 · 1.463 · 1.427"><b>1.43</b><small>1.39 – 1.46</small><i style="width:58.19%"></i></td><td class="" title="2.429 · 2.453 · 2.461 · 2.405 · 2.503"><b>2.45</b><small>2.41 – 2.50</small><i style="width:100.00%"></i></td><td class="" title="1.694 · 1.661 · 1.683 · 1.662 · 1.782"><b>1.68</b><small>1.66 – 1.78</small><i style="width:68.61%"></i></td><td class="" title="2.146 · 2.178 · 2.197 · 2.172 · 2.151"><b>2.17</b><small>2.15 – 2.20</small><i style="width:88.55%"></i></td><td class="" title="1.815 · 1.822 · 1.811 · 1.759 · 1.780"><b>1.81</b><small>1.76 – 1.82</small><i style="width:73.83%"></i></td></tr><tr><th>Локальная .so</th><td class="best" title="1.417 · 1.505 · 1.441 · 1.447 · 1.396"><b>1.44</b><small>1.40 – 1.51</small><i style="width:56.62%"></i></td><td class="" title="2.536 · 2.545 · 2.482 · 2.550 · 2.545"><b>2.55</b><small>2.48 – 2.55</small><i style="width:100.00%"></i></td><td class="" title="1.669 · 1.685 · 1.657 · 1.680 · 1.636"><b>1.67</b><small>1.64 – 1.68</small><i style="width:65.58%"></i></td><td class="" title="2.132 · 2.170 · 2.170 · 2.219 · 2.192"><b>2.17</b><small>2.13 – 2.22</small><i style="width:85.27%"></i></td><td class="" title="1.816 · 1.790 · 1.811 · 1.808 · 1.822"><b>1.81</b><small>1.79 – 1.82</small><i style="width:71.14%"></i></td></tr><tr><th>Real · Lua 5.4.7 CLI</th><td class="best" title="1.702 · 1.689 · 1.672 · 1.671 · 1.683"><b>1.68</b><small>1.67 – 1.70</small><i style="width:35.40%"></i></td><td class="" title="4.803 · 4.691 · 4.755 · 4.727 · 4.839"><b>4.75</b><small>4.69 – 4.84</small><i style="width:100.00%"></i></td><td class="" title="1.871 · 1.836 · 1.887 · 1.883 · 1.853"><b>1.87</b><small>1.84 – 1.89</small><i style="width:39.36%"></i></td><td class="" title="2.708 · 2.816 · 2.773 · 2.830 · 2.705"><b>2.77</b><small>2.71 – 2.83</small><i style="width:58.32%"></i></td><td class="" title="2.385 · 2.423 · 2.491 · 2.418 · 2.461"><b>2.42</b><small>2.39 – 2.49</small><i style="width:50.96%"></i></td></tr><tr><th>Real · SQLite 3 CLI</th><td class="best" title="1.330 · 1.335 · 1.352 · 1.389 · 1.357"><b>1.35</b><small>1.33 – 1.39</small><i style="width:56.13%"></i></td><td class="" title="1.416 · 1.396 · 1.415 · 1.423 · 1.438"><b>1.42</b><small>1.40 – 1.44</small><i style="width:58.80%"></i></td><td class="" title="1.570 · 1.619 · 1.612 · 1.625 · 1.631"><b>1.62</b><small>1.57 – 1.63</small><i style="width:67.21%"></i></td><td class="" title="2.409 · 2.454 · 2.401 · 2.408 · 2.451"><b>2.41</b><small>2.40 – 2.45</small><i style="width:100.00%"></i></td><td class="" title="2.158 · 2.086 · 2.139 · 2.077 · 2.093"><b>2.09</b><small>2.08 – 2.16</small><i style="width:86.91%"></i></td></tr><tr><th>Real · Zstandard 1.5.7 CLI</th><td class="best" title="2.015 · 2.022 · 2.103 · 2.032 · 2.004"><b>2.02</b><small>2.00 – 2.10</small><i style="width:29.65%"></i></td><td class="" title="6.807 · 6.833 · 7.012 · 6.819 · 6.807"><b>6.82</b><small>6.81 – 7.01</small><i style="width:100.00%"></i></td><td class="" title="2.028 · 1.972 · 2.087 · 1.980 · 2.047"><b>2.03</b><small>1.97 – 2.09</small><i style="width:29.73%"></i></td><td class="" title="2.989 · 2.943 · 3.002 · 2.943 · 3.012"><b>2.99</b><small>2.94 – 3.01</small><i style="width:43.83%"></i></td><td class="" title="2.648 · 2.561 · 2.594 · 2.615 · 2.643"><b>2.61</b><small>2.56 – 2.65</small><i style="width:38.34%"></i></td></tr><tr><th>Real · fmt 11.1.4 (CMake)</th><td class="focus" title="4.452 · 4.401 · 4.310 · 4.386 · 4.333"><b>4.39</b><small>4.31 – 4.45</small><i style="width:100.00%"></i></td><td class="" title="3.933 · 3.860 · 3.866 · 3.890 · 3.880"><b>3.88</b><small>3.86 – 3.93</small><i style="width:88.46%"></i></td><td class="" title="3.850 · 3.865 · 3.918 · 3.842 · 3.899"><b>3.86</b><small>3.84 – 3.92</small><i style="width:88.12%"></i></td><td class="best" title="2.651 · 2.577 · 2.659 · 2.741 · 2.609"><b>2.65</b><small>2.58 – 2.74</small><i style="width:60.45%"></i></td><td class="" title="4.218 · 4.225 · 4.324 · 4.199 · 4.240"><b>4.22</b><small>4.20 – 4.32</small><i style="width:96.34%"></i></td></tr></tbody></table></div></div></section><section><div class="sec-bar"><div class="sec-title-wrap"><h2>04 · Правка main</h2></div><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><p class="sec-note">Изменено выражение в main.c или main.cpp.</p><div class="sec-body"><div class="scroll"><table><thead><tr><th>Проект</th><th>DCR · release</th><th>GNU Make</th><th>Ninja</th><th>CMake + Ninja</th><th>Meson + Ninja</th></tr></thead><tbody><tr><th>C · 1 файл</th><td class="focus" title="56.873 · 56.155 · 58.105 · 57.073 · 56.547"><b>56.87</b><small>56.15 – 58.11</small><i style="width:97.01%"></i></td><td class="best" title="59.578 · 55.520 · 58.495 · 56.053 · 56.071"><b>56.07</b><small>55.52 – 59.58</small><i style="width:95.65%"></i></td><td class="" title="56.539 · 57.076 · 57.734 · 56.894 · 58.313"><b>57.08</b><small>56.54 – 58.31</small><i style="width:97.36%"></i></td><td class="" title="58.624 · 58.960 · 58.133 · 58.034 · 61.759"><b>58.62</b><small>58.03 – 61.76</small><i style="width:100.00%"></i></td><td class="" title="58.067 · 58.596 · 57.476 · 59.147 · 57.919"><b>58.07</b><small>57.48 – 59.15</small><i style="width:99.05%"></i></td></tr><tr><th>C · 13 файлов</th><td class="best" title="61.164 · 60.061 · 60.224 · 62.361 · 59.982"><b>60.22</b><small>59.98 – 62.36</small><i style="width:99.05%"></i></td><td class="" title="60.977 · 59.918 · 61.110 · 60.333 · 59.726"><b>60.33</b><small>59.73 – 61.11</small><i style="width:99.23%"></i></td><td class="" title="60.656 · 59.859 · 60.518 · 59.396 · 61.032"><b>60.52</b><small>59.40 – 61.03</small><i style="width:99.53%"></i></td><td class="" title="60.607 · 59.846 · 61.139 · 60.802 · 61.862"><b>60.80</b><small>59.85 – 61.86</small><i style="width:100.00%"></i></td><td class="" title="60.488 · 61.206 · 59.961 · 61.267 · 60.148"><b>60.49</b><small>59.96 – 61.27</small><i style="width:99.48%"></i></td></tr><tr><th>C++ · 7 файлов</th><td class="focus" title="86.910 · 86.963 · 87.632 · 86.345 · 90.193"><b>86.96</b><small>86.34 – 90.19</small><i style="width:98.39%"></i></td><td class="" title="88.514 · 87.121 · 89.011 · 87.294 · 87.008"><b>87.29</b><small>87.01 – 89.01</small><i style="width:98.76%"></i></td><td class="" title="87.486 · 92.384 · 89.337 · 87.551 · 88.388"><b>88.39</b><small>87.49 – 92.38</small><i style="width:100.00%"></i></td><td class="" title="88.820 · 88.218 · 88.130 · 89.556 · 88.150"><b>88.22</b><small>88.13 – 89.56</small><i style="width:99.81%"></i></td><td class="best" title="68.492 · 72.036 · 70.523 · 72.448 · 69.515"><b>70.52</b><small>68.49 – 72.45</small><i style="width:79.79%"></i></td></tr><tr><th>C · 64 файла</th><td class="focus" title="73.385 · 71.548 · 73.436 · 72.378 · 71.618"><b>72.38</b><small>71.55 – 73.44</small><i style="width:94.86%"></i></td><td class="" title="76.304 · 76.627 · 75.975 · 75.437 · 77.630"><b>76.30</b><small>75.44 – 77.63</small><i style="width:100.00%"></i></td><td class="best" title="75.225 · 71.353 · 72.517 · 70.606 · 71.552"><b>71.55</b><small>70.61 – 75.23</small><i style="width:93.77%"></i></td><td class="" title="72.773 · 72.658 · 78.959 · 74.016 · 74.606"><b>74.02</b><small>72.66 – 78.96</small><i style="width:97.00%"></i></td><td class="" title="75.811 · 71.905 · 71.664 · 72.697 · 72.939"><b>72.70</b><small>71.66 – 75.81</small><i style="width:95.27%"></i></td></tr><tr><th>Своя библиотека</th><td class="focus" title="61.180 · 61.739 · 60.712 · 63.352 · 60.419"><b>61.18</b><small>60.42 – 63.35</small><i style="width:99.49%"></i></td><td class="best" title="60.196 · 60.896 · 60.861 · 60.474 · 64.273"><b>60.86</b><small>60.20 – 64.27</small><i style="width:98.97%"></i></td><td class="" title="63.356 · 63.704 · 61.371 · 60.688 · 61.061"><b>61.37</b><small>60.69 – 63.70</small><i style="width:99.80%"></i></td><td class="" title="61.496 · 61.589 · 60.527 · 60.922 · 66.250"><b>61.50</b><small>60.53 – 66.25</small><i style="width:100.00%"></i></td><td class="" title="61.117 · 63.609 · 61.345 · 63.609 · 61.363"><b>61.36</b><small>61.12 – 63.61</small><i style="width:99.78%"></i></td></tr><tr><th>Workspace · 2 либы + bin</th><td class="focus" title="60.230 · 62.530 · 66.653 · 59.927 · 60.776"><b>60.78</b><small>59.93 – 66.65</small><i style="width:98.82%"></i></td><td class="" title="61.503 · 60.449 · 60.682 · 62.590 · 63.636"><b>61.50</b><small>60.45 – 63.64</small><i style="width:100.00%"></i></td><td class="" title="60.264 · 60.316 · 60.613 · 60.561 · 62.861"><b>60.56</b><small>60.26 – 62.86</small><i style="width:98.47%"></i></td><td class="" title="60.645 · 60.874 · 61.449 · 61.760 · 63.492"><b>61.45</b><small>60.65 – 63.49</small><i style="width:99.91%"></i></td><td class="best" title="60.200 · 60.429 · 60.548 · 64.045 · 60.422"><b>60.43</b><small>60.20 – 64.05</small><i style="width:98.25%"></i></td></tr><tr><th>Библиотека CMake</th><td class="focus" title="62.580 · 61.218 · 62.208 · 64.035 · 63.710"><b>62.58</b><small>61.22 – 64.03</small><i style="width:96.56%"></i></td><td class="best" title="61.323 · 61.080 · 62.048 · 61.222 · 60.758"><b>61.22</b><small>60.76 – 62.05</small><i style="width:94.47%"></i></td><td class="" title="62.162 · 65.817 · 61.809 · 62.926 · 62.377"><b>62.38</b><small>61.81 – 65.82</small><i style="width:96.25%"></i></td><td class="" title="62.871 · 61.639 · 60.535 · 61.533 · 65.230"><b>61.64</b><small>60.54 – 65.23</small><i style="width:95.11%"></i></td><td class="" title="62.882 · 66.065 · 64.808 · 62.285 · 65.575"><b>64.81</b><small>62.29 – 66.07</small><i style="width:100.00%"></i></td></tr><tr><th>zlib · pkg-config</th><td class="best" title="64.924 · 65.035 · 65.375 · 67.142 · 63.844"><b>65.03</b><small>63.84 – 67.14</small><i style="width:97.19%"></i></td><td class="" title="64.594 · 65.070 · 65.424 · 66.112 · 65.454"><b>65.42</b><small>64.59 – 66.11</small><i style="width:97.77%"></i></td><td class="" title="66.194 · 65.453 · 67.849 · 65.579 · 66.457"><b>66.19</b><small>65.45 – 67.85</small><i style="width:98.92%"></i></td><td class="" title="68.633 · 66.915 · 66.958 · 65.953 · 66.702"><b>66.92</b><small>65.95 – 68.63</small><i style="width:100.00%"></i></td><td class="" title="67.037 · 66.530 · 69.224 · 65.867 · 65.838"><b>66.53</b><small>65.84 – 69.22</small><i style="width:99.43%"></i></td></tr><tr><th>Локальная .a</th><td class="best" title="60.370 · 60.828 · 60.829 · 60.335 · 60.362"><b>60.37</b><small>60.34 – 60.83</small><i style="width:96.42%"></i></td><td class="" title="60.452 · 60.459 · 59.696 · 59.257 · 60.465"><b>60.45</b><small>59.26 – 60.47</small><i style="width:96.55%"></i></td><td class="" title="63.577 · 62.612 · 60.025 · 60.512 · 63.562"><b>62.61</b><small>60.02 – 63.58</small><i style="width:100.00%"></i></td><td class="" title="60.931 · 62.701 · 62.364 · 60.977 · 60.763"><b>60.98</b><small>60.76 – 62.70</small><i style="width:97.39%"></i></td><td class="" title="60.371 · 60.466 · 60.590 · 59.527 · 60.585"><b>60.47</b><small>59.53 – 60.59</small><i style="width:96.57%"></i></td></tr><tr><th>Локальная .so</th><td class="focus" title="60.104 · 58.961 · 63.229 · 61.048 · 60.587"><b>60.59</b><small>58.96 – 63.23</small><i style="width:94.03%"></i></td><td class="best" title="60.210 · 61.250 · 59.487 · 63.416 · 59.785"><b>60.21</b><small>59.49 – 63.42</small><i style="width:93.45%"></i></td><td class="" title="60.907 · 59.837 · 60.668 · 60.918 · 60.742"><b>60.74</b><small>59.84 – 60.92</small><i style="width:94.27%"></i></td><td class="" title="64.758 · 60.299 · 63.677 · 66.166 · 64.432"><b>64.43</b><small>60.30 – 66.17</small><i style="width:100.00%"></i></td><td class="" title="60.739 · 60.452 · 62.355 · 60.237 · 61.007"><b>60.74</b><small>60.24 – 62.36</small><i style="width:94.27%"></i></td></tr><tr><th>Real · Lua 5.4.7 CLI</th><td class="best" title="130.171 · 133.875 · 130.977 · 130.855 · 130.876"><b>130.88</b><small>130.17 – 133.87</small><i style="width:98.84%"></i></td><td class="" title="130.651 · 132.406 · 131.673 · 132.528 · 132.538"><b>132.41</b><small>130.65 – 132.54</small><i style="width:100.00%"></i></td><td class="" title="131.319 · 130.250 · 132.255 · 130.881 · 130.670"><b>130.88</b><small>130.25 – 132.25</small><i style="width:98.85%"></i></td><td class="" title="132.519 · 132.160 · 132.033 · 132.404 · 132.884"><b>132.40</b><small>132.03 – 132.88</small><i style="width:100.00%"></i></td><td class="" title="131.475 · 131.712 · 133.757 · 132.365 · 131.731"><b>131.73</b><small>131.47 – 133.76</small><i style="width:99.49%"></i></td></tr><tr><th>Real · SQLite 3 CLI</th><td class="best" title="3155.236 · 3190.205 · 3147.922 · 3157.399 · 3156.883"><b>3156.88</b><small>3147.92 – 3190.21</small><i style="width:99.33%"></i></td><td class="" title="3159.729 · 3170.333 · 3164.132 · 3157.274 · 3163.324"><b>3163.32</b><small>3157.27 – 3170.33</small><i style="width:99.53%"></i></td><td class="" title="3159.349 · 3184.613 · 3173.418 · 3178.332 · 3199.735"><b>3178.33</b><small>3159.35 – 3199.74</small><i style="width:100.00%"></i></td><td class="" title="3159.533 · 3167.530 · 3150.381 · 3171.516 · 3156.177"><b>3159.53</b><small>3150.38 – 3171.52</small><i style="width:99.41%"></i></td><td class="" title="3173.261 · 3156.061 · 3194.159 · 3179.601 · 3152.459"><b>3173.26</b><small>3152.46 – 3194.16</small><i style="width:99.84%"></i></td></tr><tr><th>Real · Zstandard 1.5.7 CLI</th><td class="focus" title="432.216 · 431.382 · 433.455 · 432.405 · 432.797"><b>432.40</b><small>431.38 – 433.45</small><i style="width:99.23%"></i></td><td class="" title="436.189 · 435.903 · 434.658 · 435.781 · 434.945"><b>435.78</b><small>434.66 – 436.19</small><i style="width:100.00%"></i></td><td class="" title="433.426 · 430.622 · 432.582 · 434.393 · 433.070"><b>433.07</b><small>430.62 – 434.39</small><i style="width:99.38%"></i></td><td class="" title="432.041 · 433.377 · 434.949 · 435.233 · 433.050"><b>433.38</b><small>432.04 – 435.23</small><i style="width:99.45%"></i></td><td class="best" title="429.710 · 431.794 · 429.996 · 432.791 · 429.209"><b>430.00</b><small>429.21 – 432.79</small><i style="width:98.67%"></i></td></tr><tr><th>Real · fmt 11.1.4 (CMake)</th><td class="focus" title="487.324 · 480.611 · 477.875 · 481.179 · 476.242"><b>480.61</b><small>476.24 – 487.32</small><i style="width:100.00%"></i></td><td class="best" title="470.186 · 468.885 · 471.471 · 469.034 · 471.506"><b>470.19</b><small>468.88 – 471.51</small><i style="width:97.83%"></i></td><td class="" title="475.845 · 472.627 · 472.790 · 471.632 · 478.746"><b>472.79</b><small>471.63 – 478.75</small><i style="width:98.37%"></i></td><td class="" title="475.806 · 477.961 · 479.293 · 479.824 · 479.927"><b>479.29</b><small>475.81 – 479.93</small><i style="width:99.73%"></i></td><td class="" title="475.072 · 477.750 · 485.344 · 474.537 · 474.380"><b>475.07</b><small>474.38 – 485.34</small><i style="width:98.85%"></i></td></tr></tbody></table></div></div></section><section><div class="sec-bar"><div class="sec-title-wrap"><h2>05 · Общий заголовок</h2></div><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><p class="sec-note">Изменена константа в common.h, который подключают все файлы приложения.</p><div class="sec-body"><div class="scroll"><table><thead><tr><th>Проект</th><th>DCR · release</th><th>GNU Make</th><th>Ninja</th><th>CMake + Ninja</th><th>Meson + Ninja</th></tr></thead><tbody><tr><th>C · 1 файл</th><td class="focus" title="57.496 · 59.555 · 60.862 · 57.383 · 57.513"><b>57.51</b><small>57.38 – 60.86</small><i style="width:98.71%"></i></td><td class="best" title="59.327 · 55.701 · 55.939 · 56.556 · 58.218"><b>56.56</b><small>55.70 – 59.33</small><i style="width:97.07%"></i></td><td class="" title="58.263 · 57.133 · 58.493 · 57.395 · 58.330"><b>58.26</b><small>57.13 – 58.49</small><i style="width:100.00%"></i></td><td class="" title="57.873 · 57.561 · 58.676 · 57.142 · 63.841"><b>57.87</b><small>57.14 – 63.84</small><i style="width:99.33%"></i></td><td class="" title="57.904 · 58.385 · 58.213 · 58.447 · 57.668"><b>58.21</b><small>57.67 – 58.45</small><i style="width:99.91%"></i></td></tr><tr><th>C · 13 файлов</th><td class="focus" title="143.138 · 144.461 · 142.858 · 143.938 · 146.400"><b>143.94</b><small>142.86 – 146.40</small><i style="width:97.86%"></i></td><td class="best" title="144.532 · 143.367 · 143.873 · 142.729 · 142.923"><b>143.37</b><small>142.73 – 144.53</small><i style="width:97.47%"></i></td><td class="" title="145.287 · 145.816 · 147.182 · 147.047 · 146.478"><b>146.48</b><small>145.29 – 147.18</small><i style="width:99.58%"></i></td><td class="" title="147.089 · 146.573 · 146.319 · 147.189 · 154.776"><b>147.09</b><small>146.32 – 154.78</small><i style="width:100.00%"></i></td><td class="" title="146.531 · 146.353 · 146.554 · 150.458 · 145.971"><b>146.53</b><small>145.97 – 150.46</small><i style="width:99.62%"></i></td></tr><tr><th>C++ · 7 файлов</th><td class="focus" title="255.576 · 253.504 · 254.832 · 253.549 · 257.589"><b>254.83</b><small>253.50 – 257.59</small><i style="width:99.10%"></i></td><td class="" title="255.341 · 253.955 · 254.309 · 252.737 · 254.397"><b>254.31</b><small>252.74 – 255.34</small><i style="width:98.90%"></i></td><td class="" title="254.982 · 257.143 · 259.887 · 257.168 · 255.565"><b>257.14</b><small>254.98 – 259.89</small><i style="width:100.00%"></i></td><td class="" title="256.823 · 259.395 · 257.060 · 257.119 · 259.437"><b>257.12</b><small>256.82 – 259.44</small><i style="width:99.99%"></i></td><td class="best" title="238.613 · 242.591 · 241.785 · 237.903 · 254.489"><b>241.79</b><small>237.90 – 254.49</small><i style="width:94.03%"></i></td></tr><tr><th>C · 64 файла</th><td class="focus" title="560.254 · 537.937 · 527.622 · 538.333 · 533.970"><b>537.94</b><small>527.62 – 560.25</small><i style="width:97.90%"></i></td><td class="best" title="531.739 · 536.844 · 535.410 · 536.870 · 536.434"><b>536.43</b><small>531.74 – 536.87</small><i style="width:97.63%"></i></td><td class="" title="545.042 · 539.276 · 568.709 · 543.811 · 539.238"><b>543.81</b><small>539.24 – 568.71</small><i style="width:98.97%"></i></td><td class="" title="543.286 · 549.458 · 565.262 · 549.734 · 547.688"><b>549.46</b><small>543.29 – 565.26</small><i style="width:100.00%"></i></td><td class="" title="563.317 · 543.178 · 543.385 · 544.545 · 547.117"><b>544.54</b><small>543.18 – 563.32</small><i style="width:99.11%"></i></td></tr><tr><th>Своя библиотека</th><td class="best" title="141.276 · 144.252 · 142.659 · 152.683 · 145.326"><b>144.25</b><small>141.28 – 152.68</small><i style="width:96.52%"></i></td><td class="" title="144.590 · 143.372 · 144.353 · 142.314 · 145.884"><b>144.35</b><small>142.31 – 145.88</small><i style="width:96.58%"></i></td><td class="" title="153.328 · 148.606 · 148.356 · 147.982 · 148.485"><b>148.49</b><small>147.98 – 153.33</small><i style="width:99.35%"></i></td><td class="" title="144.032 · 148.888 · 151.887 · 149.460 · 154.581"><b>149.46</b><small>144.03 – 154.58</small><i style="width:100.00%"></i></td><td class="" title="147.697 · 147.456 · 146.170 · 150.081 · 147.194"><b>147.46</b><small>146.17 – 150.08</small><i style="width:98.66%"></i></td></tr><tr><th>Workspace · 2 либы + bin</th><td class="focus" title="114.573 · 115.216 · 122.723 · 114.393 · 116.501"><b>115.22</b><small>114.39 – 122.72</small><i style="width:97.81%"></i></td><td class="best" title="112.989 · 114.407 · 114.651 · 113.101 · 123.185"><b>114.41</b><small>112.99 – 123.19</small><i style="width:97.12%"></i></td><td class="" title="115.819 · 116.278 · 116.565 · 116.192 · 117.997"><b>116.28</b><small>115.82 – 118.00</small><i style="width:98.71%"></i></td><td class="" title="115.577 · 116.966 · 116.336 · 117.293 · 118.145"><b>116.97</b><small>115.58 – 118.15</small><i style="width:99.29%"></i></td><td class="" title="119.286 · 117.296 · 114.668 · 119.867 · 117.800"><b>117.80</b><small>114.67 – 119.87</small><i style="width:100.00%"></i></td></tr><tr><th>Библиотека CMake</th><td class="focus" title="146.525 · 145.203 · 144.628 · 147.779 · 146.125"><b>146.12</b><small>144.63 – 147.78</small><i style="width:97.01%"></i></td><td class="best" title="145.905 · 145.496 · 145.067 · 144.817 · 143.167"><b>145.07</b><small>143.17 – 145.91</small><i style="width:96.31%"></i></td><td class="" title="146.995 · 157.065 · 147.443 · 147.475 · 148.502"><b>147.47</b><small>147.00 – 157.07</small><i style="width:97.91%"></i></td><td class="" title="158.109 · 147.425 · 146.560 · 148.428 · 151.160"><b>148.43</b><small>146.56 – 158.11</small><i style="width:98.54%"></i></td><td class="" title="150.627 · 150.094 · 150.753 · 151.622 · 148.971"><b>150.63</b><small>148.97 – 151.62</small><i style="width:100.00%"></i></td></tr><tr><th>zlib · pkg-config</th><td class="best" title="138.348 · 139.832 · 138.862 · 140.097 · 138.753"><b>138.86</b><small>138.35 – 140.10</small><i style="width:96.13%"></i></td><td class="" title="138.480 · 139.256 · 139.044 · 142.480 · 139.508"><b>139.26</b><small>138.48 – 142.48</small><i style="width:96.40%"></i></td><td class="" title="144.639 · 145.304 · 142.212 · 144.455 · 141.756"><b>144.46</b><small>141.76 – 145.30</small><i style="width:100.00%"></i></td><td class="" title="149.428 · 141.250 · 144.094 · 144.388 · 142.311"><b>144.09</b><small>141.25 – 149.43</small><i style="width:99.75%"></i></td><td class="" title="143.196 · 137.728 · 140.615 · 144.429 · 142.672"><b>142.67</b><small>137.73 – 144.43</small><i style="width:98.77%"></i></td></tr><tr><th>Локальная .a</th><td class="focus" title="145.099 · 142.482 · 142.081 · 144.769 · 144.046"><b>144.05</b><small>142.08 – 145.10</small><i style="width:97.53%"></i></td><td class="best" title="144.072 · 143.443 · 142.917 · 141.766 · 141.166"><b>142.92</b><small>141.17 – 144.07</small><i style="width:96.76%"></i></td><td class="" title="148.714 · 147.700 · 146.111 · 145.109 · 148.796"><b>147.70</b><small>145.11 – 148.80</small><i style="width:100.00%"></i></td><td class="" title="146.897 · 149.200 · 144.242 · 146.861 · 147.294"><b>146.90</b><small>144.24 – 149.20</small><i style="width:99.46%"></i></td><td class="" title="147.807 · 145.662 · 146.434 · 147.027 · 146.594"><b>146.59</b><small>145.66 – 147.81</small><i style="width:99.25%"></i></td></tr><tr><th>Локальная .so</th><td class="focus" title="142.276 · 145.822 · 149.419 · 148.752 · 149.332"><b>148.75</b><small>142.28 – 149.42</small><i style="width:98.63%"></i></td><td class="best" title="143.144 · 143.187 · 142.444 · 149.862 · 144.775"><b>143.19</b><small>142.44 – 149.86</small><i style="width:94.94%"></i></td><td class="" title="153.369 · 148.244 · 145.302 · 148.654 · 147.712"><b>148.24</b><small>145.30 – 153.37</small><i style="width:98.29%"></i></td><td class="" title="148.992 · 146.604 · 154.608 · 150.818 · 155.566"><b>150.82</b><small>146.60 – 155.57</small><i style="width:100.00%"></i></td><td class="" title="147.518 · 147.264 · 149.059 · 145.770 · 147.834"><b>147.52</b><small>145.77 – 149.06</small><i style="width:97.81%"></i></td></tr><tr><th>Real · Lua 5.4.7 CLI</th><td class="best" title="1675.807 · 1679.855 · 1690.518 · 1686.302 · 1673.943"><b>1679.86</b><small>1673.94 – 1690.52</small><i style="width:99.00%"></i></td><td class="" title="1673.769 · 1682.068 · 1684.132 · 1686.187 · 1664.788"><b>1682.07</b><small>1664.79 – 1686.19</small><i style="width:99.13%"></i></td><td class="" title="1694.511 · 1684.153 · 1691.876 · 1693.125 · 1695.161"><b>1693.12</b><small>1684.15 – 1695.16</small><i style="width:99.78%"></i></td><td class="" title="1692.557 · 1680.700 · 1688.782 · 1683.051 · 1692.645"><b>1688.78</b><small>1680.70 – 1692.64</small><i style="width:99.53%"></i></td><td class="" title="1698.412 · 1690.953 · 1692.521 · 1748.629 · 1696.817"><b>1696.82</b><small>1690.95 – 1748.63</small><i style="width:100.00%"></i></td></tr><tr><th>Real · SQLite 3 CLI</th><td class="focus" title="3155.942 · 3188.721 · 3155.139 · 3197.102 · 3161.790"><b>3161.79</b><small>3155.14 – 3197.10</small><i style="width:99.49%"></i></td><td class="" title="3164.947 · 3177.034 · 3171.395 · 3157.242 · 3160.938"><b>3164.95</b><small>3157.24 – 3177.03</small><i style="width:99.59%"></i></td><td class="" title="3178.117 · 3175.164 · 3186.963 · 3150.530 · 3201.709"><b>3178.12</b><small>3150.53 – 3201.71</small><i style="width:100.00%"></i></td><td class="" title="3157.494 · 3166.745 · 3153.320 · 3192.285 · 3155.763"><b>3157.49</b><small>3153.32 – 3192.29</small><i style="width:99.35%"></i></td><td class="best" title="3144.954 · 3154.129 · 3168.490 · 3160.950 · 3146.835"><b>3154.13</b><small>3144.95 – 3168.49</small><i style="width:99.25%"></i></td></tr><tr><th>Real · Zstandard 1.5.7 CLI</th><td class="focus" title="4156.955 · 4202.715 · 4191.873 · 4166.874 · 4183.210"><b>4183.21</b><small>4156.95 – 4202.72</small><i style="width:99.17%"></i></td><td class="best" title="4225.054 · 4222.329 · 4172.707 · 4166.662 · 4168.102"><b>4172.71</b><small>4166.66 – 4225.05</small><i style="width:98.93%"></i></td><td class="" title="4173.195 · 4193.940 · 4199.197 · 4203.048 · 4261.497"><b>4199.20</b><small>4173.20 – 4261.50</small><i style="width:99.55%"></i></td><td class="" title="4190.217 · 4218.047 · 4218.428 · 4221.561 · 4196.824"><b>4218.05</b><small>4190.22 – 4221.56</small><i style="width:100.00%"></i></td><td class="" title="4213.207 · 4237.654 · 4170.298 · 4194.400 · 4169.169"><b>4194.40</b><small>4169.17 – 4237.65</small><i style="width:99.44%"></i></td></tr><tr><th>Real · fmt 11.1.4 (CMake)</th><td class="focus" title="484.921 · 479.671 · 480.240 · 482.390 · 480.840"><b>480.84</b><small>479.67 – 484.92</small><i style="width:100.00%"></i></td><td class="best" title="476.001 · 472.882 · 470.849 · 469.749 · 474.122"><b>472.88</b><small>469.75 – 476.00</small><i style="width:98.34%"></i></td><td class="" title="470.406 · 476.875 · 471.117 · 473.197 · 478.676"><b>473.20</b><small>470.41 – 478.68</small><i style="width:98.41%"></i></td><td class="" title="478.513 · 481.121 · 479.215 · 480.482 · 483.513"><b>480.48</b><small>478.51 – 483.51</small><i style="width:99.93%"></i></td><td class="" title="476.703 · 479.778 · 482.386 · 479.483 · 475.906"><b>479.48</b><small>475.91 – 482.39</small><i style="width:99.72%"></i></td></tr></tbody></table></div></div></section><section><div class="sec-bar"><div class="sec-title-wrap"><h2>06 · Правка библиотеки</h2></div><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><p class="sec-note">Изменена реализация функции в одном исходном файле библиотеки.</p><div class="sec-body"><div class="scroll"><table><thead><tr><th>Проект</th><th>DCR · release</th><th>GNU Make</th><th>Ninja</th><th>CMake + Ninja</th><th>Meson + Ninja</th></tr></thead><tbody><tr><th>Своя библиотека</th><td class="focus" title="98.705 · 97.086 · 99.137 · 102.743 · 99.880"><b>99.14</b><small>97.09 – 102.74</small><i style="width:70.18%"></i></td><td class="" title="96.983 · 95.875 · 96.386 · 97.041 · 100.653"><b>96.98</b><small>95.88 – 100.65</small><i style="width:68.66%"></i></td><td class="" title="103.077 · 100.168 · 96.995 · 97.617 · 98.313"><b>98.31</b><small>96.99 – 103.08</small><i style="width:69.60%"></i></td><td class="" title="141.262 · 140.992 · 143.250 · 140.553 · 146.942"><b>141.26</b><small>140.55 – 146.94</small><i style="width:100.00%"></i></td><td class="best" title="68.661 · 67.808 · 69.005 · 73.073 · 65.818"><b>68.66</b><small>65.82 – 73.07</small><i style="width:48.61%"></i></td></tr><tr><th>Workspace · 2 либы + bin</th><td class="focus" title="99.463 · 101.665 · 105.252 · 99.151 · 100.763"><b>100.76</b><small>99.15 – 105.25</small><i style="width:72.41%"></i></td><td class="" title="99.370 · 97.089 · 99.186 · 98.516 · 98.632"><b>98.63</b><small>97.09 – 99.37</small><i style="width:70.88%"></i></td><td class="" title="97.850 · 98.026 · 98.248 · 98.318 · 103.513"><b>98.25</b><small>97.85 – 103.51</small><i style="width:70.60%"></i></td><td class="" title="139.154 · 141.105 · 138.293 · 138.963 · 140.174"><b>139.15</b><small>138.29 – 141.11</small><i style="width:100.00%"></i></td><td class="best" title="67.387 · 67.483 · 67.406 · 72.563 · 66.889"><b>67.41</b><small>66.89 – 72.56</small><i style="width:48.44%"></i></td></tr><tr><th>Библиотека CMake</th><td class="focus" title="142.945 · 142.697 · 141.173 · 143.916 · 142.926"><b>142.93</b><small>141.17 – 143.92</small><i style="width:98.55%"></i></td><td class="best" title="142.421 · 141.481 · 144.721 · 141.149 · 140.413"><b>141.48</b><small>140.41 – 144.72</small><i style="width:97.56%"></i></td><td class="" title="143.816 · 149.058 · 142.306 · 143.162 · 141.515"><b>143.16</b><small>141.52 – 149.06</small><i style="width:98.72%"></i></td><td class="" title="144.653 · 147.345 · 143.683 · 140.975 · 147.321"><b>144.65</b><small>140.97 – 147.34</small><i style="width:99.74%"></i></td><td class="" title="148.434 · 148.792 · 141.014 · 145.024 · 142.176"><b>145.02</b><small>141.01 – 148.79</small><i style="width:100.00%"></i></td></tr></tbody></table></div></div></section><section><div class="sec-bar"><div class="sec-title-wrap"><h2>07 · Заголовок библиотеки</h2></div><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><p class="sec-note">Изменена константа в публичном заголовке зависимости (api.h / math_api.h).</p><div class="sec-body"><div class="scroll"><table><thead><tr><th>Проект</th><th>DCR · release</th><th>GNU Make</th><th>Ninja</th><th>CMake + Ninja</th><th>Meson + Ninja</th></tr></thead><tbody><tr><th>Своя библиотека</th><td class="focus" title="61.569 · 60.427 · 62.281 · 64.652 · 61.110"><b>61.57</b><small>60.43 – 64.65</small><i style="width:97.02%"></i></td><td class="best" title="61.537 · 60.066 · 61.032 · 61.100 · 64.527"><b>61.10</b><small>60.07 – 64.53</small><i style="width:96.28%"></i></td><td class="" title="64.652 · 65.311 · 62.166 · 60.979 · 62.430"><b>62.43</b><small>60.98 – 65.31</small><i style="width:98.37%"></i></td><td class="" title="62.096 · 65.486 · 62.966 · 61.461 · 66.421"><b>62.97</b><small>61.46 – 66.42</small><i style="width:99.22%"></i></td><td class="" title="63.915 · 61.566 · 85.829 · 63.462 · 60.916"><b>63.46</b><small>60.92 – 85.83</small><i style="width:100.00%"></i></td></tr><tr><th>Workspace · 2 либы + bin</th><td class="focus" title="129.403 · 128.375 · 129.527 · 220.615 · 127.074"><b>129.40</b><small>127.07 – 220.62</small><i style="width:91.46%"></i></td><td class="" title="99.384 · 97.625 · 98.292 · 96.736 · 97.460"><b>97.62</b><small>96.74 – 99.38</small><i style="width:69.00%"></i></td><td class="" title="98.218 · 98.848 · 98.827 · 99.416 · 101.032"><b>98.85</b><small>98.22 – 101.03</small><i style="width:69.86%"></i></td><td class="" title="140.698 · 141.825 · 142.071 · 140.842 · 141.486"><b>141.49</b><small>140.70 – 142.07</small><i style="width:100.00%"></i></td><td class="best" title="68.922 · 68.610 · 67.885 · 72.164 · 68.190"><b>68.61</b><small>67.88 – 72.16</small><i style="width:48.49%"></i></td></tr><tr><th>Библиотека CMake</th><td class="focus" title="62.310 · 63.025 · 62.493 · 62.310 · 64.541"><b>62.49</b><small>62.31 – 64.54</small><i style="width:97.30%"></i></td><td class="best" title="63.393 · 62.291 · 62.589 · 62.169 · 62.332"><b>62.33</b><small>62.17 – 63.39</small><i style="width:97.04%"></i></td><td class="" title="63.485 · 66.326 · 63.956 · 63.589 · 63.400"><b>63.59</b><small>63.40 – 66.33</small><i style="width:99.00%"></i></td><td class="" title="61.917 · 64.291 · 61.963 · 62.681 · 64.369"><b>62.68</b><small>61.92 – 64.37</small><i style="width:97.59%"></i></td><td class="" title="67.726 · 69.032 · 64.231 · 63.494 · 64.156"><b>64.23</b><small>63.49 – 69.03</small><i style="width:100.00%"></i></td></tr></tbody></table></div></div></section><section><div class="sec-bar"><div class="sec-title-wrap"><h2>08 · DCR без изменений</h2></div><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><p class="sec-note">Три последовательных запуска после первой сборки. В рейтинг входит только первый.</p><div class="sec-body"><div class="scroll"><table><thead><tr><th>Проект</th><th>Первый</th><th>Второй</th><th>Третий</th></tr></thead><tbody><tr><th>C · 1 файл</th><td class="" title="1.297 · 1.308 · 1.271 · 1.282 · 1.334"><b>1.30</b><small>1.27 – 1.33</small><i style="width:100.00%"></i></td><td class="" title="1.184 · 1.230 · 1.162 · 1.198 · 1.190"><b>1.19</b><small>1.16 – 1.23</small><i style="width:91.75%"></i></td><td class="best" title="1.192 · 1.249 · 1.177 · 1.176 · 1.179"><b>1.18</b><small>1.18 – 1.25</small><i style="width:90.92%"></i></td></tr><tr><th>C · 13 файлов</th><td class="" title="1.386 · 1.375 · 1.343 · 1.342 · 1.319"><b>1.34</b><small>1.32 – 1.39</small><i style="width:100.00%"></i></td><td class="" title="1.199 · 1.239 · 1.223 · 1.227 · 1.218"><b>1.22</b><small>1.20 – 1.24</small><i style="width:91.09%"></i></td><td class="best" title="1.198 · 1.206 · 1.194 · 1.213 · 1.237"><b>1.21</b><small>1.19 – 1.24</small><i style="width:89.85%"></i></td></tr><tr><th>C++ · 7 файлов</th><td class="" title="1.350 · 1.325 · 1.337 · 1.346 · 1.357"><b>1.35</b><small>1.32 – 1.36</small><i style="width:100.00%"></i></td><td class="best" title="1.194 · 1.182 · 1.181 · 1.195 · 1.195"><b>1.19</b><small>1.18 – 1.20</small><i style="width:88.72%"></i></td><td class="" title="1.170 · 1.211 · 1.193 · 1.246 · 1.216"><b>1.21</b><small>1.17 – 1.25</small><i style="width:90.01%"></i></td></tr><tr><th>C · 64 файла</th><td class="" title="1.501 · 1.505 · 1.509 · 1.524 · 1.501"><b>1.50</b><small>1.50 – 1.52</small><i style="width:100.00%"></i></td><td class="" title="1.359 · 1.343 · 1.345 · 1.335 · 1.350"><b>1.34</b><small>1.33 – 1.36</small><i style="width:89.37%"></i></td><td class="best" title="1.323 · 1.325 · 1.327 · 1.312 · 1.323"><b>1.32</b><small>1.31 – 1.33</small><i style="width:87.95%"></i></td></tr><tr><th>Своя библиотека</th><td class="" title="1.701 · 1.644 · 1.727 · 1.615 · 1.651"><b>1.65</b><small>1.61 – 1.73</small><i style="width:100.00%"></i></td><td class="" title="1.667 · 1.491 · 1.502 · 1.481 · 1.551"><b>1.50</b><small>1.48 – 1.67</small><i style="width:90.97%"></i></td><td class="best" title="1.522 · 1.482 · 1.470 · 1.445 · 1.539"><b>1.48</b><small>1.45 – 1.54</small><i style="width:89.80%"></i></td></tr><tr><th>Workspace · 2 либы + bin</th><td class="" title="1.821 · 1.852 · 1.867 · 1.801 · 1.824"><b>1.82</b><small>1.80 – 1.87</small><i style="width:100.00%"></i></td><td class="best" title="1.672 · 1.711 · 1.675 · 1.738 · 1.669"><b>1.68</b><small>1.67 – 1.74</small><i style="width:91.85%"></i></td><td class="" title="1.685 · 1.681 · 1.695 · 1.663 · 1.648"><b>1.68</b><small>1.65 – 1.70</small><i style="width:92.16%"></i></td></tr><tr><th>Библиотека CMake</th><td class="" title="3.932 · 3.822 · 3.874 · 3.958 · 4.044"><b>3.93</b><small>3.82 – 4.04</small><i style="width:100.00%"></i></td><td class="" title="3.675 · 3.487 · 3.501 · 3.583 · 3.747"><b>3.58</b><small>3.49 – 3.75</small><i style="width:91.13%"></i></td><td class="best" title="3.536 · 3.543 · 3.557 · 3.551 · 3.577"><b>3.55</b><small>3.54 – 3.58</small><i style="width:90.31%"></i></td></tr><tr><th>zlib · pkg-config</th><td class="" title="1.360 · 1.392 · 1.373 · 1.381 · 1.423"><b>1.38</b><small>1.36 – 1.42</small><i style="width:100.00%"></i></td><td class="" title="1.251 · 1.219 · 1.265 · 1.220 · 1.252"><b>1.25</b><small>1.22 – 1.27</small><i style="width:90.61%"></i></td><td class="best" title="1.201 · 1.230 · 1.226 · 1.225 · 1.190"><b>1.23</b><small>1.19 – 1.23</small><i style="width:88.72%"></i></td></tr><tr><th>Локальная .a</th><td class="" title="1.394 · 1.421 · 1.435 · 1.463 · 1.427"><b>1.43</b><small>1.39 – 1.46</small><i style="width:100.00%"></i></td><td class="" title="1.260 · 1.299 · 1.314 · 1.448 · 1.284"><b>1.30</b><small>1.26 – 1.45</small><i style="width:91.04%"></i></td><td class="best" title="1.265 · 1.283 · 1.287 · 1.316 · 1.278"><b>1.28</b><small>1.27 – 1.32</small><i style="width:89.88%"></i></td></tr><tr><th>Локальная .so</th><td class="" title="1.417 · 1.505 · 1.441 · 1.447 · 1.396"><b>1.44</b><small>1.40 – 1.51</small><i style="width:100.00%"></i></td><td class="" title="1.272 · 1.301 · 1.292 · 1.297 · 1.311"><b>1.30</b><small>1.27 – 1.31</small><i style="width:90.00%"></i></td><td class="best" title="1.353 · 1.268 · 1.244 · 1.273 · 1.274"><b>1.27</b><small>1.24 – 1.35</small><i style="width:88.36%"></i></td></tr><tr><th>Real · Lua 5.4.7 CLI</th><td class="" title="1.702 · 1.689 · 1.672 · 1.671 · 1.683"><b>1.68</b><small>1.67 – 1.70</small><i style="width:100.00%"></i></td><td class="" title="1.527 · 1.535 · 1.543 · 1.494 · 1.500"><b>1.53</b><small>1.49 – 1.54</small><i style="width:90.71%"></i></td><td class="best" title="1.513 · 1.617 · 1.497 · 1.501 · 1.518"><b>1.51</b><small>1.50 – 1.62</small><i style="width:89.89%"></i></td></tr><tr><th>Real · SQLite 3 CLI</th><td class="" title="1.330 · 1.335 · 1.352 · 1.389 · 1.357"><b>1.35</b><small>1.33 – 1.39</small><i style="width:100.00%"></i></td><td class="" title="1.216 · 1.262 · 1.234 · 1.190 · 1.228"><b>1.23</b><small>1.19 – 1.26</small><i style="width:90.83%"></i></td><td class="best" title="1.189 · 1.257 · 1.187 · 1.190 · 1.246"><b>1.19</b><small>1.19 – 1.26</small><i style="width:88.03%"></i></td></tr><tr><th>Real · Zstandard 1.5.7 CLI</th><td class="" title="2.015 · 2.022 · 2.103 · 2.032 · 2.004"><b>2.02</b><small>2.00 – 2.10</small><i style="width:100.00%"></i></td><td class="" title="1.813 · 1.836 · 1.834 · 1.828 · 1.852"><b>1.83</b><small>1.81 – 1.85</small><i style="width:90.72%"></i></td><td class="best" title="1.764 · 1.843 · 1.786 · 1.816 · 1.773"><b>1.79</b><small>1.76 – 1.84</small><i style="width:88.36%"></i></td></tr><tr><th>Real · fmt 11.1.4 (CMake)</th><td class="" title="4.452 · 4.401 · 4.310 · 4.386 · 4.333"><b>4.39</b><small>4.31 – 4.45</small><i style="width:100.00%"></i></td><td class="best" title="3.999 · 3.954 · 3.957 · 4.015 · 3.966"><b>3.97</b><small>3.95 – 4.01</small><i style="width:90.43%"></i></td><td class="" title="4.095 · 4.021 · 3.995 · 4.004 · 3.976"><b>4.00</b><small>3.98 – 4.10</small><i style="width:91.30%"></i></td></tr></tbody></table></div></div></section><section><div class="sec-bar"><h2>Как читать результаты</h2><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><div class="sec-body"><ul><li>Каждая пара проекта и системы собирается в новом каталоге. Очерёдность пар перемешивается в каждом раунде. Системный кеш не сбрасывается.</li><li>Проверка результата программы, подготовка исходников и готовых .a и .so не входят во время. Каждый показанный запуск проверен. Небольшие различия могут быть шумом.</li><li>CMake и Meson включают настройку в первую сборку. Затем запускается Ninja. Входные правила Make и Ninja подготовлены заранее.</li><li>Библиотека CMake подключается в DCR через provider, в CMake через add_subdirectory. Остальные системы собирают её отдельным вызовом Ninja перед приложением.</li></ul><p class="meta">DCR · release · target/release/dcr · dcr 0.10.1 (git cbc3ac7) (x86_64-unknown-linux-gnu) · 3011128 B</p><p class="meta">ar GNU ar (GNU Binutils for Ubuntu) 2.46   /   clang Ubuntu clang version 21.1.8 (6ubuntu1)   /   clang++ Ubuntu clang version 21.1.8 (6ubuntu1)   /   cmake version 4.5.1   /   make GNU Make 4.4.1   /   meson 1.10.1   /   ninja 1.13.2   /   pkg-config 2.5.1   /   zlib 1.3.1</p></div></section><div id="end"></div></body></html>
