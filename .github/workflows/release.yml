@@ -53,6 +53,10 @@ on:
 permissions:
   contents: write
 
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
 jobs:
   # ── Resolve Tag ────────────────────────────────────────────────────────────
   setup:
@@ -209,9 +213,8 @@ jobs:
           path: .github
 
       - name: Install cargo-zigbuild
-        run: |
-          pip install cargo-zigbuild
-          echo "$HOME/.local/bin" >> $GITHUB_PATH
+        if: matrix.target != 'x86_64-unknown-linux-gnu'
+        uses: taiki-e/install-action@cargo-zigbuild
 
       - name: Setup Zig
         if: matrix.target != 'x86_64-unknown-linux-gnu'
@@ -224,12 +227,17 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+          cache-all-crates: true
+
       - name: Build
         run: |
           if [ "${{ matrix.target }}" != "x86_64-unknown-linux-gnu" ]; then
-            cargo zigbuild --release --features archive --target ${{ matrix.target }}
+            cargo zigbuild --release --locked --features archive --target ${{ matrix.target }}
           else
-            cargo build --release --features archive --target ${{ matrix.target }}
+            cargo build --release --locked --features archive --target ${{ matrix.target }}
           fi
 
       - name: Prepare Artifact
@@ -237,6 +245,14 @@ jobs:
           ASSET="dcr-${{ matrix.target }}-${{ needs.setup.outputs.version }}"
           cp target/${{ matrix.target }}/release/dcr "$ASSET"
           echo "ASSET_NAME=${ASSET}" >> "$GITHUB_ENV"
+
+      - name: Share GNU Binary for Packaging
+        if: contains(matrix.target, '-gnu')
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-bin-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/dcr
+          retention-days: 1
 
       - name: Upload Release Asset
         uses: softprops/action-gh-release@v2
@@ -248,8 +264,11 @@ jobs:
 
   # ── Linux Packages Matrix (.deb, .rpm, .pkg.tar.zst, .snap) ────────────────
   build-linux-packages:
-    if: ${{ github.event_name == 'push' || github.event.inputs.run_linux_packages == 'true' }}
-    needs: [setup, notes]
+    if: |
+      !cancelled() &&
+      !contains(needs.*.result, 'failure') &&
+      (github.event_name == 'push' || github.event.inputs.run_linux_packages == 'true')
+    needs: [setup, notes, build-linux]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -278,57 +297,86 @@ jobs:
         with:
           ref: ${{ needs.setup.outputs.tag }}
 
-      - name: Install cargo-zigbuild
-        if: matrix.package_type == 'deb' || matrix.package_type == 'rpm'
-        run: |
-          pip install cargo-zigbuild
-          echo "$HOME/.local/bin" >> $GITHUB_PATH
+      - name: Reuse Prebuilt Binary from build-linux
+        if: matrix.package_type != 'arch'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-bin-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release
 
-      - name: Setup Zig
-        if: (matrix.package_type == 'deb' || matrix.package_type == 'rpm') && matrix.target != 'x86_64-unknown-linux-gnu'
+      - name: Check Prebuilt Binary
+        id: prebuilt
+        if: matrix.package_type != 'arch'
+        run: |
+          BIN="target/${{ matrix.target }}/release/dcr"
+          if [ -f "$BIN" ]; then
+            chmod +x "$BIN"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install cargo-zigbuild (fallback build)
+        if: matrix.package_type != 'arch' && steps.prebuilt.outputs.found != 'true' && matrix.target != 'x86_64-unknown-linux-gnu'
+        uses: taiki-e/install-action@cargo-zigbuild
+
+      - name: Setup Zig (fallback build)
+        if: matrix.package_type != 'arch' && steps.prebuilt.outputs.found != 'true' && matrix.target != 'x86_64-unknown-linux-gnu'
         uses: mlugg/setup-zig@v1
         with:
           version: 0.13.0
 
-      - name: Setup Rust
-        if: matrix.package_type != 'arch'
+      - name: Setup Rust (metadata / fallback)
+        if: matrix.package_type != 'arch' && (matrix.package_type == 'deb' || matrix.package_type == 'rpm' || steps.prebuilt.outputs.found != 'true')
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ steps.prebuilt.outputs.found != 'true' && matrix.target || '' }}
+
+      - name: Rust Cache (fallback build)
+        if: matrix.package_type != 'arch' && steps.prebuilt.outputs.found != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+          cache-all-crates: true
+
+      - name: Build Binary (fallback)
+        if: matrix.package_type != 'arch' && steps.prebuilt.outputs.found != 'true'
+        run: |
+          if [ "${{ matrix.target }}" != "x86_64-unknown-linux-gnu" ]; then
+            cargo zigbuild --release --locked --features archive --target ${{ matrix.target }}
+          else
+            cargo build --release --locked --features archive --target ${{ matrix.target }}
+          fi
+
+      - name: Install cargo-deb
+        if: matrix.package_type == 'deb'
+        uses: taiki-e/install-action@cargo-deb
 
       # ── DEB Build ──
       - name: Build Debian Package
         if: matrix.package_type == 'deb'
         run: |
-          cargo install cargo-deb
-          if [ "${{ matrix.target }}" != "x86_64-unknown-linux-gnu" ]; then
-            cargo zigbuild --release --features archive --target ${{ matrix.target }}
-          else
-            cargo build --release --features archive --target ${{ matrix.target }}
-          fi
-          cargo deb --no-build --target ${{ matrix.target }}
+          cargo deb --no-build --no-strip --target ${{ matrix.target }}
           mkdir -p dist-packages && cp target/${{ matrix.target }}/debian/*.deb dist-packages/
+
+      - name: Install cargo-generate-rpm
+        if: matrix.package_type == 'rpm'
+        uses: taiki-e/install-action@cargo-generate-rpm
 
       # ── RPM Build ──
       - name: Build RPM Package
         if: matrix.package_type == 'rpm'
         run: |
-          cargo install cargo-generate-rpm
-          if [ "${{ matrix.target }}" != "x86_64-unknown-linux-gnu" ]; then
-            cargo zigbuild --release --features archive --target ${{ matrix.target }}
-          else
-            cargo build --release --features archive --target ${{ matrix.target }}
-          fi
           cargo generate-rpm --target ${{ matrix.target }}
           mkdir -p dist-packages && cp target/${{ matrix.target }}/generate-rpm/*.rpm dist-packages/
 
       # ── Snap Build ──
-      - name: Build Snap Package
+      - name: Prepare Snap Binary
         if: matrix.package_type == 'snap'
         run: |
-          cargo build --release --features archive
           mkdir -p packaging/snap/dist/bin
-          cp target/release/dcr packaging/snap/dist/bin/
+          cp target/${{ matrix.target }}/release/dcr packaging/snap/dist/bin/
           cp -r man packaging/snap/dist/man
 
       - name: Snapcraft Build Action
@@ -457,8 +505,13 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+          cache-all-crates: true
+
       - name: Build
-        run: cargo build --release --features archive --target ${{ matrix.target }}
+        run: cargo build --release --locked --features archive --target ${{ matrix.target }}
 
       - name: Prepare Artifact
         run: |
@@ -588,12 +641,17 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+          cache-all-crates: true
+
       # Link the MSVC CRT statically so dcr.exe runs on machines without the
       # Visual C++ Redistributable (vcruntime140.dll), e.g. clean corporate images.
       - name: Build
         env:
           RUSTFLAGS: ${{ contains(matrix.target, 'msvc') && '-C target-feature=+crt-static' || '' }}
-        run: cargo build --release --features archive --target ${{ matrix.target }}
+        run: cargo build --release --locked --features archive --target ${{ matrix.target }}
 
       - name: Prepare Artifact
         shell: pwsh

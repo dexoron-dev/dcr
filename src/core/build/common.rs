@@ -15,13 +15,36 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::sync::{Mutex, OnceLock, RwLock};
+use std::time::{Instant, SystemTime};
+
+/// Per-build shared stat cache to avoid calling `fs::metadata` on the same
+/// system/project header dozens of times across parallel `.d` depfile checks.
+#[derive(Default)]
+pub(crate) struct MtimeCache {
+    entries: RwLock<HashMap<PathBuf, Option<SystemTime>>>,
+}
+
+impl MtimeCache {
+    pub(crate) fn modified(&self, path: &Path) -> Option<SystemTime> {
+        if let Ok(guard) = self.entries.read()
+            && let Some(&cached) = guard.get(path)
+        {
+            return cached;
+        }
+        let mtime = fs::metadata(path).and_then(|m| m.modified()).ok();
+        if let Ok(mut guard) = self.entries.write() {
+            guard.insert(path.to_path_buf(), mtime);
+        }
+        mtime
+    }
+}
 
 /// Include libraries passed by absolute path in the link freshness check.
 pub(crate) fn needs_relink(
@@ -29,21 +52,31 @@ pub(crate) fn needs_relink(
     output: &str,
     ctx: &super::builder::BuildContext,
 ) -> bool {
-    ctx.force_relink
-        || needs_link(objects, output)
-        || needs_link(
-            &super::cache::collect_lib_files(ctx)
-                .into_iter()
-                .map(|p| p.to_string_lossy().into_owned())
-                .collect::<Vec<_>>(),
-            output,
-        )
+    if ctx.force_relink || needs_link(objects, output) {
+        return true;
+    }
+    let owned;
+    let libs: &[PathBuf] = match ctx.precollected_libs {
+        Some(slice) => slice,
+        None => {
+            owned = super::cache::collect_lib_files(ctx);
+            &owned
+        }
+    };
+    needs_link_paths(libs, output)
 }
 
 /// A changed public definition or include path invalidates existing objects.
 pub(crate) fn compile_stamp(cmd: &Command, object: &str) -> (PathBuf, String) {
     use sha2::{Digest, Sha256};
-    let hash = format!("{:x}", Sha256::digest(format!("{cmd:?}")));
+    let mut hasher = Sha256::new();
+    hasher.update(cmd.get_program().as_encoded_bytes());
+    hasher.update([0]);
+    for arg in cmd.get_args() {
+        hasher.update(arg.as_encoded_bytes());
+        hasher.update([0]);
+    }
+    let hash = crate::utils::fs::to_hex(&hasher.finalize());
     (Path::new(object).with_extension("cmdhash"), hash)
 }
 
@@ -193,15 +226,18 @@ fn collect_sources_rec(
 }
 
 /// Determines whether a path should be excluded from source collection.
-/// Returns false if the path is explicitly allowed by include_paths (even if it matches an exclude).
+/// More specific patterns win regardless of sign (so `exclude = ["src/luac.c"]`
+/// overrides `include = ["src"]`, while `include = ["src/legacy/allow/**"]`
+/// overrides `exclude = ["src/legacy/**"]`). Ties prefer `include`.
 pub fn is_excluded(path: &Path, exclude_dirs: &[PathBuf], include_paths: &[String]) -> bool {
-    if matches_patterns(path, include_paths, true) {
-        return false;
+    let pos_spec = best_pattern_specificity(path, include_paths, true);
+    let neg_spec = best_pattern_specificity(path, include_paths, false);
+    match (pos_spec, neg_spec) {
+        (Some(p), Some(n)) => n > p,
+        (Some(_), None) => false,
+        (None, Some(_)) => true,
+        (None, None) => exclude_dirs.iter().any(|dir| path_is_under(path, dir)),
     }
-    if matches_patterns(path, include_paths, false) {
-        return true;
-    }
-    exclude_dirs.iter().any(|dir| path_is_under(path, dir))
 }
 
 /// Checks if a path is under a given prefix, handling both absolute and relative paths
@@ -225,12 +261,15 @@ fn path_is_under(path: &Path, prefix: &Path) -> bool {
     }
 }
 
-/// Matches a path against include/exclude glob and path patterns.
-/// Positive patterns allow files; negative patterns (starting with !) exclude them.
-/// Returns true if the path matches any rule.
-fn matches_patterns(path: &Path, patterns: &[String], positive: bool) -> bool {
+/// Matches a path against include/exclude glob and path patterns and returns
+/// the highest specificity `(literal_components, is_non_glob, literal_len)` among matches.
+fn best_pattern_specificity(
+    path: &Path,
+    patterns: &[String],
+    positive: bool,
+) -> Option<(usize, bool, usize)> {
     if patterns.is_empty() {
-        return false;
+        return None;
     }
     let cwd = std::env::current_dir().ok();
     let abs_path = if path.is_absolute() {
@@ -251,6 +290,7 @@ fn matches_patterns(path: &Path, patterns: &[String], positive: bool) -> bool {
     } else {
         format!("./{rel}")
     };
+    let mut best: Option<(usize, bool, usize)> = None;
     for raw in patterns {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
@@ -264,6 +304,7 @@ fn matches_patterns(path: &Path, patterns: &[String], positive: bool) -> bool {
         if normalized.is_empty() {
             continue;
         }
+        let clean = normalized.trim_start_matches("./").trim_end_matches('/');
         if has_glob_magic(&normalized) {
             let pat = match glob::Pattern::new(&normalized) {
                 Ok(p) => p,
@@ -272,7 +313,18 @@ fn matches_patterns(path: &Path, patterns: &[String], positive: bool) -> bool {
             if pat.matches(&abs)
                 || (!rel.is_empty() && (pat.matches(&rel) || pat.matches(&rel_dot)))
             {
-                return true;
+                let literal_prefix: Vec<&str> = clean
+                    .split('/')
+                    .take_while(|seg| !seg.is_empty() && !has_glob_magic(seg))
+                    .collect();
+                let spec = (
+                    literal_prefix.len(),
+                    false,
+                    literal_prefix.iter().map(|s| s.len()).sum(),
+                );
+                if best.is_none_or(|b| spec > b) {
+                    best = Some(spec);
+                }
             }
             continue;
         }
@@ -286,10 +338,14 @@ fn matches_patterns(path: &Path, patterns: &[String], positive: bool) -> bool {
             candidate.to_path_buf()
         };
         if abs_path.starts_with(&full) {
-            return true;
+            let comps = clean.split('/').filter(|s| !s.is_empty()).count();
+            let spec = (comps, true, clean.len());
+            if best.is_none_or(|b| spec > b) {
+                best = Some(spec);
+            }
         }
     }
-    false
+    best
 }
 
 /// Returns true if the string contains any glob magic characters (*, ?, or [).
@@ -481,38 +537,88 @@ pub fn object_path(obj_dir: &Path, source: &str, obj_ext: &str) -> String {
 /// # Returns
 /// `true` if the object is missing, older than source/deps, or a dep is missing.
 pub fn needs_rebuild(source: &str, object: &str) -> bool {
-    let src_time = fs::metadata(source).and_then(|m| m.modified());
-    let obj_time = fs::metadata(object).and_then(|m| m.modified());
-    let o_time = match obj_time {
+    needs_rebuild_with_cache(source, object, None)
+}
+
+/// Same as [`needs_rebuild`], reusing `mtime_cache` across translation units.
+pub(crate) fn needs_rebuild_with_cache(
+    source: &str,
+    object: &str,
+    mtime_cache: Option<&MtimeCache>,
+) -> bool {
+    let get_mtime = |p: &Path| -> Option<SystemTime> {
+        match mtime_cache {
+            Some(cache) => cache.modified(p),
+            None => fs::metadata(p).and_then(|m| m.modified()).ok(),
+        }
+    };
+    let o_time = match fs::metadata(object).and_then(|m| m.modified()) {
         Ok(t) => t,
         Err(_) => return true,
     };
-    match src_time {
-        Ok(s) if s > o_time => return true,
-        Err(_) => return true,
+    match get_mtime(Path::new(source)) {
+        Some(s) if s > o_time => return true,
+        None => return true,
         _ => {}
     }
 
     let d_file = PathBuf::from(object).with_extension("d");
     if let Ok(content) = fs::read_to_string(&d_file) {
         let deps = parse_d_file(&content);
+        let obj_path = Path::new(object);
+        let src_path = Path::new(source);
         for dep in deps {
             let dep_path = Path::new(&dep);
-            if dep_path == Path::new(object) || dep_path == Path::new(source) {
+            if dep_path == obj_path || dep_path == src_path {
                 continue;
             }
-            if let Ok(dep_meta) = fs::metadata(dep_path) {
-                if let Ok(dep_time) = dep_meta.modified()
-                    && dep_time > o_time
-                {
-                    return true;
-                }
-            } else {
-                return true;
+            match get_mtime(dep_path) {
+                Some(dep_time) if dep_time > o_time => return true,
+                None => return true,
+                _ => {}
             }
         }
     }
     false
+}
+
+/// Extracts deduplicated external header paths (outside `project_root`, inside
+/// any directory in `external_roots`) from the `.d` depfiles corresponding to
+/// `sources`.
+pub(crate) fn collect_external_dep_headers(
+    obj_dir: &Path,
+    sources: &[String],
+    obj_ext: &str,
+    project_root: &Path,
+    external_roots: &[PathBuf],
+) -> Vec<PathBuf> {
+    use std::collections::BTreeSet;
+    if external_roots.is_empty() {
+        return Vec::new();
+    }
+    let mut found = BTreeSet::new();
+    for source in sources {
+        let obj = object_path(obj_dir, source, obj_ext);
+        let d_file = PathBuf::from(obj).with_extension("d");
+        let Ok(content) = fs::read_to_string(&d_file) else {
+            continue;
+        };
+        for dep in parse_d_file(&content) {
+            let p = Path::new(&dep);
+            let abs = if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                project_root.join(p)
+            };
+            if abs.starts_with(project_root) {
+                continue;
+            }
+            if external_roots.iter().any(|root| abs.starts_with(root)) {
+                found.insert(abs);
+            }
+        }
+    }
+    found.into_iter().collect()
 }
 
 /// Checks whether the output executable needs to be relinked.
@@ -538,6 +644,26 @@ pub fn needs_link(objects: &[String], output_path: &str) -> bool {
             Err(_) => return true,
         };
         let obj_time = match obj_meta.modified() {
+            Ok(t) => t,
+            Err(_) => return true,
+        };
+        if obj_time > out_time {
+            return true;
+        }
+    }
+    false
+}
+
+fn needs_link_paths(paths: &[PathBuf], output_path: &str) -> bool {
+    if paths.is_empty() {
+        return false;
+    }
+    let out_time = match fs::metadata(output_path).and_then(|m| m.modified()) {
+        Ok(t) => t,
+        Err(_) => return true,
+    };
+    for path in paths {
+        let obj_time = match fs::metadata(path).and_then(|m| m.modified()) {
             Ok(t) => t,
             Err(_) => return true,
         };
@@ -967,6 +1093,30 @@ mod tests {
         let sources = result.expect("should find sources");
         assert_eq!(sources.len(), 1);
         assert!(sources[0].ends_with("main.c"));
+    }
+
+    #[test]
+    fn specific_exclude_overrides_broader_include_dir() {
+        let dir = temp_dir("specific_exclude");
+        let src = dir.join("upstream/src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("lua.c"), "").unwrap();
+        fs::write(src.join("luac.c"), "").unwrap();
+
+        let exclude = vec![dir.join("upstream/src/luac.c")];
+        let include = vec![
+            "!upstream/src/luac.c".to_string(),
+            "upstream/src".to_string(),
+        ];
+        let _guard = cwd_lock();
+        let prev = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&dir).unwrap();
+        let result = collect_sources(&[PathBuf::from("upstream/src")], &["c"], &exclude, &include);
+        std::env::set_current_dir(prev).unwrap();
+
+        let sources = result.expect("should find sources");
+        assert_eq!(sources.len(), 1);
+        assert!(sources[0].ends_with("lua.c"));
     }
 
     #[test]

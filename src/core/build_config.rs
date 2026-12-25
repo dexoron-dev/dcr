@@ -85,12 +85,14 @@ impl From<toml::ser::Error> for ConfigError {
 /// Core configuration structure that manages TOML parsing, typed views, and validation for DCR projects.
 pub struct Config {
     path: PathBuf,
+    raw_text: String,
     data: Value,
     typed: DcrConfig,
-    /// Editable document mirror of `data`, used for serialization. It preserves
-    /// comments, formatting, and any keys not modeled by the typed/raw views, so
-    /// `save()` never drops unknown sections (e.g. `[run]`, `[[build.post_steps]]`).
-    doc: DocumentMut,
+    /// Editable document mirror of `data`, parsed lazily on mutation/save. It
+    /// preserves comments, formatting, and any keys not modeled by the typed/raw
+    /// views, so `save()` never drops unknown sections (e.g. `[run]`,
+    /// `[[build.post_steps]]`).
+    doc: Option<DocumentMut>,
 }
 
 #[allow(dead_code)]
@@ -196,6 +198,12 @@ pub struct BuildConfig {
     pub qt: Option<bool>,
     #[serde(default)]
     pub pkg_config_static: Option<bool>,
+    #[serde(default)]
+    pub pipe: Option<bool>,
+    #[serde(default)]
+    pub use_linker: Option<String>,
+    #[serde(default)]
+    pub jobs: Option<usize>,
 }
 
 /// Language configuration can be a single string or array of strings (e.g. for multi-language builds).
@@ -256,18 +264,21 @@ impl Config {
     /// Creates a new Config instance with an explicit package name for the default template when creating a new file.
     pub fn create(path: &str, package_name: Option<&str>) -> Result<Self, ConfigError> {
         let path = PathBuf::from(path);
-        let (data, doc) = if path.exists() {
-            load_parts(&path)?
+        let (raw_text, data, doc) = if path.exists() {
+            let (raw_text, data) = load_readonly(&path)?;
+            (raw_text, data, None)
         } else {
             let content = default_toml_text(package_name)?;
             let doc: DocumentMut = content.parse().map_err(ConfigError::TomlEdit)?;
-            fs::write(&path, doc.to_string())?;
+            let serialized = doc.to_string();
+            fs::write(&path, &serialized)?;
             let data: Value = toml::from_str(&content)?;
-            (data, doc)
+            (serialized, data, Some(doc))
         };
         let typed = parse_typed_config(&data)?;
         let cfg = Self {
             path,
+            raw_text,
             data,
             typed,
             doc,
@@ -283,17 +294,23 @@ impl Config {
         if !path.exists() {
             return Err(ConfigError::Invalid("dcr.toml not found".into()));
         }
-        let (data, doc) = load_parts(&path)?;
+        let (raw_text, data) = load_readonly(&path)?;
         let typed = parse_typed_config(&data)?;
         let cfg = Self {
             path,
+            raw_text,
             data,
             typed,
-            doc,
+            doc: None,
         };
         cfg.validate()?;
         cfg.warn_dcr_version_mismatch();
         Ok(cfg)
+    }
+
+    /// Returns the raw TOML source read from disk (or generated on create).
+    pub fn raw_text(&self) -> &str {
+        &self.raw_text
     }
 
     #[allow(dead_code)]
@@ -564,6 +581,14 @@ impl Config {
         if let Some(out_dir) = &build.out_dir {
             validate_non_empty_string(out_dir, "build.out_dir")?;
         }
+        if let Some(use_linker) = &build.use_linker {
+            validate_use_linker(use_linker, "build.use_linker")?;
+        }
+        if let Some(jobs) = build.jobs
+            && jobs == 0
+        {
+            return Err(ConfigError::Invalid("build.jobs must be >= 1".into()));
+        }
         for profile in ["release", "debug"] {
             if let Some(section) = self
                 .data
@@ -582,8 +607,20 @@ impl Config {
     }
 
     pub fn save(&self) -> Result<(), ConfigError> {
-        fs::write(&self.path, self.doc.to_string())?;
+        if let Some(doc) = &self.doc {
+            fs::write(&self.path, doc.to_string())?;
+        } else {
+            fs::write(&self.path, &self.raw_text)?;
+        }
         Ok(())
+    }
+
+    fn ensure_doc(&mut self) -> Result<&mut DocumentMut, ConfigError> {
+        if self.doc.is_none() {
+            let parsed: DocumentMut = self.raw_text.parse().map_err(ConfigError::TomlEdit)?;
+            self.doc = Some(parsed);
+        }
+        Ok(self.doc.as_mut().expect("doc initialized"))
     }
 
     fn set(&mut self, key: &str, value: Value) -> Result<(), ConfigError> {
@@ -591,7 +628,10 @@ impl Config {
         let previous_data = self.data.clone();
         let previous_doc = self.doc.clone();
 
-        if let Err(err) = set_doc_path(&mut self.doc, &parts, &value) {
+        if let Err(err) = self
+            .ensure_doc()
+            .and_then(|doc| set_doc_path(doc, &parts, &value))
+        {
             self.doc = previous_doc;
             return Err(err);
         }
@@ -613,6 +653,9 @@ impl Config {
             self.doc = previous_doc;
             self.typed = parse_typed_config(&self.data)?;
             return Err(err);
+        }
+        if let Some(doc) = &self.doc {
+            self.raw_text = doc.to_string();
         }
         self.save()?;
         Ok(())
@@ -687,6 +730,16 @@ fn validate_non_empty_string(value: &str, key: &str) -> Result<(), ConfigError> 
     Ok(())
 }
 
+fn validate_use_linker(value: &str, key: &str) -> Result<(), ConfigError> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+        return Err(ConfigError::Invalid(format!(
+            "{key} must be a non-empty linker name without whitespace (e.g. \"auto\", \"lld\", \"mold\", \"gold\", \"bfd\")"
+        )));
+    }
+    Ok(())
+}
+
 impl Config {
     fn validate_language(&self, value: &Value) -> Result<(), ConfigError> {
         if let Some(s) = value.as_str() {
@@ -740,13 +793,27 @@ impl Config {
                 )));
             }
         }
-        for key in ["src_disable", "pkg_config_static"] {
+        for key in ["src_disable", "pkg_config_static", "pipe"] {
             if let Some(value) = table.get(key)
                 && !value.is_bool()
             {
                 return Err(ConfigError::Invalid(format!(
                     "build.{profile}.{key} must be boolean"
                 )));
+            }
+        }
+        if let Some(value) = table.get("use_linker") {
+            let s = value.as_str().unwrap_or("");
+            validate_use_linker(s, &format!("build.{profile}.use_linker"))?;
+        }
+        if let Some(value) = table.get("jobs") {
+            match value.as_integer() {
+                Some(n) if n >= 1 => {}
+                _ => {
+                    return Err(ConfigError::Invalid(format!(
+                        "build.{profile}.jobs must be a positive integer"
+                    )));
+                }
             }
         }
         for key in [
@@ -834,11 +901,10 @@ impl Config {
     }
 }
 
-fn load_parts(path: &Path) -> Result<(Value, DocumentMut), ConfigError> {
+fn load_readonly(path: &Path) -> Result<(String, Value), ConfigError> {
     let content = fs::read_to_string(path)?;
     let data: Value = toml::from_str(&content)?;
-    let doc: DocumentMut = content.parse().map_err(ConfigError::TomlEdit)?;
-    Ok((data, doc))
+    Ok((content, data))
 }
 
 fn default_toml_text(package_name: Option<&str>) -> Result<String, ConfigError> {
@@ -1355,5 +1421,31 @@ mod tests {
         let path = write_toml_file(&dir, minimal_valid_toml());
         let config = Config::open(&path.to_string_lossy()).unwrap();
         assert!(config.check(), "valid config should return true");
+    }
+
+    #[test]
+    fn validates_perf_build_flags() {
+        let dir = temp_dir("perf_flags");
+        let path = write_toml_file(
+            &dir,
+            "[package]\nname = \"perf\"\nversion = \"0.1.0\"\n\n[build]\nlanguage = \"c\"\nstandard = \"c11\"\ncompiler = \"clang\"\nkind = \"bin\"\npipe = true\nuse_linker = \"auto\"\njobs = 4\n\n[build.release]\npipe = true\nuse_linker = \"lld\"\njobs = 8\n\n[dependencies]\n",
+        );
+        let config = Config::open(&path.to_string_lossy()).unwrap();
+        let build = config.build_config().unwrap();
+        assert_eq!(build.pipe, Some(true));
+        assert_eq!(build.use_linker.as_deref(), Some("auto"));
+        assert_eq!(build.jobs, Some(4));
+
+        let bad_jobs = write_toml_file(
+            &dir,
+            "[package]\nname = \"perf\"\nversion = \"0.1.0\"\n\n[build]\nlanguage = \"c\"\ncompiler = \"clang\"\njobs = 0\n",
+        );
+        assert!(Config::open(&bad_jobs.to_string_lossy()).is_err());
+
+        let bad_linker = write_toml_file(
+            &dir,
+            "[package]\nname = \"perf\"\nversion = \"0.1.0\"\n\n[build]\nlanguage = \"c\"\ncompiler = \"clang\"\nuse_linker = \"bad linker\"\n",
+        );
+        assert!(Config::open(&bad_linker.to_string_lossy()).is_err());
     }
 }

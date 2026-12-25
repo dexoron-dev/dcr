@@ -29,6 +29,7 @@ pub mod report;
 pub mod resolve;
 pub mod steps;
 
-pub use engine::run_build;
+#[allow(unused_imports)]
+pub use engine::{run_build, run_build_with_config};
 pub use report::{BuildEvent, BuildReporter, BuildRequest};
 pub use resolve::get_build_string_with_profile;

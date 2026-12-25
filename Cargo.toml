@@ -79,15 +79,19 @@ fatfs = { version = "0.3", optional = true }
 
 # Logging
 log = "0.4.34"
-env_logger = "0.11.11"
 owo-colors = { version = "4", features = ["supports-colors"] }
 
 [profile.release]
-opt-level = "z"
+opt-level = 3
 lto = "thin"
-codegen-units = 1
+codegen-units = 4
 panic = "abort"
 strip = true
+
+[profile.release-small]
+inherits = "release"
+opt-level = "z"
+codegen-units = 1
 
 [profile.fast]
 inherits = "release"

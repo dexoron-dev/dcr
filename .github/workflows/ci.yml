@@ -24,7 +24,6 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -Dwarnings
   CARGO_INCREMENTAL: "0"
-  SCCACHE_GHA_ENABLED: "true"
 
 jobs:
   checks:
@@ -37,9 +36,6 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-
-      - name: sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -71,9 +67,6 @@ jobs:
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
-
-      - name: sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -127,10 +120,6 @@ jobs:
       - name: Integration tests (archive feature)
         if: runner.os != 'Windows'
         run: cargo test --tests --features archive -- --nocapture
-
-      - name: sccache stats
-        if: always()
-        run: sccache --show-stats || true
 
   windows-cmake:
     name: CMake Windows ${{ matrix.abi }} (x64)
@@ -186,9 +175,6 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
-
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: dcr-ci
@@ -204,7 +190,3 @@ jobs:
 
       - name: Flat-bin + unit suite with archive
         run: cargo test --features archive --test cli_build --test cli_workspace --test cli_errors -- --nocapture
-
-      - name: sccache stats
-        if: always()
-        run: sccache --show-stats || true

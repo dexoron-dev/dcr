@@ -22,30 +22,36 @@ use std::path::{Path, PathBuf};
 
 /// Computes a build fingerprint by hashing context fields and file metadata (SHA-256).
 ///
-/// Includes `dcr.toml` (required) and `dcr.lock` when present, plus path/size/mtime
-/// for each source, header, and library file.
+/// Includes `dcr.toml` content and `dcr.lock` when present, plus path/size/mtime
+/// for each source, header, external tracked header, and library file.
 ///
 /// # Parameters
 /// - `ctx`: Build context (profile, tools, flags, dirs, …).
-/// - `sources` / `headers` / `lib_files`: Inputs whose metadata enters the hash.
+/// - `toml_text`: Raw contents of `dcr.toml`.
+/// - `lock_path`: Path to `dcr.lock` for this project.
+/// - `sources` / `headers` / `external_headers` / `lib_files`: Inputs whose metadata enters the hash.
 ///
 /// # Returns
-/// Hex-encoded fingerprint, or an error if `dcr.toml` or a listed file cannot be read.
+/// Hex-encoded fingerprint, or an error if a listed project source/header cannot be read.
 pub(crate) fn compute_build_fingerprint(
     ctx: &BuildContext,
+    toml_text: &str,
+    lock_path: &Path,
     sources: &[String],
     headers: &Headers,
+    external_headers: &[PathBuf],
     lib_files: &[PathBuf],
 ) -> Result<String, String> {
     let mut hasher = Sha256::new();
-    // Invalidate outputs cached before link inputs participated in relinking.
-    hasher.update(b"dcr-build-v2\0");
+    // Invalidate outputs cached before link inputs and pipe/ext-headers participated.
+    hasher.update(b"dcr-build-v3\0");
     hasher.update(ctx.profile.as_bytes());
     hasher.update(ctx.project_name.as_bytes());
     hasher.update(ctx.compiler.as_bytes());
     hasher.update(ctx.language.as_bytes());
     hasher.update(ctx.standard.as_bytes());
     hasher.update(ctx.kind.as_bytes());
+    hasher.update([u8::from(ctx.pipe)]);
     if let Some(v) = ctx.target_dir {
         hasher.update(v.as_bytes());
     }
@@ -74,13 +80,11 @@ pub(crate) fn compute_build_fingerprint(
         hasher.update(value.as_bytes());
     }
     // Include project metadata from dcr.toml in the fingerprint
-    let toml =
-        fs::read_to_string("dcr.toml").map_err(|err| format!("Failed to read dcr.toml: {err}"))?;
-    hasher.update(toml.as_bytes());
-    if let Ok(lock) = fs::read_to_string("dcr.lock") {
+    hasher.update(toml_text.as_bytes());
+    if let Ok(lock) = fs::read_to_string(lock_path) {
         hasher.update(lock.as_bytes());
     }
-    // Include source, header, and library files in the fingerprint
+    // Include source, header, external tracked header, and library files in the fingerprint
     for source in sources {
         let path = Path::new(source);
         update_hasher_with_file(&mut hasher, path)?;
@@ -89,10 +93,66 @@ pub(crate) fn compute_build_fingerprint(
         hasher.update(relative.as_os_str().as_encoded_bytes());
         update_hasher_with_file(&mut hasher, header)?;
     }
+    for ext_header in external_headers {
+        hasher.update(b"ext\0");
+        if update_hasher_with_file(&mut hasher, ext_header).is_err() {
+            hasher.update(ext_header.as_os_str().as_encoded_bytes());
+            hasher.update(b"\0missing\0");
+        }
+    }
     for lib in lib_files {
         update_hasher_with_file(&mut hasher, lib)?;
     }
     Ok(to_hex(&hasher.finalize()))
+}
+
+/// Reads the persisted list of external headers tracked for incremental skipping.
+/// Returns `None` if no tracking file exists yet.
+pub(crate) fn read_external_headers(
+    profile: &str,
+    target_dir: Option<&str>,
+    project_name: &str,
+) -> Option<Vec<PathBuf>> {
+    let path = external_headers_path(profile, target_dir, project_name);
+    let content = fs::read_to_string(path).ok()?;
+    let mut out = Vec::new();
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if !trimmed.is_empty() {
+            out.push(PathBuf::from(trimmed));
+        }
+    }
+    Some(out)
+}
+
+/// Persists the list of external headers discovered from compiler `.d` files.
+pub(crate) fn write_external_headers(
+    profile: &str,
+    target_dir: Option<&str>,
+    project_name: &str,
+    headers: &[PathBuf],
+) -> Result<(), String> {
+    let path = external_headers_path(profile, target_dir, project_name);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|err| format!("Failed to create cache dir: {err}"))?;
+    }
+    let mut content = String::new();
+    for h in headers {
+        content.push_str(&h.to_string_lossy());
+        content.push('\n');
+    }
+    if fs::read_to_string(&path).ok().as_deref() == Some(content.as_str()) {
+        return Ok(());
+    }
+    fs::write(path, content).map_err(|err| format!("Failed to write ext-headers cache: {err}"))
+}
+
+fn external_headers_path(profile: &str, target_dir: Option<&str>, project_name: &str) -> PathBuf {
+    let file = format!(".dcr-ext-headers-{project_name}");
+    match target_dir {
+        Some(dir) => Path::new(dir).join(file),
+        None => Path::new("./target").join(profile).join(file),
+    }
 }
 
 /// Whether the build can be skipped: main artifact exists and cache hash matches.
@@ -108,14 +168,14 @@ pub(crate) fn should_skip_build(ctx: &BuildContext, fingerprint: &str) -> bool {
     if !Path::new(&output).is_file() {
         return false;
     }
-    let cache_path = build_cache_path(ctx.profile, ctx.target_dir);
+    let cache_path = build_cache_path(ctx.profile, ctx.target_dir, ctx.project_name);
     let cached = fs::read_to_string(cache_path).unwrap_or_default();
     cached.trim() == fingerprint
 }
 
 /// Persists the build fingerprint to the cache file on disk.
 pub(crate) fn write_build_fingerprint(ctx: &BuildContext, fingerprint: &str) -> Result<(), String> {
-    let cache_path = build_cache_path(ctx.profile, ctx.target_dir);
+    let cache_path = build_cache_path(ctx.profile, ctx.target_dir, ctx.project_name);
     if let Some(parent) = cache_path.parent() {
         fs::create_dir_all(parent).map_err(|err| format!("Failed to create cache dir: {err}"))?;
     }
@@ -123,11 +183,13 @@ pub(crate) fn write_build_fingerprint(ctx: &BuildContext, fingerprint: &str) -> 
         .map_err(|err| format!("Failed to write cache: {err}"))
 }
 
-/// Returns the path to the build cache hash file based on profile and target directory.
-fn build_cache_path(profile: &str, target_dir: Option<&str>) -> PathBuf {
+/// Returns the path to the build cache hash file based on profile, target directory, and package name.
+/// Including `project_name` prevents workspace members sharing a `target/` directory from overwriting each other's fingerprint.
+fn build_cache_path(profile: &str, target_dir: Option<&str>, project_name: &str) -> PathBuf {
+    let file = format!(".dcr-build-{project_name}.hash");
     match target_dir {
-        Some(dir) => Path::new(dir).join(".dcr-build.hash"),
-        None => Path::new("./target").join(profile).join(".dcr-build.hash"),
+        Some(dir) => Path::new(dir).join(file),
+        None => Path::new("./target").join(profile).join(file),
     }
 }
 

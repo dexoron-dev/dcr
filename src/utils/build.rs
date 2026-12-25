@@ -616,23 +616,81 @@ pub fn resolve_pkg_config(
     base_ldflags: &[String],
     options: PkgConfigOptions,
 ) -> Result<PkgConfigResolution, String> {
-    let mut cflags = base_cflags.to_vec();
-    let mut ldflags = base_ldflags.to_vec();
-    let mut versions = Vec::with_capacity(pkgs.len());
+    resolve_pkg_config_cached(None, pkgs, base_cflags, base_ldflags, options, true)
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PkgCacheEntry {
+    key: String,
+    cflags: Vec<String>,
+    ldflags: Vec<String>,
+    versions: Vec<String>,
+    pc_files: Vec<(String, u64, u128)>,
+    dir_mtimes: Vec<(String, u128)>,
+}
+
+/// Resolves pkg-config flags, reusing a validated on-disk cache under `cache_dir`
+/// when the default `pkg-config` binary is used and `.pc` files/env vars match.
+pub fn resolve_pkg_config_cached(
+    cache_dir: Option<&Path>,
+    pkgs: &[String],
+    base_cflags: &[String],
+    base_ldflags: &[String],
+    options: PkgConfigOptions,
+    bypass_cache: bool,
+) -> Result<PkgConfigResolution, String> {
     let executable = pkg_config_executable();
+    if pkgs.is_empty() {
+        return Ok(PkgConfigResolution {
+            cflags: base_cflags.to_vec(),
+            ldflags: base_ldflags.to_vec(),
+            executable,
+            versions: Vec::new(),
+        });
+    }
+
+    let can_cache = !bypass_cache && cache_dir.is_some() && executable == "pkg-config";
+    let cache_key = can_cache.then(|| pkg_config_cache_key(pkgs, options));
+    let cache_path = cache_dir.map(|d| d.join(".dcr-pkg-config-cache.json"));
+
+    if can_cache
+        && let (Some(path), Some(key)) = (&cache_path, &cache_key)
+        && let Some(entry) = read_valid_pkg_cache(path, key)
+    {
+        let mut cflags = base_cflags.to_vec();
+        let mut ldflags = base_ldflags.to_vec();
+        cflags.extend(entry.cflags);
+        ldflags.extend(entry.ldflags);
+        return Ok(PkgConfigResolution {
+            cflags,
+            ldflags,
+            executable,
+            versions: entry.versions,
+        });
+    }
+
+    let mut pkg_cflags = Vec::new();
+    let mut pkg_ldflags = Vec::new();
+    let mut versions = Vec::with_capacity(pkgs.len());
+    let mut pc_files = Vec::new();
+    let mut watched_dirs = std::collections::BTreeSet::new();
+    let mut cacheable = can_cache;
+
     for pkg in pkgs {
         // Independent reads. Keep custom PKG_CONFIG wrappers sequential and
         // preserve the order of diagnostics and flags across packages.
         let query = |arg: &str| run_pkg_config_with_options(pkg, arg, options);
-        let (c_out, l_out, version) = if executable == "pkg-config" {
+        let (c_out, l_out, version, pc_dir) = if executable == "pkg-config" {
             std::thread::scope(|scope| {
                 let c = scope.spawn(|| query("--cflags"));
                 let l = scope.spawn(|| query("--libs"));
+                let pc = can_cache.then(|| scope.spawn(|| query("--variable=pcfiledir")));
                 let version = query("--modversion");
                 (
                     c.join().expect("pkg-config cflags worker"),
                     l.join().expect("pkg-config libs worker"),
                     version,
+                    pc.and_then(|h| h.join().ok()).and_then(Result::ok),
                 )
             })
         } else {
@@ -640,18 +698,155 @@ pub fn resolve_pkg_config(
                 Ok(query("--cflags")?),
                 Ok(query("--libs")?),
                 query("--modversion"),
+                None,
             )
         };
-        cflags.extend(split_flags(&c_out?));
-        ldflags.extend(split_flags(&l_out?));
+        pkg_cflags.extend(split_flags(&c_out?));
+        pkg_ldflags.extend(split_flags(&l_out?));
         versions.push(version?.trim().to_owned());
+
+        if cacheable {
+            if let Some(dir_str) = pc_dir
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+            {
+                let pkg_name = pkg.split_whitespace().next().unwrap_or(pkg);
+                let pc_path = Path::new(&dir_str).join(format!("{pkg_name}.pc"));
+                if let Some((len, mtime)) = file_len_and_mtime(&pc_path) {
+                    pc_files.push((pc_path.to_string_lossy().into_owned(), len, mtime));
+                    watched_dirs.insert(PathBuf::from(dir_str));
+                } else {
+                    cacheable = false;
+                }
+            } else {
+                cacheable = false;
+            }
+        }
     }
+
+    if cacheable && let (Some(path), Some(key)) = (&cache_path, cache_key) {
+        for var in ["PKG_CONFIG_PATH", "PKG_CONFIG_LIBDIR"] {
+            if let Some(raw) = std::env::var_os(var) {
+                for dir in std::env::split_paths(&raw) {
+                    if dir.is_dir() {
+                        watched_dirs.insert(dir);
+                    }
+                }
+            }
+        }
+        let dir_mtimes: Vec<(String, u128)> = watched_dirs
+            .into_iter()
+            .filter_map(|d| {
+                let mtime = file_mtime_nanos(&d)?;
+                Some((d.to_string_lossy().into_owned(), mtime))
+            })
+            .collect();
+        let entry = PkgCacheEntry {
+            key,
+            cflags: pkg_cflags.clone(),
+            ldflags: pkg_ldflags.clone(),
+            versions: versions.clone(),
+            pc_files,
+            dir_mtimes,
+        };
+        write_pkg_cache(path, entry);
+    }
+
+    let mut cflags = base_cflags.to_vec();
+    let mut ldflags = base_ldflags.to_vec();
+    cflags.extend(pkg_cflags);
+    ldflags.extend(pkg_ldflags);
     Ok(PkgConfigResolution {
         cflags,
         ldflags,
         executable,
         versions,
     })
+}
+
+fn pkg_config_cache_key(pkgs: &[String], options: PkgConfigOptions) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(b"dcr-pkg-v1\0");
+    hasher.update([u8::from(options.static_linking)]);
+    for pkg in pkgs {
+        hasher.update(pkg.as_bytes());
+        hasher.update([0]);
+    }
+    for var in [
+        "PKG_CONFIG_PATH",
+        "PKG_CONFIG_LIBDIR",
+        "PKG_CONFIG_SYSROOT_DIR",
+        "PKG_CONFIG_TOP_BUILD_DIR",
+        "PKG_CONFIG_ALLOW_SYSTEM_CFLAGS",
+        "PKG_CONFIG_ALLOW_SYSTEM_LIBS",
+    ] {
+        hasher.update(var.as_bytes());
+        hasher.update(*b"=");
+        if let Some(val) = std::env::var_os(var) {
+            hasher.update(val.as_encoded_bytes());
+        }
+        hasher.update([0]);
+    }
+    crate::utils::fs::to_hex(&hasher.finalize())
+}
+
+fn file_mtime_nanos(path: &Path) -> Option<u128> {
+    std::fs::metadata(path)
+        .ok()?
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_nanos())
+}
+
+fn file_len_and_mtime(path: &Path) -> Option<(u64, u128)> {
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some((meta.len(), mtime))
+}
+
+fn read_valid_pkg_cache(path: &Path, key: &str) -> Option<PkgCacheEntry> {
+    let bytes = std::fs::read(path).ok()?;
+    let entries: Vec<PkgCacheEntry> = serde_json::from_slice(&bytes).ok()?;
+    let entry = entries.into_iter().find(|e| e.key == key)?;
+    if entry.pc_files.is_empty() {
+        return None;
+    }
+    for (pc_path, expected_len, expected_mtime) in &entry.pc_files {
+        let (len, mtime) = file_len_and_mtime(Path::new(pc_path))?;
+        if len != *expected_len || mtime != *expected_mtime {
+            return None;
+        }
+    }
+    for (dir_path, expected_mtime) in &entry.dir_mtimes {
+        let mtime = file_mtime_nanos(Path::new(dir_path))?;
+        if mtime != *expected_mtime {
+            return None;
+        }
+    }
+    Some(entry)
+}
+
+fn write_pkg_cache(path: &Path, entry: PkgCacheEntry) {
+    let mut entries: Vec<PkgCacheEntry> = std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    entries.retain(|e| e.key != entry.key);
+    entries.push(entry);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(bytes) = serde_json::to_vec(&entries) {
+        let _ = std::fs::write(path, bytes);
+    }
 }
 
 /// Runs pkg-config command and returns output.

@@ -42,6 +42,7 @@ pub struct BuildContext<'a> {
     pub package_type: Option<&'a str>,
     pub freestanding: bool,
     pub panic_abort: bool,
+    pub pipe: bool,
     pub codegen_units: usize,
     pub source_roots: &'a [std::path::PathBuf],
     pub exclude_dirs: &'a [std::path::PathBuf],
@@ -57,6 +58,10 @@ pub struct BuildContext<'a> {
     pub output_extension: Option<&'a str>,
     pub verbose: bool,
     pub qt: bool,
+    /// Optional pre-collected source list to avoid walking `source_roots` twice.
+    pub precollected_sources: Option<&'a [String]>,
+    /// Optional pre-collected library files to avoid scanning `lib_dirs` twice.
+    pub precollected_libs: Option<&'a [std::path::PathBuf]>,
 }
 
 /// Trait defining the build interface for different compilers and languages.

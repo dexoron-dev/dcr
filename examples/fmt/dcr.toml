@@ -1,0 +1,24 @@
+[package]
+name = "dcr-fmt"
+version = "11.1.4"
+dcr-version = "0.10.0"
+
+[build]
+language = "c++"
+cxx_standard = "c++17"
+compiler = "clang++"
+kind = "bin"
+cflags = ["-O2", "-DNDEBUG"]
+
+[dependencies.fmt]
+git = "https://github.com/fmtlib/fmt.git"
+tag = "11.1.4"
+provider = "cmake"
+target = "fmt::fmt"
+
+[dependencies.fmt.cmake]
+generator = "Ninja"
+
+[dependencies.fmt.cmake.options]
+FMT_TEST = false
+FMT_DOC = false

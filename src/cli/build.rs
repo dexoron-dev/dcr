@@ -23,7 +23,7 @@ use crate::cli::r#gen::{ProjectInfo, write_dcr_metadata};
 use crate::core::build::builder::artifact::{absolute_artifact_path, resolve_artifact_path};
 use crate::core::build::common;
 use crate::core::build::resolve::get_string_with_profile_and_target;
-use crate::core::build::{BuildEvent, BuildReporter, BuildRequest, run_build};
+use crate::core::build::{BuildEvent, BuildReporter, BuildRequest, run_build_with_config};
 use crate::core::build_config::Config;
 use crate::utils::build::{
     default_target_triple, get_config_opt, get_config_str, get_language_with_profile_or_default,
@@ -211,16 +211,20 @@ pub fn build(args: &[String]) -> i32 {
         Err(code) => return code,
     };
 
+    let config_path = root.join("dcr.toml");
+    let config = match Config::open(config_path.to_str().unwrap()) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            error!("{err}");
+            return 1;
+        }
+    };
+
     // Prefer CLI --target; otherwise fall back to profile target from dcr.toml.
-    if flags.target.is_none() {
-        let config_path = root.join("dcr.toml");
-        if let Ok(config) = Config::open(config_path.to_str().unwrap())
-            && !config.is_workspace_only()
-        {
-            let bt = get_build_string_with_profile(&config, "target", &flags.profile);
-            if !bt.is_empty() {
-                flags.target = Some(bt);
-            }
+    if flags.target.is_none() && !config.is_workspace_only() {
+        let bt = get_build_string_with_profile(&config, "target", &flags.profile);
+        if !bt.is_empty() {
+            flags.target = Some(bt);
         }
     }
     if flags.clean {
@@ -240,12 +244,21 @@ pub fn build(args: &[String]) -> i32 {
         cancel,
     };
     let mut reporter = CliReporter;
-    match run_build(&root, &req, &mut reporter) {
+    match run_build_with_config(&root, &config, &req, &mut reporter) {
         Ok(_) => {
             // Persist IDE/metadata and optionally echo the main artifact path.
-            if let Some(info) =
-                resolve_post_build_info(&root, &flags.profile, flags.target.as_deref())
-            {
+            let post_info = (!config.is_workspace_only())
+                .then(|| {
+                    project_build_info(
+                        &root,
+                        &config,
+                        &flags.profile,
+                        flags.target.as_deref(),
+                        None,
+                    )
+                })
+                .flatten();
+            if let Some(info) = post_info {
                 let _ = write_dcr_metadata(&root, &info);
                 if flags.print_artifact_path
                     && let Some(ref path) = info.artifact_path
@@ -258,7 +271,7 @@ pub fn build(args: &[String]) -> i32 {
                 }
             } else if flags.print_artifact_path
                 && let Some(path) =
-                    fallback_artifact_path(&root, &flags.profile, flags.target.as_deref())
+                    fallback_artifact_path(&root, &config, &flags.profile, flags.target.as_deref())
             {
                 if crate::utils::output::mode() == crate::utils::output::Mode::Json {
                     crate::utils::output::write_stdout_raw(&format!("{path}\n"));
@@ -274,31 +287,6 @@ pub fn build(args: &[String]) -> i32 {
             1
         }
     }
-}
-
-/// Collects project and artifact metadata after a successful build.
-///
-/// Reads `dcr.toml`, resolves language/compiler/kind/target/output settings for
-/// the given profile, and computes absolute artifact and target directory paths.
-///
-/// # Parameters
-/// - `root`: Project root with `dcr.toml`.
-/// - `profile`: Build profile used for the just-finished build.
-/// - `cli_target`: Optional target from the CLI (overrides config when set).
-///
-/// # Returns
-/// `Some(ProjectInfo)` for a normal package; `None` for workspace-only roots
-/// or when required config/paths cannot be resolved.
-fn resolve_post_build_info(
-    root: &Path,
-    profile: &str,
-    cli_target: Option<&str>,
-) -> Option<ProjectInfo> {
-    let config = Config::open(root.join("dcr.toml").to_str()?).ok()?;
-    if config.is_workspace_only() {
-        return None;
-    }
-    project_build_info(root, &config, profile, cli_target, None)
 }
 
 /// Resolve the same artifact for build metadata and installation.
@@ -427,29 +415,33 @@ pub(super) fn project_build_info(
 ///
 /// Reads kind, target, `filename`, and `extension` from config so the fallback
 /// agrees with the builder for custom artifact names.
-fn fallback_artifact_path(root: &Path, profile: &str, target: Option<&str>) -> Option<String> {
-    let config = Config::open(root.join("dcr.toml").to_str()?).ok()?;
-    let name = get_config_str(&config, "package.name");
+fn fallback_artifact_path(
+    root: &Path,
+    config: &Config,
+    profile: &str,
+    target: Option<&str>,
+) -> Option<String> {
+    let name = get_config_str(config, "package.name");
     if name.is_empty() {
         return None;
     }
     let build_target = target
         .map(str::to_string)
         .filter(|t| !t.trim().is_empty())
-        .unwrap_or_else(|| get_string_with_profile(&config, "target", profile));
+        .unwrap_or_else(|| get_string_with_profile(config, "target", profile));
     let lookup_target = if build_target.trim().is_empty() {
         default_target_triple()
     } else {
         build_target.clone()
     };
     let kind_raw =
-        get_string_with_profile_and_target(&config, "kind", profile, Some(&lookup_target));
+        get_string_with_profile_and_target(config, "kind", profile, Some(&lookup_target));
     let kind = normalize_kind(&kind_raw);
     let filename =
-        get_string_with_profile_and_target(&config, "filename", profile, Some(&lookup_target));
+        get_string_with_profile_and_target(config, "filename", profile, Some(&lookup_target));
     let extension =
-        get_string_with_profile_and_target(&config, "extension", profile, Some(&lookup_target));
-    let out_dir = get_string_with_profile(&config, "out_dir", profile);
+        get_string_with_profile_and_target(config, "extension", profile, Some(&lookup_target));
+    let out_dir = get_string_with_profile(config, "out_dir", profile);
     let has_explicit = !build_target.trim().is_empty();
     let target_dir =
         resolve_artifact_target_dir(root, None, profile, &build_target, &out_dir, has_explicit);

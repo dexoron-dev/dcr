@@ -1,0 +1,422 @@
+name: Benchmarks
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      run_linux:
+        description: "Run Linux (ubuntu-latest) benchmarks"
+        type: boolean
+        default: true
+      run_macos:
+        description: "Run macOS (macos-latest) benchmarks"
+        type: boolean
+        default: true
+      run_windows:
+        description: "Run Windows (windows-latest) benchmarks"
+        type: boolean
+        default: true
+      run_synthetic:
+        description: "Include synthetic suite (10 projects, 56 scenarios)"
+        type: boolean
+        default: true
+      run_real_projects:
+        description: "Include real-world projects (Lua CLI, SQLite CLI, zstd CLI, fmt)"
+        type: boolean
+        default: true
+      run_clang:
+        description: "Benchmark with Clang (default DCR compiler)"
+        type: boolean
+        default: true
+      run_gcc:
+        description: "Benchmark with GCC (Linux)"
+        type: boolean
+        default: true
+      publish_badge:
+        description: "Update README benchmark badge (benchmarks-data branch)"
+        type: boolean
+        default: true
+      rounds:
+        description: "Number of benchmark rounds"
+        type: string
+        default: "5"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  config:
+    name: Resolve benchmark matrix
+    runs-on: ubuntu-latest
+    outputs:
+      suite: ${{ steps.resolve.outputs.suite }}
+      rounds: ${{ steps.resolve.outputs.rounds }}
+      run_linux: ${{ steps.resolve.outputs.run_linux }}
+      run_macos: ${{ steps.resolve.outputs.run_macos }}
+      run_windows: ${{ steps.resolve.outputs.run_windows }}
+      run_clang: ${{ steps.resolve.outputs.run_clang }}
+      run_gcc: ${{ steps.resolve.outputs.run_gcc }}
+      publish_badge: ${{ steps.resolve.outputs.publish_badge }}
+    steps:
+      - name: Resolve options
+        id: resolve
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            RUN_LINUX="${{ github.event.inputs.run_linux }}"
+            RUN_MACOS="${{ github.event.inputs.run_macos }}"
+            RUN_WINDOWS="${{ github.event.inputs.run_windows }}"
+            RUN_SYN="${{ github.event.inputs.run_synthetic }}"
+            RUN_REAL="${{ github.event.inputs.run_real_projects }}"
+            RUN_CLANG="${{ github.event.inputs.run_clang }}"
+            RUN_GCC="${{ github.event.inputs.run_gcc }}"
+            PUBLISH_BADGE="${{ github.event.inputs.publish_badge }}"
+            ROUNDS="${{ github.event.inputs.rounds }}"
+          else
+            RUN_LINUX="true"
+            RUN_MACOS="true"
+            RUN_WINDOWS="true"
+            RUN_SYN="true"
+            RUN_REAL="true"
+            RUN_CLANG="true"
+            RUN_GCC="true"
+            PUBLISH_BADGE="true"
+            ROUNDS="5"
+          fi
+
+          if [[ "$RUN_SYN" == "true" && "$RUN_REAL" == "true" ]]; then
+            SUITE="all"
+          elif [[ "$RUN_REAL" == "true" ]]; then
+            SUITE="real"
+          elif [[ "$RUN_SYN" == "true" ]]; then
+            SUITE="synthetic"
+          else
+            echo "Error: select at least one of run_synthetic or run_real_projects" >&2
+            exit 1
+          fi
+
+          if ! [[ "$ROUNDS" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Error: rounds must be a positive integer, got '$ROUNDS'" >&2
+            exit 1
+          fi
+
+          {
+            echo "suite=$SUITE"
+            echo "rounds=$ROUNDS"
+            echo "run_linux=$RUN_LINUX"
+            echo "run_macos=$RUN_MACOS"
+            echo "run_windows=$RUN_WINDOWS"
+            echo "run_clang=$RUN_CLANG"
+            echo "run_gcc=$RUN_GCC"
+            echo "publish_badge=$PUBLISH_BADGE"
+          } >> "$GITHUB_OUTPUT"
+
+  bench-linux:
+    name: Linux · ${{ matrix.compiler }}
+    needs: config
+    if: ${{ needs.config.outputs.run_linux == 'true' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [clang, gcc]
+    steps:
+      - name: Check compiler selection
+        id: gate
+        shell: bash
+        run: |
+          if [[ "${{ matrix.compiler }}" == "clang" && "${{ needs.config.outputs.run_clang }}" == "true" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          elif [[ "${{ matrix.compiler }}" == "gcc" && "${{ needs.config.outputs.run_gcc }}" == "true" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.enabled == 'true'
+
+      - name: Setup Rust
+        if: steps.gate.outputs.enabled == 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          shared-key: dcr-bench-linux
+          cache-all-crates: true
+
+      - name: Install build tools
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            clang \
+            cmake \
+            ninja-build \
+            meson \
+            pkg-config \
+            zlib1g-dev
+
+      - name: Cache real-project upstream sources
+        if: steps.gate.outputs.enabled == 'true' && needs.config.outputs.suite != 'synthetic'
+        uses: actions/cache@v4
+        with:
+          path: target/benchmarks-cache
+          key: bench-real-sources-${{ hashFiles('benchmarks/fetch_real.py') }}
+
+      - name: Build DCR (release)
+        if: steps.gate.outputs.enabled == 'true'
+        run: cargo build --release --locked
+
+      - name: Run benchmarks
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          python3 benchmarks/bench.py \
+            --compiler "${{ matrix.compiler }}" \
+            --suite "${{ needs.config.outputs.suite }}" \
+            --systems dcr make ninja cmake meson \
+            --rounds "${{ needs.config.outputs.rounds }}" \
+            --steady \
+            --formats csv md html \
+            --out target/bench-out
+
+      - name: Publish Job Summary
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          cat target/bench-out/results.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload benchmark report artifact
+        if: steps.gate.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-linux-${{ matrix.compiler }}
+          path: target/bench-out
+
+  bench-macos:
+    name: macOS · clang
+    needs: config
+    if: ${{ needs.config.outputs.run_macos == 'true' && needs.config.outputs.run_clang == 'true' }}
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dcr-bench-macos
+          cache-all-crates: true
+
+      - name: Install build tools
+        run: brew install ninja cmake pkg-config
+
+      - name: Cache real-project upstream sources
+        if: needs.config.outputs.suite != 'synthetic'
+        uses: actions/cache@v4
+        with:
+          path: target/benchmarks-cache
+          key: bench-real-sources-${{ hashFiles('benchmarks/fetch_real.py') }}
+
+      - name: Build DCR (release)
+        run: cargo build --release --locked
+
+      - name: Run benchmarks
+        run: |
+          CASES=()
+          if [[ "${{ needs.config.outputs.suite }}" != "real" ]]; then
+            CASES+=(tiny c cpp scale native workspace cmake static shared)
+          fi
+          if [[ "${{ needs.config.outputs.suite }}" != "synthetic" ]]; then
+            CASES+=(lua sqlite zstd fmt)
+          fi
+          python3 benchmarks/bench.py \
+            --compiler clang \
+            --systems dcr make ninja cmake \
+            --cases "${CASES[@]}" \
+            --rounds "${{ needs.config.outputs.rounds }}" \
+            --steady \
+            --formats csv md html \
+            --out target/bench-out
+
+      - name: Publish Job Summary
+        run: |
+          cat target/bench-out/results.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload benchmark report artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-macos-clang
+          path: target/bench-out
+
+  bench-windows:
+    name: Windows · clang
+    needs: config
+    if: ${{ needs.config.outputs.run_windows == 'true' && needs.config.outputs.run_clang == 'true' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dcr-bench-windows
+          cache-all-crates: true
+
+      - name: Initialize Windows SDK / MSVC environment (for clang)
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw "Visual C++ tools not found" }
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          foreach ($key in 'INCLUDE','LIB','LIBPATH') {
+            "$key=$([Environment]::GetEnvironmentVariable($key))" >> $env:GITHUB_ENV
+          }
+          Split-Path (Get-Command cl.exe).Source >> $env:GITHUB_PATH
+
+      - name: Install build tools
+        shell: pwsh
+        run: |
+          choco install ninja llvm -y
+          if (Test-Path "C:\Program Files\LLVM\bin") {
+            "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Cache real-project upstream sources
+        if: needs.config.outputs.suite != 'synthetic'
+        uses: actions/cache@v4
+        with:
+          path: target/benchmarks-cache
+          key: bench-real-sources-${{ hashFiles('benchmarks/fetch_real.py') }}
+
+      - name: Build DCR (release)
+        shell: pwsh
+        run: cargo build --release --locked
+
+      - name: Run benchmarks
+        shell: pwsh
+        run: |
+          $cases = @()
+          if ("${{ needs.config.outputs.suite }}" -ne "real") {
+            $cases += @("tiny", "c", "cpp", "scale", "native", "workspace", "cmake")
+          }
+          if ("${{ needs.config.outputs.suite }}" -ne "synthetic") {
+            $cases += @("lua", "sqlite", "zstd", "fmt")
+          }
+          python benchmarks/bench.py `
+            --compiler clang `
+            --systems dcr ninja cmake `
+            --cases @cases `
+            --rounds "${{ needs.config.outputs.rounds }}" `
+            --steady `
+            --formats csv md html `
+            --out target/bench-out
+
+      - name: Publish Job Summary
+        shell: pwsh
+        run: Get-Content target/bench-out/results.md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+
+      - name: Upload benchmark report artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-windows-clang
+          path: target/bench-out
+
+  summary-and-badge:
+    name: Combined Summary & README Badge
+    needs: [config, bench-linux, bench-macos, bench-windows]
+    if: ${{ always() && !cancelled() && needs.config.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all benchmark artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: collected
+          pattern: benchmark-*
+
+      - name: Build cross-platform summary & select primary badge
+        id: collect
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, shutil
+
+          root = pathlib.Path("collected")
+          out_dir = pathlib.Path("badge-publish")
+          out_dir.mkdir(exist_ok=True)
+          dirs = sorted(p for p in root.iterdir() if p.is_dir() and (p / "badge.json").is_file())
+          if not dirs:
+              print("No benchmark artifacts with badge.json found.")
+              raise SystemExit(0)
+
+          lines = [
+              "# Cross-Platform Benchmark Summary",
+              "",
+              "| Runner / Compiler | Summary | Scenarios |",
+              "|---|---|---:|",
+          ]
+          for d in dirs:
+              badge = json.loads((d / "badge.json").read_text())
+              env = json.loads((d / "environment.json").read_text())
+              lines.append(
+                  f"| `{d.name}` ({env.get('platform', '')}) | {badge['message']} | {len(env.get('tests', []))} |"
+              )
+              target_sub = out_dir / d.name
+              target_sub.mkdir(exist_ok=True)
+              for fname in ("badge.json", "results.md", "ranking.csv", "summary.csv", "index.html"):
+                  src = d / fname
+                  if src.is_file():
+                      shutil.copy2(src, target_sub / fname)
+
+          summary_md = "\n".join(lines) + "\n"
+          (out_dir / "SUMMARY.md").write_text(summary_md)
+          with open(pathlib.Path.cwd() / "summary.md", "w") as f:
+              f.write(summary_md)
+
+          primary = next((d for d in dirs if d.name == "benchmark-linux-clang"), dirs[0])
+          shutil.copy2(primary / "badge.json", out_dir / "badge.json")
+          print("Selected primary badge from:", primary.name)
+          PY
+
+          if [ -f summary.md ]; then
+            cat summary.md >> "$GITHUB_STEP_SUMMARY"
+            echo "has_badge=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_badge=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish badge to benchmarks-data branch
+        if: ${{ needs.config.outputs.publish_badge == 'true' && steps.collect.outputs.has_badge == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init badge-repo
+          cd badge-repo
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          if git ls-remote --exit-code --heads origin benchmarks-data >/dev/null 2>&1; then
+            git fetch --depth=1 origin benchmarks-data
+            git checkout -B benchmarks-data origin/benchmarks-data
+          else
+            git checkout --orphan benchmarks-data
+          fi
+          rm -rf ./*
+          cp -r ../badge-publish/* .
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --staged --quiet; then
+            echo "No benchmark badge changes."
+            exit 0
+          fi
+          git commit -m "chore(benchmarks): update badge for ${{ github.ref_name }}"
+          git push origin benchmarks-data

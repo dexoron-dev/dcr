@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Run real build commands on disposable copies of the checked-in projects."""
+"""Run real build commands on disposable copies of the checked-in projects.
+
+Supports Linux, macOS, and Windows with Clang (default) or GCC, across both
+synthetic micro-benchmarks and real-world projects (Lua, SQLite, fmt).
+"""
 
 import argparse
 import csv
@@ -21,28 +25,107 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 PROJECTS = HERE / "projects"
-CASES = ("tiny", "c", "cpp", "native", "cmake", "pkg", "static", "shared")
-STEPS = ("clean", "noop", "source", "header", "library", "rebuild")
+EXAMPLES = ROOT / "examples"
+
+IS_WINDOWS = sys.platform == "win32"
+IS_MACOS = sys.platform == "darwin"
+IS_LINUX = sys.platform.startswith("linux")
+EXE_SUFFIX = ".exe" if IS_WINDOWS else ""
+SHARED_EXT = "dll" if IS_WINDOWS else ("dylib" if IS_MACOS else "so")
+SHARED_FLAG = "-dynamiclib" if IS_MACOS else "-shared"
+
+SYNTHETIC_CASES = (
+    "tiny",
+    "c",
+    "cpp",
+    "scale",
+    "native",
+    "workspace",
+    "cmake",
+    "pkg",
+    "static",
+    "shared",
+)
+REAL_CASES = ("lua", "sqlite", "zstd", "fmt")
+CASES = SYNTHETIC_CASES + REAL_CASES
+STEPS = ("clean", "noop", "source", "header", "library", "dep_header", "rebuild")
 TOOLS = ("dcr", "make", "ninja", "cmake", "meson")
+COMPILERS = {
+    "clang": ("clang", "clang++"),
+    "gcc": ("gcc", "g++"),
+}
 PRESETS = {
-    "release": "target/release/dcr",
-    "fast": "target/fast/dcr",
-    "o3": "target/bench-o3/release/dcr",
-    "dev": "target/debug/dcr",
+    "release": f"target/release/dcr{EXE_SUFFIX}",
+    "fast": f"target/fast/dcr{EXE_SUFFIX}",
+    "o3": f"target/bench-o3/release/dcr{EXE_SUFFIX}",
+    "dev": f"target/debug/dcr{EXE_SUFFIX}",
 }
 FLAGS = "-O2 -DNDEBUG"
 LIBRARIES = {"native", "cmake", "static", "shared"}
+LIB_EDIT_CASES = {"native", "cmake", "workspace"}
+CMAKE_PROVIDER_CASES = {"cmake", "fmt"}
+SCALE_UNITS = 64
 ALL = [
-    (c, s) for c in CASES for s in STEPS if s != "library" or c in ("native", "cmake")
+    (c, s)
+    for c in CASES
+    for s in STEPS
+    if (s not in ("library", "dep_header") or c in LIB_EDIT_CASES)
 ]
 
 
+def available_cpus():
+    if hasattr(os, "sched_getaffinity"):
+        return sorted(os.sched_getaffinity(0))
+    return list(range(os.cpu_count() or 1))
+
+
+def detect_cpu_name():
+    if IS_LINUX:
+        cpuinfo = Path("/proc/cpuinfo")
+        if cpuinfo.is_file():
+            for line in cpuinfo.read_text(errors="replace").splitlines():
+                if line.startswith("model name"):
+                    return line.split(":", 1)[1].strip()
+    elif IS_MACOS:
+        res = subprocess.run(
+            ["sysctl", "-n", "machdep.cpu.brand_string"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout.strip()
+    return (
+        platform.processor()
+        or os.environ.get("PROCESSOR_IDENTIFIER")
+        or platform.machine()
+    )
+
+
+def find_archiver():
+    for candidate in ("ar", "llvm-ar"):
+        if shutil.which(candidate):
+            return candidate
+    return "ar"
+
+
 def select(args):
+    suite = getattr(args, "suite", "synthetic")
+    if args.cases is not None:
+        allowed_cases = set(args.cases)
+    elif args.tests:
+        allowed_cases = set(CASES)
+    elif suite == "real":
+        allowed_cases = set(REAL_CASES)
+    elif suite == "all":
+        allowed_cases = set(CASES)
+    else:
+        allowed_cases = set(SYNTHETIC_CASES)
     chosen = set(args.tests or [f"{c}:{s}" for c, s in ALL])
     result = [
         (c, s)
         for c, s in ALL
-        if c in args.cases and s in args.steps and f"{c}:{s}" in chosen
+        if c in allowed_cases and s in args.steps and f"{c}:{s}" in chosen
     ]
     if not result:
         raise ValueError("No matching tests. See --list.")
@@ -128,7 +211,8 @@ def build_preset(name, options=None):
     subprocess.run(cmd, cwd=ROOT, env=env, check=True)
 
 
-def environment(jobs):
+def environment(jobs, compiler="clang"):
+    cc, cxx = COMPILERS[compiler]
     env = {
         k: v
         for k, v in os.environ.items()
@@ -145,8 +229,8 @@ def environment(jobs):
         )
     }
     env.update(
-        CC="gcc",
-        CXX="g++",
+        CC=cc,
+        CXX=cxx,
         CMAKE_BUILD_PARALLEL_LEVEL=str(jobs),
         CCACHE_DISABLE="1",
         LC_ALL="C",
@@ -170,11 +254,423 @@ def run(cmd, p, env):
     return result.stdout.strip()
 
 
-def materialize(p, case, env):
+def _rewrite_compilers(p, cc, cxx):
+    ar_tool = find_archiver()
+    for name in ("dcr.toml", "Makefile", "build.ninja"):
+        for path in p.rglob(name):
+            text = path.read_text()
+            updated = text
+            if cc != "gcc" or cxx != "g++":
+                updated = re.sub(r"\bg\+\+", cxx, updated)
+                updated = re.sub(r"(?<!deps = )\bgcc\b", cc, updated)
+            if ar_tool != "ar":
+                updated = re.sub(r"\bar rcs\b", f"{ar_tool} rcs", updated)
+            if IS_MACOS and name in ("Makefile", "build.ninja"):
+                updated = updated.replace("libcore.so", "libcore.dylib")
+            elif IS_WINDOWS and name in ("Makefile", "build.ninja"):
+                updated = updated.replace("libcore.so", "libcore.dll")
+            if updated != text:
+                path.write_text(updated)
+
+
+def _materialize_scale(p, cc):
+    src = p / "src"
+    src.mkdir(parents=True)
+    (src / "common.h").write_text("#define OFFSET 1\n")
+    units = []
+    for i in range(SCALE_UNITS):
+        (src / f"u{i}.c").write_text(
+            f'#include "common.h"\nint u{i}(int x){{return x+{i}+OFFSET;}}\n'
+        )
+        units.append(f"src/u{i}.c")
+    decls = "\n".join(f"int u{i}(int);" for i in range(SCALE_UNITS))
+    calls = "+".join(f"u{i}(10)" for i in range(SCALE_UNITS))
+    (src / "main.c").write_text(
+        f'#include <stdio.h>\n#include "common.h"\n{decls}\n'
+        f'int main(void){{int v=OFFSET+0+{calls};printf("%d\\n",v);return 0;}}\n'
+    )
+    all_srcs = ["src/main.c", *units]
+    objs = [f"a{i}.o" for i in range(len(all_srcs))]
+    exe = f"bench{EXE_SUFFIX}"
+
+    (p / "dcr.toml").write_text(
+        '[package]\nname = "bench"\nversion = "1.0.0"\ndcr-version = "0.10.0"\n'
+        f'[build]\nkind = "bin"\nlanguage = "c"\ncompiler = "{cc}"\n'
+        'cflags = ["-O2","-DNDEBUG"]\n'
+    )
+    make_lines = [f"{exe}: {' '.join(objs)}", f"\t{cc} $^ -o $@"]
+    for obj, s in zip(objs, all_srcs):
+        make_lines.append(f"{obj}: {s}\n\t{cc} {FLAGS} -MMD -MF $@.d -c $< -o $@")
+    make_lines.append("-include $(wildcard *.d)\n")
+    (p / "Makefile").write_text("\n".join(make_lines))
+
+    ninja_lines = [
+        "rule cc",
+        f"  command = {cc} {FLAGS} -MMD -MF $out.d -c $in -o $out",
+        "  depfile = $out.d",
+        "  deps = gcc",
+        "rule link",
+        f"  command = {cc} $in -o $out",
+        f"build {exe}: link {' '.join(objs)}",
+    ]
+    for obj, s in zip(objs, all_srcs):
+        ninja_lines.append(f"build {obj}: cc {s}")
+    ninja_lines.append(f"default {exe}\n")
+    (p / "build.ninja").write_text("\n".join(ninja_lines))
+
+    cmake_srcs = " ".join(all_srcs)
+    (p / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.15)\n"
+        "project(bench LANGUAGES C)\n"
+        f"add_executable(bench {cmake_srcs})\n"
+    )
+    meson_srcs = ", ".join(f"'{s}'" for s in all_srcs)
+    (p / "meson.build").write_text(
+        "project('bench','c',default_options:['buildtype=plain','warning_level=0','b_staticpic=false'])\n"
+        f"executable('bench',[{meson_srcs}],c_args:['-O2', '-DNDEBUG'])\n"
+    )
+
+
+def _materialize_workspace(p, cc):
+    """Two static libraries (math -> core) + bench binary in one workspace."""
+    ar_tool = find_archiver()
+    exe = f"bench{EXE_SUFFIX}"
+    for sub in ("math/src", "core/src", "app/src"):
+        (p / sub).mkdir(parents=True)
+
+    (p / "math/src/math_api.h").write_text(
+        "#define API_BONUS 0\nint math_val(void);\n"
+    )
+    (p / "math/src/m0.c").write_text(
+        "int m1(void),m2(void),m3(void); int math_val(void){return 36+m1()+m2()+m3();}\n"
+    )
+    for k in (1, 2, 3):
+        (p / f"math/src/m{k}.c").write_text(f"int m{k}(void){{return {k};}}\n")
+    (p / "math/dcr.toml").write_text(
+        '[package]\nname = "math"\nversion = "1.0.0"\ndcr-version = "0.10.0"\n'
+        f'[build]\nkind = "staticlib"\nlanguage = "c"\ncompiler = "{cc}"\n'
+        'cflags = ["-O2","-DNDEBUG"]\n'
+    )
+
+    (p / "core/src/core_api.h").write_text("int core_val(void);\n")
+    (p / "core/src/c0.c").write_text(
+        '#include "math_api.h"\nint c1(void),c2(void),c3(void);\n'
+        "int core_val(void){return math_val()+c1()+c2()+c3()+4;}\n"
+    )
+    for k in (1, 2, 3):
+        (p / f"core/src/c{k}.c").write_text(f"int c{k}(void){{return {k};}}\n")
+    (p / "core/dcr.toml").write_text(
+        '[package]\nname = "core"\nversion = "1.0.0"\ndcr-version = "0.10.0"\n'
+        f'[build]\nkind = "staticlib"\nlanguage = "c"\ncompiler = "{cc}"\n'
+        'cflags = ["-O2","-DNDEBUG"]\n'
+    )
+
+    (p / "app/src/common.h").write_text("#define OFFSET 1\n")
+    app_units = []
+    for i in range(8):
+        (p / f"app/src/u{i}.c").write_text(
+            f'#include "common.h"\nint u{i}(int x){{return x+{i}+OFFSET;}}\n'
+        )
+        app_units.append(f"app/src/u{i}.c")
+    decls = "\n".join(f"int u{i}(int);" for i in range(8))
+    calls = "+".join(f"u{i}(10)" for i in range(8))
+    (p / "app/src/main.c").write_text(
+        '#include <stdio.h>\n#include "common.h"\n#include "math_api.h"\n#include "core_api.h"\n'
+        f"{decls}\n"
+        f'int main(void){{int v=OFFSET+0+API_BONUS+{calls}+core_val();printf("%d\\n",v);return 0;}}\n'
+    )
+    (p / "app/dcr.toml").write_text(
+        '[package]\nname = "bench"\nversion = "1.0.0"\ndcr-version = "0.10.0"\n'
+        f'[build]\nkind = "bin"\nlanguage = "c"\ncompiler = "{cc}"\n'
+        'cflags = ["-O2","-DNDEBUG"]\n'
+    )
+
+    (p / "dcr.toml").write_text(
+        "[build]\nworkspace_only = true\n\n"
+        '[workspace.math]\npath = "math"\n\n'
+        '[workspace.core]\npath = "core"\ndeps = ["math"]\n\n'
+        '[workspace.app]\npath = "app"\ndeps = ["core", "math"]\nmain = true\n'
+    )
+
+    math_srcs = [f"math/src/m{k}.c" for k in range(4)]
+    core_srcs = [f"core/src/c{k}.c" for k in range(4)]
+    app_srcs = ["app/src/main.c", *app_units]
+    math_objs = [f"m{k}.o" for k in range(4)]
+    core_objs = [f"c{k}.o" for k in range(4)]
+    app_objs = [f"a{i}.o" for i in range(len(app_srcs))]
+
+    mk = [
+        f"{exe}: {' '.join(app_objs)} libcore.a libmath.a",
+        f"\t{cc} $^ -o $@",
+        f"libmath.a: {' '.join(math_objs)}",
+        f"\t{ar_tool} rcs $@ $^",
+        f"libcore.a: {' '.join(core_objs)}",
+        f"\t{ar_tool} rcs $@ $^",
+    ]
+    for obj, s in zip(math_objs, math_srcs):
+        mk.append(f"{obj}: {s}\n\t{cc} {FLAGS} -MMD -MF $@.d -c $< -o $@")
+    for obj, s in zip(core_objs, core_srcs):
+        mk.append(f"{obj}: {s}\n\t{cc} {FLAGS} -Imath/src -MMD -MF $@.d -c $< -o $@")
+    for obj, s in zip(app_objs, app_srcs):
+        mk.append(
+            f"{obj}: {s}\n\t{cc} {FLAGS} -Imath/src -Icore/src -MMD -MF $@.d -c $< -o $@"
+        )
+    mk.append("-include $(wildcard *.d)\n")
+    (p / "Makefile").write_text("\n".join(mk))
+
+    nj = [
+        "rule cc",
+        f"  command = {cc} {FLAGS} $inc -MMD -MF $out.d -c $in -o $out",
+        "  depfile = $out.d",
+        "  deps = gcc",
+        "rule ar",
+        f"  command = {ar_tool} rcs $out $in",
+        "rule link",
+        f"  command = {cc} $in -o $out",
+        f"build libmath.a: ar {' '.join(math_objs)}",
+        f"build libcore.a: ar {' '.join(core_objs)}",
+        f"build {exe}: link {' '.join(app_objs)} libcore.a libmath.a",
+    ]
+    for obj, s in zip(math_objs, math_srcs):
+        nj.append(f"build {obj}: cc {s}\n  inc =")
+    for obj, s in zip(core_objs, core_srcs):
+        nj.append(f"build {obj}: cc {s}\n  inc = -Imath/src")
+    for obj, s in zip(app_objs, app_srcs):
+        nj.append(f"build {obj}: cc {s}\n  inc = -Imath/src -Icore/src")
+    nj.append(f"default {exe}\n")
+    (p / "build.ninja").write_text("\n".join(nj))
+
+    (p / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.15)\n"
+        "project(bench LANGUAGES C)\n"
+        f"add_library(math STATIC {' '.join(math_srcs)})\n"
+        "target_include_directories(math PUBLIC math/src)\n"
+        f"add_library(core STATIC {' '.join(core_srcs)})\n"
+        "target_include_directories(core PUBLIC core/src)\n"
+        "target_link_libraries(core PUBLIC math)\n"
+        f"add_executable(bench {' '.join(app_srcs)})\n"
+        "target_link_libraries(bench PRIVATE core)\n"
+    )
+
+    ms_m = ", ".join(f"'{s}'" for s in math_srcs)
+    ms_c = ", ".join(f"'{s}'" for s in core_srcs)
+    ms_a = ", ".join(f"'{s}'" for s in app_srcs)
+    (p / "meson.build").write_text(
+        "project('bench','c',default_options:['buildtype=plain','warning_level=0','b_staticpic=false'])\n"
+        f"m=static_library('math',[{ms_m}],c_args:['-O2','-DNDEBUG'])\n"
+        f"c=static_library('core',[{ms_c}],c_args:['-O2','-DNDEBUG'],include_directories:include_directories('math/src'),link_with:m)\n"
+        f"executable('bench',[{ms_a}],c_args:['-O2','-DNDEBUG'],include_directories:include_directories('math/src','core/src'),link_with:[c,m])\n"
+    )
+
+
+def _materialize_real_c(p, case, cc, cached_upstream):
+    """Materialize full upstream C CLI projects (Lua, SQLite, zstd) with zero custom wrappers."""
+    shutil.copytree(cached_upstream, p / "upstream")
+    exe = f"bench{EXE_SUFFIX}"
+
+    if case == "lua":
+        excluded = {"luac.c", "onelua.c"}
+        all_srcs = [
+            f"upstream/src/{f.name}"
+            for f in sorted((p / "upstream/src").glob("*.c"))
+            if f.name not in excluded
+        ]
+        inc_dirs = ["upstream/src"]
+        roots = ["upstream/src"]
+        excludes = ["upstream/src/luac.c", "upstream/src/onelua.c"]
+        std = "c99"
+        extra_cflags = (
+            ["-DLUA_USE_LINUX"]
+            if IS_LINUX
+            else ["-DLUA_USE_MACOSX"]
+            if IS_MACOS
+            else []
+        )
+        ldflags = ["-lm", "-ldl"] if IS_LINUX else (["-lm"] if IS_MACOS else [])
+    elif case == "sqlite":
+        all_srcs = ["upstream/sqlite3.c", "upstream/shell.c"]
+        inc_dirs = ["upstream"]
+        roots = ["upstream"]
+        excludes = []
+        std = "c11"
+        extra_cflags = [
+            "-DSQLITE_THREADSAFE=0",
+            "-DSQLITE_OMIT_LOAD_EXTENSION",
+            "-DSQLITE_ENABLE_FTS5",
+        ]
+        if IS_LINUX or IS_MACOS:
+            extra_cflags.append("-D_POSIX_C_SOURCE=200809L")
+        ldflags = ["-lm"] if (IS_LINUX or IS_MACOS) else []
+    else:  # zstd
+        roots = [
+            "upstream/lib/common",
+            "upstream/lib/compress",
+            "upstream/lib/decompress",
+            "upstream/lib/dictBuilder",
+            "upstream/programs",
+        ]
+        all_srcs = []
+        for r in roots:
+            for f in sorted((p / r).glob("*.c")):
+                all_srcs.append(f"{r}/{f.name}")
+        inc_dirs = ["upstream/lib", *roots]
+        excludes = []
+        std = "c99"
+        extra_cflags = [
+            "-DZSTD_DISABLE_ASM=1",
+            "-DXXH_NAMESPACE=ZSTD_",
+            "-DZSTD_LEGACY_SUPPORT=0",
+        ]
+        ldflags = ["-pthread", "-lm"] if (IS_LINUX or IS_MACOS) else []
+
+    objs = [f"o{i}.o" for i in range(len(all_srcs))]
+    cflags_list = ["-O2", "-DNDEBUG", *extra_cflags]
+    cflags_str = " ".join(cflags_list)
+    inc_flags = " ".join(f"-I{d}" for d in inc_dirs)
+    ldflags_str = " ".join(ldflags)
+
+    roots_toml = ", ".join(f'"{r}"' for r in roots)
+    inc_toml = ", ".join(f'"{d}"' for d in inc_dirs)
+    excl_toml = ", ".join(f'"{e}"' for e in excludes)
+    cflags_toml = ", ".join(f'"{f}"' for f in cflags_list)
+    ldflags_toml = ", ".join(f'"{f}"' for f in ldflags)
+    (p / "dcr.toml").write_text(
+        '[package]\nname = "bench"\nversion = "1.0.0"\ndcr-version = "0.10.0"\n'
+        f'[build]\nkind = "bin"\nlanguage = "c"\nstandard = "{std}"\ncompiler = "{cc}"\n'
+        f"roots = [{roots_toml}]\ninclude = [{inc_toml}]\nexclude = [{excl_toml}]\n"
+        f"cflags = [{cflags_toml}]\nldflags = [{ldflags_toml}]\n"
+    )
+
+    mk = [f"{exe}: {' '.join(objs)}", f"\t{cc} $^ {ldflags_str} -o $@"]
+    for obj, s in zip(objs, all_srcs):
+        mk.append(
+            f"{obj}: {s}\n\t{cc} -std={std} {cflags_str} {inc_flags} -MMD -MF $@.d -c $< -o $@"
+        )
+    mk.append("-include $(wildcard *.d)\n")
+    (p / "Makefile").write_text("\n".join(mk))
+
+    nj = [
+        "rule cc",
+        f"  command = {cc} -std={std} {cflags_str} {inc_flags} -MMD -MF $out.d -c $in -o $out",
+        "  depfile = $out.d",
+        "  deps = gcc",
+        "rule link",
+        f"  command = {cc} $in {ldflags_str} -o $out",
+        f"build {exe}: link {' '.join(objs)}",
+    ]
+    for obj, s in zip(objs, all_srcs):
+        nj.append(f"build {obj}: cc {s}")
+    nj.append(f"default {exe}\n")
+    (p / "build.ninja").write_text("\n".join(nj))
+
+    cmake_defs = "\n".join(
+        f"target_compile_definitions(bench PRIVATE {d[2:]})" for d in extra_cflags
+    )
+    cmake_libs_list = [l[2:] for l in ldflags if l.startswith("-l")]
+    cmake_link_opts = [l for l in ldflags if not l.startswith("-l")]
+    cmake_libs = (
+        f"target_link_libraries(bench PRIVATE {' '.join(cmake_libs_list)})"
+        if cmake_libs_list
+        else ""
+    )
+    cmake_lopts = (
+        f"target_link_options(bench PRIVATE {' '.join(cmake_link_opts)})"
+        if cmake_link_opts
+        else ""
+    )
+    (p / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.15)\n"
+        "project(bench LANGUAGES C)\n"
+        f"set(CMAKE_C_STANDARD {std[1:]})\n"
+        f"add_executable(bench {' '.join(all_srcs)})\n"
+        f"target_include_directories(bench PRIVATE {' '.join(inc_dirs)})\n"
+        f"{cmake_defs}\n{cmake_libs}\n{cmake_lopts}\n"
+    )
+
+    meson_srcs = ", ".join(f"'{s}'" for s in all_srcs)
+    meson_args = ", ".join(f"'{f}'" for f in [f"-std={std}", *cflags_list])
+    meson_largs = ", ".join(f"'{f}'" for f in ldflags)
+    meson_incs = ", ".join(f"'{d}'" for d in inc_dirs)
+    (p / "meson.build").write_text(
+        "project('bench','c',default_options:['buildtype=plain','warning_level=0','b_staticpic=false'])\n"
+        f"executable('bench',[{meson_srcs}],c_args:[{meson_args}],link_args:[{meson_largs}],include_directories:include_directories({meson_incs}))\n"
+    )
+
+
+def _materialize_fmt(p, cxx, cached_upstream):
+    """Materialize examples/fmt with local cached fmt upstream (no network inside timer)."""
+    shutil.copytree(EXAMPLES / "fmt/src", p / "src")
+    shutil.copytree(cached_upstream, p / "lib")
+    exe = f"bench{EXE_SUFFIX}"
+
+    (p / "dcr.toml").write_text(
+        '[package]\nname = "bench"\nversion = "1.0.0"\ndcr-version = "0.10.0"\n'
+        f'[build]\nkind = "bin"\nlanguage = "c++"\ncxx_standard = "c++17"\ncompiler = "{cxx}"\n'
+        'cflags = ["-O2","-DNDEBUG"]\n'
+        '[dependencies.fmt]\npath = "lib"\nprovider = "cmake"\ntarget = "fmt::fmt"\n'
+        '[dependencies.fmt.cmake]\ngenerator = "Ninja"\n'
+        'options = { FMT_TEST = false, FMT_DOC = false, CMAKE_CXX_FLAGS_RELEASE = "-O2 -DNDEBUG" }\n'
+    )
+
+    fmt_lib = "dep/fmt.lib" if IS_WINDOWS else "dep/libfmt.a"
+    (p / "Makefile").write_text(
+        f"{exe}: a0.o {fmt_lib}\n"
+        f"\t{cxx} $^ -o $@\n"
+        f"a0.o: src/main.cpp\n"
+        f"\t{cxx} -std=c++17 {FLAGS} -Ilib/include -MMD -MF $@.d -c $< -o $@\n"
+        "-include $(wildcard *.d)\n"
+    )
+    (p / "build.ninja").write_text(
+        "rule cc\n"
+        f"  command = {cxx} -std=c++17 {FLAGS} -Ilib/include -MMD -MF $out.d -c $in -o $out\n"
+        "  depfile = $out.d\n"
+        "  deps = gcc\n"
+        "rule link\n"
+        f"  command = {cxx} $in -o $out\n"
+        f"build {exe}: link a0.o {fmt_lib}\n"
+        "build a0.o: cc src/main.cpp\n"
+        f"default {exe}\n"
+    )
+    (p / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.15)\n"
+        "project(bench LANGUAGES CXX)\n"
+        "set(CMAKE_CXX_STANDARD 17)\n"
+        "set(FMT_TEST OFF CACHE BOOL \"\" FORCE)\n"
+        "set(FMT_DOC OFF CACHE BOOL \"\" FORCE)\n"
+        "add_subdirectory(lib)\n"
+        "add_executable(bench src/main.cpp)\n"
+        "target_link_libraries(bench PRIVATE fmt::fmt)\n"
+    )
+    (p / "meson.build").write_text(
+        "project('bench','cpp',default_options:['buildtype=plain','warning_level=0','cpp_std=c++17','b_staticpic=false'])\n"
+        f"executable('bench',['src/main.cpp'],cpp_args:['-O2','-DNDEBUG'],include_directories:include_directories('lib/include'),link_args:['{fmt_lib}'])\n"
+    )
+
+
+def materialize(p, case, env, compiler="clang", real_sources=None):
     """Populate an empty project, compiling only prebuilt inputs outside the timer."""
+    cc, cxx = COMPILERS[compiler]
     p.mkdir(parents=True, exist_ok=True)
     if any(p.iterdir()):
         raise ValueError(f"Destination is not empty: {p}")
+    if case == "scale":
+        _materialize_scale(p, cc)
+        return
+    if case == "workspace":
+        _materialize_workspace(p, cc)
+        return
+    if case in REAL_CASES:
+        cached = (real_sources or {}).get(case)
+        if cached is None:
+            from fetch_real import ensure_source
+
+            cached = ensure_source(case)
+        if case == "fmt":
+            _materialize_fmt(p, cxx, cached)
+        else:
+            _materialize_real_c(p, case, cc, cached)
+        return
+
     shutil.copytree(PROJECTS / case, p, dirs_exist_ok=True)
     if case != "tiny":
         shutil.copytree(
@@ -184,52 +680,68 @@ def materialize(p, case, env):
         )
     if case in LIBRARIES:
         shutil.copytree(PROJECTS / "common/lib", p / "lib/src")
+    _rewrite_compilers(p, cc, cxx)
     if case in ("static", "shared"):
         objects = []
+        ar_tool = find_archiver()
         for f in sorted((p / "lib/src").glob("*.c")):
             obj = f"lib/{f.stem}.o"
-            run(
-                [
-                    "gcc",
-                    *FLAGS.split(),
-                    "-fPIC",
-                    "-c",
-                    str(f.relative_to(p)),
-                    "-o",
-                    obj,
-                ],
-                p,
-                env,
-            )
+            cmd = [cc, *FLAGS.split()]
+            if not IS_WINDOWS:
+                cmd.append("-fPIC")
+            cmd.extend(["-c", str(f.relative_to(p)), "-o", obj])
+            run(cmd, p, env)
             objects.append(obj)
-        cmd = (
-            ["ar", "rcs", "lib/libcore.a"]
-            if case == "static"
-            else ["gcc", "-shared", "-o", "lib/libcore.so"]
-        )
+        if case == "static":
+            cmd = [ar_tool, "rcs", "lib/libcore.a"]
+        else:
+            cmd = [cc, SHARED_FLAG, "-o", f"lib/libcore.{SHARED_EXT}"]
+            if IS_MACOS:
+                cmd.extend(["-install_name", "@rpath/libcore.dylib"])
         run(cmd + objects, p, env)
 
 
-def commands(case, tool, binary, jobs):
+def commands(case, tool, binary, jobs, compiler="clang"):
+    cc, cxx = COMPILERS[compiler]
     j = f"-j{jobs}"
     setup, pre = [], []
-    if case == "cmake" and tool not in ("dcr", "cmake"):
-        setup.append(
-            [
-                "cmake",
-                "-S",
-                "lib",
-                "-B",
-                "dep",
-                "-G",
-                "Ninja",
-                "-DCMAKE_BUILD_TYPE=Release",
-                "-DCMAKE_C_FLAGS_RELEASE=" + FLAGS,
-            ]
-        )
+    if case in CMAKE_PROVIDER_CASES and tool not in ("dcr", "cmake"):
+        if case == "fmt":
+            setup.append(
+                [
+                    "cmake",
+                    "-S",
+                    "lib",
+                    "-B",
+                    "dep",
+                    "-G",
+                    "Ninja",
+                    "-DCMAKE_BUILD_TYPE=Release",
+                    f"-DCMAKE_CXX_COMPILER={cxx}",
+                    "-DCMAKE_CXX_FLAGS_RELEASE=" + FLAGS,
+                    "-DFMT_TEST=OFF",
+                    "-DFMT_DOC=OFF",
+                ]
+            )
+        else:
+            setup.append(
+                [
+                    "cmake",
+                    "-S",
+                    "lib",
+                    "-B",
+                    "dep",
+                    "-G",
+                    "Ninja",
+                    "-DCMAKE_BUILD_TYPE=Release",
+                    f"-DCMAKE_C_COMPILER={cc}",
+                    "-DCMAKE_C_FLAGS_RELEASE=" + FLAGS,
+                ]
+            )
         pre = [["ninja", "-C", "dep", j]]
     if tool == "cmake":
-        lang = "CXX" if case == "cpp" else "C"
+        lang = "CXX" if case in ("cpp", "fmt") else "C"
+        comp = cxx if lang == "CXX" else cc
         setup.append(
             [
                 "cmake",
@@ -240,6 +752,7 @@ def commands(case, tool, binary, jobs):
                 "-G",
                 "Ninja",
                 "-DCMAKE_BUILD_TYPE=Release",
+                f"-DCMAKE_{lang}_COMPILER={comp}",
                 f"-DCMAKE_{lang}_FLAGS_RELEASE=" + FLAGS,
             ]
         )
@@ -262,38 +775,184 @@ def change(path, old, new):
     path.write_text(text.replace(old, new))
 
 
-def measure(p, case, steps, tool, binary, jobs, env, steady=False):
-    materialize(p, case, env)
-    clean, repeat = commands(case, tool, binary, jobs)
-    n = 0 if case == "tiny" else 6 if case == "cpp" else 12
-    expected = (
-        1
-        + 11 * n
-        + n * (n - 1) // 2
-        + (42 if case in LIBRARIES else 23 if case == "pkg" else 0)
+def _expected_initial(case):
+    if case == "lua":
+        return "210"
+    if case == "sqlite":
+        return "150"
+    if case == "zstd":
+        return "dcr-zstd-ok"
+    if case == "fmt":
+        return "211"
+    if case == "workspace":
+        n = 8
+        return str(1 + 11 * n + n * (n - 1) // 2 + 52)
+    n = (
+        0
+        if case == "tiny"
+        else SCALE_UNITS
+        if case == "scale"
+        else 6
+        if case == "cpp"
+        else 12
     )
+    extra = 42 if case in LIBRARIES else 23 if case == "pkg" else 0
+    return str(1 + 11 * n + n * (n - 1) // 2 + extra)
+
+
+def _verify_exe(exe, case, p, run_env):
+    if case == "lua":
+        return run(
+            [str(exe), "-e", "local s=0; for i=1,20 do s=s+i end; print(s)"],
+            p,
+            run_env,
+        )
+    if case == "sqlite":
+        return run([str(exe), ":memory:", "SELECT 10+20+30+40+50;"], p, run_env)
+    if case == "zstd":
+        payload = b"dcr-zstd-ok"
+        comp = subprocess.run(
+            [str(exe), "-c", "-q"],
+            input=payload,
+            cwd=p,
+            env=run_env,
+            capture_output=True,
+            check=False,
+        )
+        if comp.returncode != 0:
+            raise RuntimeError(f"zstd compress failed: {comp.stderr.decode(errors='replace')}")
+        decomp = subprocess.run(
+            [str(exe), "-dc", "-q"],
+            input=comp.stdout,
+            cwd=p,
+            env=run_env,
+            capture_output=True,
+            check=False,
+        )
+        if decomp.returncode != 0:
+            raise RuntimeError(f"zstd decompress failed: {decomp.stderr.decode(errors='replace')}")
+        return decomp.stdout.decode("utf-8", errors="replace").strip()
+    return run([str(exe)], p, run_env)
+
+
+def _run_env_with_lib(p, env):
+    run_env = dict(env)
+    lib_dir = str(p / "lib")
+    if IS_WINDOWS:
+        run_env["PATH"] = lib_dir + os.pathsep + run_env.get("PATH", "")
+    elif IS_MACOS:
+        run_env["DYLD_LIBRARY_PATH"] = lib_dir
+    else:
+        run_env["LD_LIBRARY_PATH"] = lib_dir
+    return run_env
+
+
+def _find_built_exe(p):
+    target_name = f"bench{EXE_SUFFIX}"
+    candidates = [
+        x
+        for x in p.rglob(target_name)
+        if x.is_file() and (IS_WINDOWS or os.access(x, os.X_OK))
+    ]
+    if len(candidates) != 1:
+        raise RuntimeError(
+            f"Expected one built {target_name} under {p}, found {candidates}"
+        )
+    return candidates[0]
+
+
+def measure(
+    p,
+    case,
+    steps,
+    tool,
+    binary,
+    jobs,
+    env,
+    steady=False,
+    compiler="clang",
+    real_sources=None,
+):
+    materialize(p, case, env, compiler=compiler, real_sources=real_sources)
+    clean, repeat = commands(case, tool, binary, jobs, compiler=compiler)
+    n = (
+        0
+        if case in ("tiny", "lua", "sqlite", "zstd", "fmt")
+        else SCALE_UNITS
+        if case == "scale"
+        else 6
+        if case == "cpp"
+        else 8
+        if case == "workspace"
+        else 12
+    )
+    expected = _expected_initial(case)
     exe = None
+    run_env = _run_env_with_lib(p, env)
     for step in STEPS:
         if step != "clean" and step not in steps:
             continue
+        prev_exe_mtime = exe.stat().st_mtime_ns if (exe and exe.exists()) else None
+        expect_relink = False
         if step == "source":
-            change(
-                p / "src" / ("main.cpp" if case == "cpp" else "main.c"),
-                "OFFSET+0",
-                "OFFSET+5",
-            )
-            expected += 5
+            if case == "lua":
+                with (p / "upstream/src/lua.c").open("a") as f:
+                    f.write("\n/* dcr-bench-source-edit */\n")
+                expect_relink = True
+            elif case == "sqlite":
+                with (p / "upstream/shell.c").open("a") as f:
+                    f.write("\n/* dcr-bench-source-edit */\n")
+                expect_relink = True
+            elif case == "zstd":
+                with (p / "upstream/programs/zstdcli.c").open("a") as f:
+                    f.write("\n/* dcr-bench-source-edit */\n")
+                expect_relink = True
+            else:
+                main_path = (
+                    p / "app/src/main.c"
+                    if case == "workspace"
+                    else p / "src" / ("main.cpp" if case in ("cpp", "fmt") else "main.c")
+                )
+                change(main_path, "OFFSET+0", "OFFSET+5")
+                expected = str(int(expected) + 5)
         elif step == "header":
-            change(p / "src/common.h", "OFFSET 1", "OFFSET 2")
-            expected += n + 1
+            if case == "lua":
+                with (p / "upstream/src/lua.h").open("a") as f:
+                    f.write("\n/* dcr-bench-header-edit */\n")
+                expect_relink = True
+            elif case == "sqlite":
+                with (p / "upstream/sqlite3.h").open("a") as f:
+                    f.write("\n/* dcr-bench-header-edit */\n")
+                expect_relink = True
+            elif case == "zstd":
+                with (p / "upstream/lib/zstd.h").open("a") as f:
+                    f.write("\n/* dcr-bench-header-edit */\n")
+                expect_relink = True
+            else:
+                hdr = p / "app/src/common.h" if case == "workspace" else p / "src/common.h"
+                change(hdr, "OFFSET 1", "OFFSET 2")
+                expected = str(int(expected) + n + 1)
         elif step == "library":
-            change(p / "lib/src/b0.c", "return 36", "return 37")
-            expected += 1
+            lib_src = p / "math/src/m0.c" if case == "workspace" else p / "lib/src/b0.c"
+            change(lib_src, "return 36", "return 37")
+            expected = str(int(expected) + 1)
+        elif step == "dep_header":
+            dep_hdr = (
+                p / "math/src/math_api.h"
+                if case == "workspace"
+                else p / "lib/src/api.h"
+            )
+            change(dep_hdr, "API_BONUS 0", "API_BONUS 7")
+            expected = str(int(expected) + 7)
         elif step == "rebuild":
             assert exe is not None
             exe.unlink()
             for f in p.rglob("*"):
-                if f.is_file() and f.suffix in (".o", ".a") and f.parent != p / "lib":
+                if (
+                    f.is_file()
+                    and f.suffix in (".o", ".obj", ".a", ".lib")
+                    and f.parent != p / "lib"
+                ):
                     f.unlink()
         cmds = clean if step == "clean" else repeat
         start = time.perf_counter_ns()
@@ -301,9 +960,14 @@ def measure(p, case, steps, tool, binary, jobs, env, steady=False):
             run(cmd, p, env)
         duration = (time.perf_counter_ns() - start) / 1e6
         if step == "clean":
-            (exe,) = [x for x in p.rglob("bench") if x.is_file()]
-        actual = run([str(exe)], p, {**env, "LD_LIBRARY_PATH": str(p / "lib")})
-        if actual != str(expected):
+            exe = _find_built_exe(p)
+        if expect_relink and prev_exe_mtime is not None:
+            if exe.stat().st_mtime_ns <= prev_exe_mtime:
+                raise RuntimeError(
+                    f"{case}:{step} {tool}: executable was not rebuilt after edit"
+                )
+        actual = _verify_exe(exe, case, p, run_env)
+        if actual != expected:
             raise RuntimeError(
                 f"{case}:{step} {tool}: expected {expected}, got {actual}"
             )
@@ -315,7 +979,7 @@ def measure(p, case, steps, tool, binary, jobs, env, steady=False):
                 for cmd in repeat:
                     run(cmd, p, env)
                 elapsed = (time.perf_counter_ns() - start) / 1e6
-                value = run([str(exe)], p, {**env, "LD_LIBRARY_PATH": str(p / "lib")})
+                value = _verify_exe(exe, case, p, run_env)
                 if value != actual:
                     raise RuntimeError(f"Unexpected output for {case}:{extra}")
                 yield extra, round(elapsed, 4), value
@@ -336,7 +1000,10 @@ def execute(args, out):
     if matrix:
         if args.dcr or args.mode != "builds":
             raise ValueError("--matrix requires --mode builds and replaces --dcr")
-        specs = [f"{name}=target/bench-matrix/{name}/release/dcr" for name in matrix]
+        specs = [
+            f"{name}=target/bench-matrix/{name}/release/dcr{EXE_SUFFIX}"
+            for name in matrix
+        ]
     if args.build and not matrix and any("=" in spec for spec in specs):
         raise ValueError(
             "Use preset names with --build. Custom paths must already exist."
@@ -352,27 +1019,40 @@ def execute(args, out):
     tools = list(builds) + [t for t in systems if t != "dcr"]
     if len(set(tools)) != len(tools):
         raise ValueError("Duplicate systems")
-    env = environment(args.jobs)
+    env = environment(args.jobs, compiler=args.compiler)
+    cc, cxx = COMPILERS[args.compiler]
     for name, path in builds.items():
-        if not (ROOT / path).is_file() or not os.access(ROOT / path, os.X_OK):
+        full = ROOT / path
+        if not full.is_file() or (not IS_WINDOWS and not os.access(full, os.X_OK)):
             raise ValueError(
                 f"Missing {path}. Build it first or use --build with presets."
             )
-    available = sorted(os.sched_getaffinity(0))
+    available = available_cpus()
     if args.jobs > len(available):
         raise ValueError(f"Only {len(available)} CPUs available")
-    os.sched_setaffinity(0, available[: args.jobs])
-    needs = {"gcc"}
-    if "cpp" in cases:
-        needs.add("g++")
+    if hasattr(os, "sched_setaffinity"):
+        os.sched_setaffinity(0, available[: args.jobs])
+
+    real_sources = {}
+    selected_real = [c for c in cases if c in REAL_CASES]
+    if selected_real:
+        from fetch_real import ensure_source
+
+        for rc in selected_real:
+            print(f"Fetching/verifying real project source: {rc}", flush=True)
+            real_sources[rc] = ensure_source(rc)
+
+    needs = {cc}
+    if {"cpp", "fmt"}.intersection(cases):
+        needs.add(cxx)
     if "pkg" in cases:
         needs.add("pkg-config")
-    if {"static", "native", "cmake"}.intersection(cases):
-        needs.add("ar")
+    if {"static", "native", "cmake", "workspace"}.intersection(cases):
+        needs.add(find_archiver())
     needs.update(set(systems) - {"dcr"})
-    if "cmake" in cases:
+    if CMAKE_PROVIDER_CASES.intersection(cases):
         needs.add("cmake")
-    if {"meson", "cmake"}.intersection(needs):
+    if {"meson", "cmake"}.intersection(needs) or CMAKE_PROVIDER_CASES.intersection(cases):
         needs.add("ninja")
     versions = {
         t: run([t, "--version"], ROOT, env).splitlines()[0] for t in sorted(needs)
@@ -391,19 +1071,15 @@ def execute(args, out):
     for name, details in binaries.items():
         if not details["version"].startswith("dcr "):
             raise ValueError(f"{name} is not a DCR binary")
-    cpu = next(
-        (
-            x.split(":", 1)[1].strip()
-            for x in Path("/proc/cpuinfo").read_text().splitlines()
-            if x.startswith("model name")
-        ),
-        platform.machine(),
-    )
     info = {
         "mode": args.mode,
+        "suite": args.suite,
+        "compiler": args.compiler,
+        "cc": cc,
+        "cxx": cxx,
         "date": datetime.now(UTC).isoformat(),
         "platform": platform.system() + " " + platform.machine(),
-        "cpu": cpu,
+        "cpu": detect_cpu_name(),
         "cpus": available[: args.jobs],
         "flags": FLAGS,
         "tools": tools,
@@ -423,14 +1099,14 @@ def execute(args, out):
 
     save()
     rng = random.Random(args.seed)
-    with (out / "raw.csv").open("w") as stream:
+    with (out / "raw.csv").open("w", newline="") as stream:
         writer = csv.writer(stream, lineterminator="\n")
         writer.writerow(["round", "case", "tool", "step", "ms", "output"])
         for r in range(1, args.rounds + 1):
             pairs = [(c, t) for c in cases for t in tools]
             rng.shuffle(pairs)
             for c, t in pairs:
-                print(f"[{r}/{args.rounds}] {c} · {t}", flush=True)
+                print(f"[{r}/{args.rounds}] {c} · {t} ({args.compiler})", flush=True)
                 steps = [s for case, s in tests if case == c]
                 with tempfile.TemporaryDirectory(prefix="dcr-bench-") as tmp:
                     binary = ROOT / builds[t] if t in builds else None
@@ -443,6 +1119,8 @@ def execute(args, out):
                         args.jobs,
                         env,
                         args.steady,
+                        compiler=args.compiler,
+                        real_sources=real_sources,
                     ):
                         writer.writerow([r, c, t, *row])
                     stream.flush()
@@ -456,8 +1134,20 @@ def execute(args, out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=["systems", "builds"], default="systems")
+    parser.add_argument(
+        "--suite",
+        choices=["synthetic", "real", "all"],
+        default="synthetic",
+        help="Benchmark suite: synthetic (offline, default), real (Lua/SQLite/fmt), or all",
+    )
+    parser.add_argument(
+        "--compiler",
+        choices=tuple(COMPILERS),
+        default="clang",
+        help="C/C++ compiler toolchain (default: clang, DCR's primary compiler)",
+    )
     parser.add_argument("--systems", nargs="+", choices=TOOLS, default=TOOLS)
-    parser.add_argument("--cases", nargs="+", choices=CASES, default=CASES)
+    parser.add_argument("--cases", nargs="+", choices=CASES, default=None)
     parser.add_argument("--steps", nargs="+", choices=STEPS, default=STEPS)
     parser.add_argument(
         "--tests", nargs="+", choices=[f"{c}:{s}" for c, s in ALL], metavar="CASE:STEP"
@@ -480,11 +1170,20 @@ def main():
     parser.add_argument(
         "--export", type=Path, help="Materialize selected projects without timing"
     )
+    parser.add_argument(
+        "--compare",
+        nargs=2,
+        type=Path,
+        metavar=("BASELINE", "CANDIDATE"),
+        help="Compare two completed benchmark directories and render delta reports",
+    )
+    parser.add_argument(
+        "--compare-tool",
+        help="Tool/build name to compare in --compare mode (default: first DCR build in each run)",
+    )
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--seed", type=int, default=12345)
-    parser.add_argument(
-        "--jobs", type=int, default=min(4, len(os.sched_getaffinity(0)))
-    )
+    parser.add_argument("--jobs", type=int, default=min(4, len(available_cpus())))
     parser.add_argument("--out", type=Path)
     parser.add_argument(
         "--report", type=Path, help="Render a completed run without executing builds"
@@ -496,6 +1195,25 @@ def main():
         default=["csv", "html", "md", "pdf"],
     )
     args = parser.parse_args()
+    if args.compare:
+        out = (
+            args.out
+            or ROOT
+            / "target/benchmarks"
+            / ("compare-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
+        ).resolve()
+        out.mkdir(parents=True, exist_ok=True)
+        print(out, flush=True)
+        from report import render_compare
+
+        render_compare(
+            args.compare[0].resolve(),
+            args.compare[1].resolve(),
+            out,
+            args.formats,
+            tool=args.compare_tool,
+        )
+        return
     if args.mode == "builds" and args.systems != TOOLS:
         parser.error("--systems applies to --mode systems only")
     if args.list:
@@ -506,7 +1224,12 @@ def main():
         parser.error("--rounds and --jobs must be positive")
     if args.export:
         for case in dict.fromkeys(c for c, _ in select(args)):
-            materialize(args.export.resolve() / case, case, environment(args.jobs))
+            materialize(
+                args.export.resolve() / case,
+                case,
+                environment(args.jobs, compiler=args.compiler),
+                compiler=args.compiler,
+            )
         return
     out = (
         args.report

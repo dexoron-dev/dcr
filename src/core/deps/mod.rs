@@ -28,7 +28,7 @@ use crate::core::build::resolve::{
 use crate::core::build_config::Config;
 use crate::core::deps::common::{ResolveOptions, ResolvedDeps};
 use crate::core::deps::lock::{DepLock, read_lock, write_lock};
-use crate::utils::build::{PkgConfigOptions, resolve_pkg_config};
+use crate::utils::build::{PkgConfigOptions, resolve_pkg_config_cached};
 use crate::utils::fs::canonicalize_path;
 use std::path::Path;
 
@@ -95,7 +95,9 @@ pub fn resolve_deps(
                 ));
             }
             let lock = if let Some(packages) = pkg_config_dep(value, name)? {
-                let resolution = resolve_pkg_config(
+                let target_cache_dir = project_root.join("target");
+                let resolution = resolve_pkg_config_cached(
+                    Some(&target_cache_dir),
                     &packages,
                     &[],
                     &[],
@@ -108,6 +110,7 @@ pub fn resolve_deps(
                             false,
                         ),
                     },
+                    options.force_configure,
                 )?;
                 resolved.cflags.extend(resolution.cflags);
                 resolved.ldflags.extend(resolution.ldflags);

@@ -2,7 +2,7 @@
 //! transitive dependencies that have no standalone File API target.
 use super::{Config, ResolveOptions, ResolvedDeps};
 use crate::utils::build::{get_language_with_profile_or_default, primary_language};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -10,7 +10,31 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    time::UNIX_EPOCH,
 };
+
+#[derive(Serialize, Deserialize)]
+struct CachedUsage {
+    index_file: String,
+    index_mtime_nanos: u128,
+    reply_dir_mtime_nanos: u128,
+    build_targets: Vec<String>,
+    include_dirs: Vec<String>,
+    cflags: Vec<String>,
+    ldflags: Vec<String>,
+}
+
+impl CachedUsage {
+    fn to_resolved_deps(&self) -> ResolvedDeps {
+        ResolvedDeps {
+            include_dirs: self.include_dirs.clone(),
+            cflags: self.cflags.clone(),
+            ldflags: self.ldflags.clone(),
+            has_cmake: true,
+            ..Default::default()
+        }
+    }
+}
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -148,28 +172,6 @@ impl Project {
         let dir = root.join("target/cmake").join(&key[..20]);
         let out = dir.join("build");
         let api = out.join(".cmake/api/v1");
-        fs::create_dir_all(api.join("query")).map_err(io)?;
-        let lock = fs::File::create(dir.join(".lock")).map_err(io)?;
-        lock.lock().map_err(io)?;
-        write_changed(&api.join("query/codemodel-v2"), "")?;
-        write_changed(
-            &dir.join(format!("probe.{ext}")),
-            "int main(void) { return 0; }\n",
-        )?;
-        write_changed(
-            &dir.join("CMakeLists.txt"),
-            &format!(
-                r#"cmake_minimum_required(VERSION 3.15)
-project(dcr_consumer LANGUAGES {lang})
-add_subdirectory("${{DCR_SOURCE}}" dependency EXCLUDE_FROM_ALL)
-if(NOT TARGET "${{DCR_TARGET}}")
-  message(FATAL_ERROR "Unknown CMake target: ${{DCR_TARGET}}")
-endif()
-add_executable(dcr_probe probe.{ext})
-target_link_libraries(dcr_probe PRIVATE "${{DCR_TARGET}}")
-"#
-            ),
-        )?;
         let mut cmd = Command::new("cmake");
         cmd.arg("-S")
             .arg(&dir)
@@ -214,6 +216,7 @@ target_link_libraries(dcr_probe PRIVATE "${{DCR_TARGET}}")
             cmd.arg(format!("-D{key}={val}"));
         }
         let reply = api.join("reply");
+        let usage_cache_path = dir.join("usage-cache.json");
         // A Ninja graph with CMake regeneration enabled already tracks the
         // project's configure inputs. Never skip Ninja: it owns source, header,
         // generated-file and custom-command dependencies.
@@ -222,48 +225,209 @@ target_link_libraries(dcr_probe PRIVATE "${{DCR_TARGET}}")
             && settings.toolchain.is_none();
         let stamp = dir.join("configured");
         let signature = configure_signature(&cmd);
+        let cache_mtime = file_mtime_nanos(&out.join("CMakeCache.txt"));
+        let expected_stamp = cache_mtime.map(|m| format!("{signature}:{m}"));
         let reuse = build
             && !mode.force_configure
             && ninja
             && out.join("build.ninja").is_file()
-            && fs::read_to_string(&stamp).is_ok_and(|s| s == signature)
-            && reusable_cache(&out);
+            && api.join("query/codemodel-v2").is_file()
+            && expected_stamp
+                .as_deref()
+                .is_some_and(|exp| fs::read_to_string(&stamp).ok().as_deref() == Some(exp));
+
         if !reuse {
+            fs::create_dir_all(api.join("query")).map_err(io)?;
+        }
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(dir.join(".lock"))
+            .map_err(io)?;
+        lock.lock().map_err(io)?;
+
+        if !reuse {
+            write_changed(&api.join("query/codemodel-v2"), "")?;
+            write_changed(
+                &dir.join(format!("probe.{ext}")),
+                "int main(void) { return 0; }\n",
+            )?;
+            write_changed(
+                &dir.join("CMakeLists.txt"),
+                &format!(
+                    r#"cmake_minimum_required(VERSION 3.15)
+project(dcr_consumer LANGUAGES {lang})
+add_subdirectory("${{DCR_SOURCE}}" dependency EXCLUDE_FROM_ALL)
+if(NOT TARGET "${{DCR_TARGET}}")
+  message(FATAL_ERROR "Unknown CMake target: ${{DCR_TARGET}}")
+endif()
+add_executable(dcr_probe probe.{ext})
+target_link_libraries(dcr_probe PRIVATE "${{DCR_TARGET}}")
+"#
+                ),
+            )?;
             if ninja {
                 write_changed(&stamp, "")?;
             }
             run(&mut cmd)?;
-            if ninja {
-                write_changed(&stamp, &signature)?;
+            if ninja
+                && reusable_cache(&out)
+                && let Some(m) = file_mtime_nanos(&out.join("CMakeCache.txt"))
+            {
+                write_changed(&stamp, &format!("{signature}:{m}"))?;
             }
         }
+
         if build {
             if reuse {
-                let mut backend = Command::new("ninja");
-                backend.arg("-C").arg(&out);
-                if let Some(jobs) =
-                    std::env::var_os("CMAKE_BUILD_PARALLEL_LEVEL").filter(|s| !s.is_empty())
+                let cached = read_cached_usage(&usage_cache_path, &reply);
+                let initial_targets = match &cached {
+                    Some(c) => c.build_targets.clone(),
+                    None => match read_usage_and_targets(&out, &reply, kind) {
+                        Ok(fresh) => {
+                            write_cached_usage(&usage_cache_path, &fresh);
+                            fresh.build_targets
+                        }
+                        Err(_) => {
+                            // Reply was removed independently: restore via normal configure.
+                            write_changed(&stamp, "")?;
+                            run(&mut cmd)?;
+                            if reusable_cache(&out)
+                                && let Some(m) = file_mtime_nanos(&out.join("CMakeCache.txt"))
+                            {
+                                write_changed(&stamp, &format!("{signature}:{m}"))?;
+                            }
+                            let fresh = read_usage_and_targets(&out, &reply, kind)?;
+                            write_cached_usage(&usage_cache_path, &fresh);
+                            run_ninja_targets(&out, &fresh.build_targets)?;
+                            return Ok(fresh.to_resolved_deps());
+                        }
+                    },
+                };
+                run_ninja_targets(&out, &initial_targets)?;
+                // If Ninja did not regenerate CMake, the File API reply index is
+                // unchanged and we can return the cached usage without reparsing JSON.
+                if let Some(c) = cached
+                    && reply_index_matches(
+                        &reply,
+                        &c.index_file,
+                        c.index_mtime_nanos,
+                        c.reply_dir_mtime_nanos,
+                    )
                 {
-                    backend.arg("-j").arg(jobs);
+                    return Ok(c.to_resolved_deps());
                 }
-                run(backend.arg("dcr_probe"))?;
-                // Regeneration can replace the entire File API reply. If it
-                // was removed independently, restore it via normal configure.
-                if let Ok(usage) = read_usage(&out, &reply, kind) {
-                    return Ok(usage);
+                if let Ok(fresh) = read_usage_and_targets(&out, &reply, kind) {
+                    write_cached_usage(&usage_cache_path, &fresh);
+                    if fresh.build_targets != initial_targets && !fresh.build_targets.is_empty() {
+                        run_ninja_targets(&out, &fresh.build_targets)?;
+                    }
+                    return Ok(fresh.to_resolved_deps());
                 }
+                // Regeneration removed reply unexpectedly: restore via normal configure.
                 write_changed(&stamp, "")?;
                 run(&mut cmd)?;
-                write_changed(&stamp, &signature)?;
+                if reusable_cache(&out)
+                    && let Some(m) = file_mtime_nanos(&out.join("CMakeCache.txt"))
+                {
+                    write_changed(&stamp, &format!("{signature}:{m}"))?;
+                }
             }
-            run(Command::new("cmake").arg("--build").arg(&out).args([
-                "--config",
-                kind,
-                "--target",
-                "dcr_probe",
-            ]))?;
+
+            let fresh = read_usage_and_targets(&out, &reply, kind)?;
+            write_cached_usage(&usage_cache_path, &fresh);
+            if ninja {
+                if !fresh.build_targets.is_empty() {
+                    run_ninja_targets(&out, &fresh.build_targets)?;
+                }
+            } else if !fresh.build_targets.is_empty() {
+                let mut build_cmd = Command::new("cmake");
+                build_cmd
+                    .arg("--build")
+                    .arg(&out)
+                    .args(["--config", kind, "--target"]);
+                build_cmd.args(&fresh.build_targets);
+                run(&mut build_cmd)?;
+            }
+            return Ok(fresh.to_resolved_deps());
         }
-        read_usage(&out, &reply, kind)
+        let fresh = read_usage_and_targets(&out, &reply, kind)?;
+        write_cached_usage(&usage_cache_path, &fresh);
+        Ok(fresh.to_resolved_deps())
+    }
+}
+
+fn run_ninja_targets(out: &Path, targets: &[String]) -> Result<(), String> {
+    let mut backend = Command::new("ninja");
+    backend.arg("-C").arg(out);
+    if let Some(jobs) = std::env::var_os("CMAKE_BUILD_PARALLEL_LEVEL").filter(|s| !s.is_empty()) {
+        backend.arg("-j").arg(jobs);
+    }
+    if targets.is_empty() {
+        // Header-only target: still check build.ninja so CMakeLists.txt edits regenerate.
+        backend.arg("build.ninja");
+    } else {
+        backend.args(targets);
+    }
+    run(&mut backend)
+}
+
+fn file_mtime_nanos(path: &Path) -> Option<u128> {
+    fs::metadata(path)
+        .ok()?
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_nanos())
+}
+
+fn latest_reply_index(reply: &Path) -> Result<(PathBuf, String, u128), String> {
+    let path = fs::read_dir(reply)
+        .map_err(io)?
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().starts_with("index-"))
+        .map(|e| e.path())
+        .max()
+        .ok_or("missing CMake File API index")?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("invalid CMake File API index name")?
+        .to_owned();
+    let mtime = file_mtime_nanos(&path).unwrap_or(0);
+    Ok((path, name, mtime))
+}
+
+fn reply_index_matches(
+    reply: &Path,
+    expected_name: &str,
+    expected_mtime: u128,
+    expected_dir_mtime: u128,
+) -> bool {
+    file_mtime_nanos(&reply.join(expected_name)) == Some(expected_mtime)
+        && file_mtime_nanos(reply) == Some(expected_dir_mtime)
+}
+
+fn read_cached_usage(cache_path: &Path, reply: &Path) -> Option<CachedUsage> {
+    let bytes = fs::read(cache_path).ok()?;
+    let cached: CachedUsage = serde_json::from_slice(&bytes).ok()?;
+    if reply_index_matches(
+        reply,
+        &cached.index_file,
+        cached.index_mtime_nanos,
+        cached.reply_dir_mtime_nanos,
+    ) {
+        Some(cached)
+    } else {
+        None
+    }
+}
+
+fn write_cached_usage(cache_path: &Path, cached: &CachedUsage) {
+    if let Ok(bytes) = serde_json::to_vec(cached) {
+        let _ = fs::write(cache_path, bytes);
     }
 }
 
@@ -332,14 +496,8 @@ fn words(v: &Value) -> Result<Vec<String>, String> {
     let raw = &raw.replace('\\', "/");
     shlex::split(raw).ok_or_else(|| format!("invalid CMake command fragment: {raw}"))
 }
-fn read_usage(out: &Path, reply: &Path, kind: &str) -> Result<ResolvedDeps, String> {
-    let index = fs::read_dir(reply)
-        .map_err(io)?
-        .filter_map(Result::ok)
-        .filter(|e| e.file_name().to_string_lossy().starts_with("index-"))
-        .map(|e| e.path())
-        .max()
-        .ok_or("missing CMake File API index")?;
+fn read_usage_and_targets(out: &Path, reply: &Path, kind: &str) -> Result<CachedUsage, String> {
+    let (index, index_file, index_mtime_nanos) = latest_reply_index(reply)?;
     let read = |obj: &Value| {
         json(
             &reply.join(
@@ -353,18 +511,30 @@ fn read_usage(out: &Path, reply: &Path, kind: &str) -> Result<ResolvedDeps, Stri
     let cfg = items(&model["configurations"])
         .find(|c| c["name"] == kind)
         .ok_or_else(|| format!("missing CMake configuration {kind}"))?;
+    let targets_by_id: BTreeMap<&str, &str> = items(&cfg["targets"])
+        .filter_map(|t| Some((t["id"].as_str()?, t["name"].as_str()?)))
+        .collect();
     let probe = read(
         items(&cfg["targets"])
             .find(|t| t["name"] == "dcr_probe")
             .ok_or("missing CMake consumer")?,
     )?;
-    let mut deps = ResolvedDeps {
-        has_cmake: true,
-        ..Default::default()
-    };
+    let mut build_targets = Vec::new();
+    for dep in items(&probe["dependencies"]) {
+        if let Some(id) = dep["id"].as_str()
+            && let Some(&name) = targets_by_id.get(id)
+            && name != "dcr_probe"
+            && !build_targets.iter().any(|existing| existing == name)
+        {
+            build_targets.push(name.to_owned());
+        }
+    }
+    let mut include_dirs = Vec::new();
+    let mut cflags = Vec::new();
+    let mut ldflags = Vec::new();
     let group = &probe["compileGroups"][0];
     for inc in items(&group["includes"]) {
-        deps.include_dirs.push(
+        include_dirs.push(
             inc["path"]
                 .as_str()
                 .ok_or("invalid include path")?
@@ -372,14 +542,14 @@ fn read_usage(out: &Path, reply: &Path, kind: &str) -> Result<ResolvedDeps, Stri
         );
     }
     for def in items(&group["defines"]) {
-        deps.cflags.push(format!(
+        cflags.push(format!(
             "-D{}",
             def["define"].as_str().ok_or("invalid definition")?
         ));
     }
     // Fragments without backtraces come from CMake's own profile defaults.
     for f in items(&group["compileCommandFragments"]).filter(|f| f.get("backtrace").is_some()) {
-        deps.cflags.extend(words(f)?);
+        cflags.extend(words(f)?);
     }
     for f in items(&probe["link"]["commandFragments"]) {
         if f["role"] == "flags" && f.get("backtrace").is_none() {
@@ -387,7 +557,7 @@ fn read_usage(out: &Path, reply: &Path, kind: &str) -> Result<ResolvedDeps, Stri
         }
         for arg in words(f)? {
             let path = out.join(&arg);
-            deps.ldflags.push(
+            ldflags.push(
                 if !arg.starts_with('-') && (path.is_file() || arg.starts_with("dependency/")) {
                     path.to_string_lossy().into_owned()
                 } else {
@@ -396,5 +566,13 @@ fn read_usage(out: &Path, reply: &Path, kind: &str) -> Result<ResolvedDeps, Stri
             );
         }
     }
-    Ok(deps)
+    Ok(CachedUsage {
+        index_file,
+        index_mtime_nanos,
+        reply_dir_mtime_nanos: file_mtime_nanos(reply).unwrap_or(0),
+        build_targets,
+        include_dirs,
+        cflags,
+        ldflags,
+    })
 }

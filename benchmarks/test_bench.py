@@ -18,11 +18,24 @@ class BenchmarkTests(unittest.TestCase):
         self.root = Path(temp.name)
 
     def test_selection(self):
-        self.assertEqual(len(bench.ALL), 42)
+        # 10 synthetic cases (56) + 4 real cases * 5 steps (20) = 76 scenarios
+        self.assertEqual(len(bench.ALL), 76)
         args = argparse.Namespace(
-            tests=["cmake:noop", "c:source"], cases=["cmake"], steps=["noop"]
+            suite="synthetic",
+            tests=["cmake:noop", "c:source", "cmake:dep_header"],
+            cases=["cmake"],
+            steps=["noop", "dep_header"],
         )
-        self.assertEqual(bench.select(args), [("cmake", "noop")])
+        self.assertEqual(
+            bench.select(args), [("cmake", "noop"), ("cmake", "dep_header")]
+        )
+        real_args = argparse.Namespace(
+            suite="real",
+            tests=None,
+            cases=None,
+            steps=bench.STEPS,
+        )
+        self.assertEqual(len(bench.select(real_args)), 20)
         args.steps = ["library"]
         with self.assertRaises(ValueError):
             bench.select(args)
@@ -64,14 +77,85 @@ class BenchmarkTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bench.matrix_builds(p)
 
-    def test_exports_are_isolated(self):
-        bench.materialize(self.root, "cmake", bench.environment(1))
+    def test_exports_are_isolated_and_clang_default(self):
+        bench.materialize(
+            self.root, "cmake", bench.environment(1, "clang"), compiler="clang"
+        )
         self.assertTrue((self.root / "lib/src/b0.c").is_file())
         self.assertTrue((self.root / "src/u11.c").is_file())
+        self.assertIn('compiler = "clang"', (self.root / "dcr.toml").read_text())
+        self.assertIn("clang ", (self.root / "Makefile").read_text())
+        ninja_text = (self.root / "build.ninja").read_text()
+        self.assertIn("clang ", ninja_text)
+        self.assertIn("deps = gcc", ninja_text)
         bench.change(self.root / "src/common.h", "OFFSET 1", "OFFSET 2")
         self.assertIn("OFFSET 1", (bench.PROJECTS / "cmake/src/common.h").read_text())
         with self.assertRaises(ValueError):
             bench.materialize(self.root, "cpp", bench.environment(1))
+
+    def test_materialize_scale_and_workspace(self):
+        scale_dir = self.root / "scale"
+        bench.materialize(scale_dir, "scale", bench.environment(1), compiler="clang")
+        self.assertTrue((scale_dir / "src/u63.c").is_file())
+        self.assertIn('compiler = "clang"', (scale_dir / "dcr.toml").read_text())
+
+        ws_dir = self.root / "workspace"
+        bench.materialize(ws_dir, "workspace", bench.environment(1), compiler="gcc")
+        self.assertTrue((ws_dir / "math/src/math_api.h").is_file())
+        self.assertTrue((ws_dir / "core/dcr.toml").is_file())
+        self.assertIn('compiler = "gcc"', (ws_dir / "app/dcr.toml").read_text())
+
+        # Offline mock materialize for full real CLI projects (lua, zstd, fmt)
+        fake_lua = self.root / "fake-lua"
+        (fake_lua / "src").mkdir(parents=True)
+        (fake_lua / "src/lua.c").write_text("int main(void){return 0;}\n")
+        (fake_lua / "src/lapi.c").write_text("int lapi(void){return 1;}\n")
+        (fake_lua / "src/lua.h").write_text("#define LUA_OK 0\n")
+        lua_dir = self.root / "out-lua"
+        bench.materialize(
+            lua_dir,
+            "lua",
+            bench.environment(1),
+            compiler="clang",
+            real_sources={"lua": fake_lua},
+        )
+        self.assertTrue((lua_dir / "dcr.toml").is_file())
+        self.assertIn("upstream/src/lua.c", (lua_dir / "Makefile").read_text())
+
+        fake_zstd = self.root / "fake-zstd"
+        for sub in (
+            "lib/common",
+            "lib/compress",
+            "lib/decompress",
+            "lib/dictBuilder",
+            "programs",
+        ):
+            (fake_zstd / sub).mkdir(parents=True)
+        (fake_zstd / "lib/zstd.h").write_text("#define ZSTD_VERSION 1\n")
+        (fake_zstd / "lib/common/zstd_common.c").write_text("int zc(void){return 1;}\n")
+        (fake_zstd / "programs/zstdcli.c").write_text("int main(void){return 0;}\n")
+        zstd_dir = self.root / "out-zstd"
+        bench.materialize(
+            zstd_dir,
+            "zstd",
+            bench.environment(1),
+            compiler="clang",
+            real_sources={"zstd": fake_zstd},
+        )
+        self.assertIn("upstream/programs/zstdcli.c", (zstd_dir / "build.ninja").read_text())
+
+        fake_fmt = self.root / "fake-fmt"
+        (fake_fmt / "include").mkdir(parents=True)
+        (fake_fmt / "CMakeLists.txt").write_text("project(fmt)\n")
+        fmt_dir = self.root / "out-fmt"
+        bench.materialize(
+            fmt_dir,
+            "fmt",
+            bench.environment(1),
+            compiler="clang",
+            real_sources={"fmt": fake_fmt},
+        )
+        self.assertIn('provider = "cmake"', (fmt_dir / "dcr.toml").read_text())
 
     def test_partial_run_and_invalid_outputs(self):
         meta = {
@@ -98,6 +182,52 @@ class BenchmarkTests(unittest.TestCase):
         _, _, scores = report.aggregate(*report.read_run(self.root))
         self.assertEqual(scores["a"], (1, 1, 0))
         self.assertEqual(scores["b"], (2, 0, 1))
+
+    def test_compare_runs(self):
+        base = self.root / "base"
+        cand = self.root / "cand"
+        out = self.root / "cmp"
+        base.mkdir()
+        cand.mkdir()
+        out.mkdir()
+        meta = {
+            "complete": True,
+            "compiler": "clang",
+            "date": "2026-12-25T00:00:00+00:00",
+            "tests": [["c", "noop"], ["cmake", "library"]],
+            "tools": ["release"],
+            "builds": {"release": {"version": "dcr 0.10.0", "path": "target/release/dcr", "bytes": 100}},
+            "steady": False,
+            "rounds": 1,
+        }
+        (base / "environment.json").write_text(json.dumps(meta))
+        (cand / "environment.json").write_text(json.dumps(meta))
+        (base / "raw.csv").write_text(
+            "round,case,tool,step,ms,output\n1,c,release,noop,2.0,199\n1,cmake,release,library,86.0,242\n"
+        )
+        (cand / "raw.csv").write_text(
+            "round,case,tool,step,ms,output\n1,c,release,noop,1.0,199\n1,cmake,release,library,68.0,242\n"
+        )
+        report.render_compare(base, cand, out, ["csv", "md", "html"])
+        self.assertTrue((out / "compare.csv").is_file())
+        md = (out / "compare.md").read_text()
+        self.assertIn("-50.0%", md)
+        self.assertTrue((out / "compare.html").is_file())
+
+    def test_badge_generation(self):
+        meta = {
+            "compiler": "clang",
+            "tests": [["c", "noop"], ["c", "clean"]],
+            "builds": {"release": {"version": "dcr 0.10.0"}},
+        }
+        scores = {"release": (1.02, 2, 0), "ninja": (1.07, 0, 0)}
+        report.write_badge(
+            self.root, meta, scores, ["release", "ninja"], lambda t: "Ninja" if t == "ninja" else "DCR"
+        )
+        badge = json.loads((self.root / "badge.json").read_text())
+        self.assertEqual(badge["schemaVersion"], 1)
+        self.assertEqual(badge["color"], "22c55e")
+        self.assertIn("1.020x vs Ninja 1.070x", badge["message"])
 
 
 if __name__ == "__main__":
