@@ -151,6 +151,51 @@ fn report_compile_progress(done: usize, total: usize) {
     PROGRESS_DIRTY.store(true, Ordering::SeqCst);
 }
 
+/// Pre-parsed include/exclude filter to avoid repeated `getcwd()` calls and
+/// glob recompilation for every file in large multi-directory projects.
+pub(crate) struct PathFilter<'a> {
+    exclude_dirs: &'a [PathBuf],
+    include_paths: &'a [String],
+    has_any_exclude: bool,
+    cwd: Option<PathBuf>,
+}
+
+impl<'a> PathFilter<'a> {
+    pub(crate) fn new(exclude_dirs: &'a [PathBuf], include_paths: &'a [String]) -> Self {
+        let has_any_exclude =
+            !exclude_dirs.is_empty() || include_paths.iter().any(|p| p.trim().starts_with('!'));
+        let cwd = if has_any_exclude {
+            std::env::current_dir().ok()
+        } else {
+            None
+        };
+        Self {
+            exclude_dirs,
+            include_paths,
+            has_any_exclude,
+            cwd,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_excluded(&self, path: &Path) -> bool {
+        if !self.has_any_exclude {
+            return false;
+        }
+        is_excluded_with_cwd(
+            path,
+            self.exclude_dirs,
+            self.include_paths,
+            self.cwd.as_deref(),
+        )
+    }
+
+    #[inline]
+    pub(crate) fn can_skip_dir(&self, dir: &Path) -> bool {
+        self.has_any_exclude && self.include_paths.is_empty() && self.is_excluded(dir)
+    }
+}
+
 /// Recursively collects all source files under the given roots that match the provided extensions.
 /// Directories listed in exclude_dirs are skipped unless overridden by include_paths.
 /// Returns a sorted list of normalized source paths or an error string.
@@ -160,19 +205,23 @@ pub fn collect_sources(
     exclude_dirs: &[PathBuf],
     include_paths: &[String],
 ) -> Result<Vec<String>, String> {
+    let filter = PathFilter::new(exclude_dirs, include_paths);
+    let cwd = std::env::current_dir().ok();
     let mut sources = Vec::new();
     for root in roots {
         if root.is_file() {
-            if let Some(ext) = root.extension().and_then(|e| e.to_str())
+            if !filter.is_excluded(root)
+                && let Some(ext) = root.extension().and_then(|e| e.to_str())
                 && extensions.contains(&ext.to_lowercase().as_str())
             {
                 sources.push(root.to_string_lossy().to_string());
             }
         } else {
-            collect_sources_rec(root, extensions, &mut sources, exclude_dirs, include_paths)?;
+            collect_sources_rec(root, extensions, &mut sources, &filter, cwd.as_deref())?;
         }
     }
     sources.sort();
+    sources.dedup();
     Ok(sources)
 }
 
@@ -182,17 +231,19 @@ fn collect_sources_rec(
     dir: &Path,
     extensions: &[&str],
     out: &mut Vec<String>,
-    exclude_dirs: &[PathBuf],
-    include_paths: &[String],
+    filter: &PathFilter<'_>,
+    cwd: Option<&Path>,
 ) -> Result<(), String> {
     let full_dir = if dir.is_absolute() {
         dir.to_path_buf()
+    } else if let Some(base) = cwd {
+        base.join(dir)
     } else {
         std::env::current_dir()
             .map_err(|err| format!("src dir error: {err}"))?
             .join(dir)
     };
-    if is_excluded(&full_dir, exclude_dirs, include_paths) && include_paths.is_empty() {
+    if filter.can_skip_dir(&full_dir) {
         return Ok(());
     }
     let entries = fs::read_dir(&full_dir)
@@ -200,26 +251,35 @@ fn collect_sources_rec(
     for entry in entries {
         let entry = entry.map_err(|err| format!("src dir error for {:?}: {err}", full_dir))?;
         let path = entry.path();
-        if path.is_dir() {
-            if is_excluded(&path, exclude_dirs, include_paths) && include_paths.is_empty() {
+        let ft = entry.file_type().ok();
+        let is_dir = ft
+            .as_ref()
+            .map(|t| t.is_dir())
+            .unwrap_or_else(|| path.is_dir());
+        let is_symlink = ft.as_ref().is_some_and(|t| t.is_symlink());
+        if is_dir || (is_symlink && path.is_dir()) {
+            if filter.can_skip_dir(&path) {
                 continue;
             }
-            collect_sources_rec(&path, extensions, out, exclude_dirs, include_paths)?;
+            collect_sources_rec(&path, extensions, out, filter, cwd)?;
             continue;
         }
-        if !path.is_file() {
+        let is_file = ft
+            .as_ref()
+            .map(|t| t.is_file())
+            .unwrap_or_else(|| path.is_file());
+        if !(is_file || (is_symlink && path.is_file())) {
             continue;
         }
-        if is_excluded(&path, exclude_dirs, include_paths) {
+        if filter.is_excluded(&path) {
             continue;
         }
         let ext_raw = path.extension().and_then(|v| v.to_str()).unwrap_or("");
-        let ext_lower = ext_raw.to_lowercase();
         let matched = extensions
             .iter()
-            .any(|allowed| *allowed == ext_raw || *allowed == ext_lower);
+            .any(|allowed| allowed.eq_ignore_ascii_case(ext_raw));
         if matched {
-            out.push(normalize_source_path(&path));
+            out.push(normalize_source_path_with_cwd(&path, cwd));
         }
     }
     Ok(())
@@ -229,9 +289,23 @@ fn collect_sources_rec(
 /// More specific patterns win regardless of sign (so `exclude = ["src/luac.c"]`
 /// overrides `include = ["src"]`, while `include = ["src/legacy/allow/**"]`
 /// overrides `exclude = ["src/legacy/**"]`). Ties prefer `include`.
+#[allow(dead_code)]
 pub fn is_excluded(path: &Path, exclude_dirs: &[PathBuf], include_paths: &[String]) -> bool {
-    let pos_spec = best_pattern_specificity(path, include_paths, true);
-    let neg_spec = best_pattern_specificity(path, include_paths, false);
+    if exclude_dirs.is_empty() && !include_paths.iter().any(|p| p.trim().starts_with('!')) {
+        return false;
+    }
+    let cwd = std::env::current_dir().ok();
+    is_excluded_with_cwd(path, exclude_dirs, include_paths, cwd.as_deref())
+}
+
+fn is_excluded_with_cwd(
+    path: &Path,
+    exclude_dirs: &[PathBuf],
+    include_paths: &[String],
+    cwd: Option<&Path>,
+) -> bool {
+    let pos_spec = best_pattern_specificity(path, include_paths, true, cwd);
+    let neg_spec = best_pattern_specificity(path, include_paths, false, cwd);
     match (pos_spec, neg_spec) {
         (Some(p), Some(n)) => n > p,
         (Some(_), None) => false,
@@ -267,21 +341,20 @@ fn best_pattern_specificity(
     path: &Path,
     patterns: &[String],
     positive: bool,
+    cwd: Option<&Path>,
 ) -> Option<(usize, bool, usize)> {
     if patterns.is_empty() {
         return None;
     }
-    let cwd = std::env::current_dir().ok();
     let abs_path = if path.is_absolute() {
         path.to_path_buf()
-    } else if let Some(base) = cwd.as_ref() {
+    } else if let Some(base) = cwd {
         base.join(path)
     } else {
         path.to_path_buf()
     };
     let abs = abs_path.to_string_lossy().replace('\\', "/");
     let rel = cwd
-        .as_ref()
         .and_then(|base| abs_path.strip_prefix(base).ok())
         .map(|p| p.to_string_lossy().replace('\\', "/"))
         .unwrap_or_default();
@@ -332,7 +405,7 @@ fn best_pattern_specificity(
         let candidate = Path::new(norm);
         let full = if candidate.is_absolute() {
             candidate.to_path_buf()
-        } else if let Some(base) = cwd.as_ref() {
+        } else if let Some(base) = cwd {
             base.join(candidate)
         } else {
             candidate.to_path_buf()
@@ -480,12 +553,18 @@ pub fn run_command_sync_output(cmd: &mut Command) -> Result<(), String> {
 
 /// Normalizes a source path to be relative to the current working directory when possible.
 /// Returns the original path unchanged if it cannot be made relative.
+#[allow(dead_code)]
 pub fn normalize_source_path(path: &Path) -> String {
+    let cwd = std::env::current_dir().ok();
+    normalize_source_path_with_cwd(path, cwd.as_deref())
+}
+
+fn normalize_source_path_with_cwd(path: &Path, cwd: Option<&Path>) -> String {
     if !path.is_absolute() {
         return path.to_string_lossy().to_string();
     }
-    if let Ok(base) = std::env::current_dir()
-        && let Ok(rel) = path.strip_prefix(&base)
+    if let Some(base) = cwd
+        && let Ok(rel) = path.strip_prefix(base)
     {
         return format!("./{}", rel.to_string_lossy());
     }
@@ -582,43 +661,88 @@ pub(crate) fn needs_rebuild_with_cache(
     false
 }
 
+/// Checks whether `path` is equal to or inside `root` after stripping Windows
+/// verbatim prefixes (`\\?\`, `\\.\`) and unifying path separators.
+pub(crate) fn path_is_under_normalized(path: &Path, root: &Path) -> bool {
+    if path.starts_with(root) {
+        return true;
+    }
+    let p_clean = crate::utils::fs::strip_verbatim_prefix(path.to_path_buf())
+        .to_string_lossy()
+        .replace('\\', "/");
+    let r_clean = crate::utils::fs::strip_verbatim_prefix(root.to_path_buf())
+        .to_string_lossy()
+        .replace('\\', "/");
+    let p_trimmed = p_clean.trim_end_matches('/');
+    let r_trimmed = r_clean.trim_end_matches('/');
+    if r_trimmed.is_empty() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        if p_trimmed.eq_ignore_ascii_case(r_trimmed) {
+            return true;
+        }
+        let prefix = format!("{r_trimmed}/");
+        p_trimmed.len() > prefix.len()
+            && p_trimmed
+                .get(..prefix.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(&prefix))
+    }
+    #[cfg(not(windows))]
+    {
+        p_trimmed == r_trimmed
+            || p_trimmed
+                .strip_prefix(r_trimmed)
+                .is_some_and(|rest| rest.starts_with('/'))
+    }
+}
+
 /// Extracts deduplicated external header paths (outside `project_root`, inside
 /// any directory in `external_roots`) from the `.d` depfiles corresponding to
-/// `sources`.
+/// `sources`. Returns `None` if any source is missing its `.d` depfile so
+/// callers never trust an incomplete header set for build skipping.
 pub(crate) fn collect_external_dep_headers(
     obj_dir: &Path,
     sources: &[String],
     obj_ext: &str,
     project_root: &Path,
     external_roots: &[PathBuf],
-) -> Vec<PathBuf> {
+) -> Option<Vec<PathBuf>> {
     use std::collections::BTreeSet;
     if external_roots.is_empty() {
-        return Vec::new();
+        return Some(Vec::new());
     }
+    let norm_project_root = crate::utils::fs::canonicalize_path(project_root);
+    let norm_external_roots: Vec<PathBuf> = external_roots
+        .iter()
+        .map(|r| crate::utils::fs::canonicalize_path(r))
+        .collect();
     let mut found = BTreeSet::new();
     for source in sources {
         let obj = object_path(obj_dir, source, obj_ext);
         let d_file = PathBuf::from(obj).with_extension("d");
-        let Ok(content) = fs::read_to_string(&d_file) else {
-            continue;
-        };
+        let content = fs::read_to_string(&d_file).ok()?;
         for dep in parse_d_file(&content) {
             let p = Path::new(&dep);
-            let abs = if p.is_absolute() {
+            let joined = if p.is_absolute() {
                 p.to_path_buf()
             } else {
-                project_root.join(p)
+                norm_project_root.join(p)
             };
-            if abs.starts_with(project_root) {
+            let abs = crate::utils::fs::canonicalize_path(&joined);
+            if path_is_under_normalized(&abs, &norm_project_root) {
                 continue;
             }
-            if external_roots.iter().any(|root| abs.starts_with(root)) {
+            if norm_external_roots
+                .iter()
+                .any(|root| path_is_under_normalized(&abs, root))
+            {
                 found.insert(abs);
             }
         }
     }
-    found.into_iter().collect()
+    Some(found.into_iter().collect())
 }
 
 /// Checks whether the output executable needs to be relinked.
@@ -1180,6 +1304,100 @@ mod tests {
         let content = r"target\obj\main.obj: src\main.c src\utils.h";
         let deps = parse_d_file(content);
         assert_eq!(deps, vec![r"src\main.c", r"src\utils.h"]);
+    }
+
+    #[test]
+    fn parse_d_file_handles_windows_paths_with_escaped_spaces() {
+        let clang_win = "target/debug/obj/main.c.o: ./src/main.c \\\r\n  D:\\a\\dcr\\local\\ library\\public\\ headers\\answer.h\r\n";
+        let deps = parse_d_file(clang_win);
+        assert_eq!(
+            deps,
+            vec![
+                "./src/main.c",
+                r"D:\a\dcr\local library\public headers\answer.h"
+            ]
+        );
+
+        let mingw = "target/debug/obj/main.c.o: src/main.c \\\n  D:/a/dcr/local\\ library/public\\ headers/answer.h\n";
+        let deps = parse_d_file(mingw);
+        assert_eq!(
+            deps,
+            vec![
+                "src/main.c",
+                "D:/a/dcr/local library/public headers/answer.h"
+            ]
+        );
+    }
+
+    #[test]
+    fn path_is_under_normalized_handles_verbatim_and_mixed_slashes() {
+        let root = Path::new(r"\\?\D:\a\dcr\local library\public headers");
+        let header_fwd = Path::new("D:/a/dcr/local library/public headers/answer.h");
+        let header_back = Path::new(r"D:\a\dcr\local library\public headers\answer.h");
+        let sibling = Path::new(r"D:\a\dcr\local library\public headers_other\answer.h");
+        assert!(path_is_under_normalized(header_fwd, root));
+        assert!(path_is_under_normalized(header_back, root));
+        assert!(!path_is_under_normalized(sibling, root));
+    }
+
+    #[test]
+    fn collect_external_dep_headers_tracks_headers_with_spaces() {
+        let dir = temp_dir("ext_headers_spaces");
+        let app = dir.join("app");
+        let ext_inc = dir.join("local library").join("public headers");
+        let obj_dir = app.join("target/debug/obj");
+        fs::create_dir_all(app.join("src")).unwrap();
+        fs::create_dir_all(&ext_inc).unwrap();
+        fs::create_dir_all(&obj_dir).unwrap();
+
+        let src_file = app.join("src/main.c");
+        let header = ext_inc.join("answer.h");
+        fs::write(
+            &src_file,
+            "#include <answer.h>\nint main(void){return 0;}\n",
+        )
+        .unwrap();
+        fs::write(&header, "int answer(void);\n").unwrap();
+
+        let escaped_header = header.to_string_lossy().replace(' ', "\\ ");
+        let d_path = PathBuf::from(object_path(&obj_dir, "./src/main.c", "o")).with_extension("d");
+        fs::write(
+            &d_path,
+            format!("target/debug/obj/main.c.o: ./src/main.c {escaped_header}\n"),
+        )
+        .unwrap();
+
+        let discovered = collect_external_dep_headers(
+            &obj_dir,
+            &["./src/main.c".to_string()],
+            "o",
+            &app,
+            std::slice::from_ref(&ext_inc),
+        )
+        .expect("all .d files present");
+        assert_eq!(
+            discovered,
+            vec![crate::utils::fs::canonicalize_path(&header)]
+        );
+    }
+
+    #[test]
+    fn collect_external_dep_headers_returns_none_when_depfile_missing() {
+        let dir = temp_dir("ext_headers_missing_d");
+        let app = dir.join("app");
+        let ext_inc = dir.join("ext/include");
+        let obj_dir = app.join("target/debug/obj");
+        fs::create_dir_all(&obj_dir).unwrap();
+        fs::create_dir_all(&ext_inc).unwrap();
+
+        let discovered = collect_external_dep_headers(
+            &obj_dir,
+            &["./src/main.c".to_string()],
+            "o",
+            &app,
+            &[ext_inc],
+        );
+        assert!(discovered.is_none());
     }
 
     #[test]

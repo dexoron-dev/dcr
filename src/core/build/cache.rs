@@ -147,6 +147,13 @@ pub(crate) fn write_external_headers(
     fs::write(path, content).map_err(|err| format!("Failed to write ext-headers cache: {err}"))
 }
 
+/// Removes any persisted external-header tracking file so subsequent builds do
+/// not falsely skip when `.d` depfile data was unavailable.
+pub(crate) fn remove_external_headers(profile: &str, target_dir: Option<&str>, project_name: &str) {
+    let path = external_headers_path(profile, target_dir, project_name);
+    let _ = fs::remove_file(path);
+}
+
 fn external_headers_path(profile: &str, target_dir: Option<&str>, project_name: &str) -> PathBuf {
     let file = format!(".dcr-ext-headers-{project_name}");
     match target_dir {
@@ -207,11 +214,11 @@ pub(crate) fn collect_header_files(
     project_root: &Path,
 ) -> Result<Headers, String> {
     let mut headers = Headers::new();
-    let mut roots = Vec::new();
+    let mut raw_roots = Vec::new();
     if ctx.source_roots.is_empty() {
-        roots.push(project_root.join("src"));
+        raw_roots.push(project_root.join("src"));
     } else {
-        roots.extend(ctx.source_roots.iter().cloned());
+        raw_roots.extend(ctx.source_roots.iter().cloned());
     }
     let abs_root = project_root
         .canonicalize()
@@ -221,29 +228,58 @@ pub(crate) fn collect_header_files(
         let p = Path::new(dir).to_path_buf();
         if let Ok(abs_p) = p.canonicalize() {
             if abs_p.starts_with(&abs_root) {
-                roots.push(abs_p);
+                raw_roots.push(abs_p);
             }
         } else if p.starts_with(&abs_root) {
-            roots.push(p);
+            raw_roots.push(p);
         }
     }
-    // Explicit include roots take precedence over enclosing source roots.
-    for root in roots {
-        let root = root.canonicalize().unwrap_or(root);
-        if root.starts_with(&generated_include) {
+
+    // Canonicalize once and deduplicate while preserving precedence (later explicit
+    // include roots override enclosing source roots for library header packaging).
+    let mut canonical_roots: Vec<PathBuf> = Vec::with_capacity(raw_roots.len());
+    for root in raw_roots {
+        let c = root.canonicalize().unwrap_or(root);
+        if c.starts_with(&generated_include) {
             continue;
         }
+        canonical_roots.push(c);
+    }
+
+    let is_library =
+        ctx.package_type == Some("lib") || matches!(ctx.kind, "staticlib" | "sharedlib");
+    let mut roots: Vec<PathBuf> = Vec::with_capacity(canonical_roots.len());
+    if is_library {
+        // Keep only the LAST occurrence of exact duplicate roots so explicit include
+        // roots still take precedence over enclosing source roots without walking twice.
+        for (idx, root) in canonical_roots.iter().enumerate() {
+            if !canonical_roots[idx + 1..].iter().any(|later| later == root) {
+                roots.push(root.clone());
+            }
+        }
+    } else {
+        // For non-library builds, relative header paths are only hashed for the
+        // fingerprint; skip any root already enclosed by a broader directory root.
+        canonical_roots.sort();
+        canonical_roots.dedup();
+        for root in canonical_roots {
+            if !roots
+                .iter()
+                .any(|parent| parent.is_dir() && root.starts_with(parent))
+            {
+                roots.push(root);
+            }
+        }
+    }
+
+    let filter = common::PathFilter::new(ctx.exclude_dirs, ctx.include_paths);
+    for root in roots {
         if root.is_file() && is_header_file(&root) {
-            headers.insert(root.clone(), PathBuf::from(root.file_name().unwrap()));
+            if !filter.is_excluded(&root) {
+                headers.insert(root.clone(), PathBuf::from(root.file_name().unwrap()));
+            }
         } else if root.is_dir() {
-            collect_header_files_rec(
-                &root,
-                &root,
-                &generated_include,
-                &mut headers,
-                ctx.exclude_dirs,
-                ctx.include_paths,
-            )?;
+            collect_header_files_rec(&root, &root, &generated_include, &mut headers, &filter)?;
         }
     }
     Ok(headers)
@@ -255,10 +291,9 @@ fn collect_header_files_rec(
     dir: &Path,
     generated_include: &Path,
     out: &mut Headers,
-    exclude_dirs: &[PathBuf],
-    include_paths: &[String],
+    filter: &common::PathFilter<'_>,
 ) -> Result<(), String> {
-    if common::is_excluded(dir, exclude_dirs, include_paths) && include_paths.is_empty() {
+    if filter.can_skip_dir(dir) {
         return Ok(());
     }
     for entry in fs::read_dir(dir).map_err(|err| format!("read_dir error: {err}"))? {
@@ -268,33 +303,37 @@ fn collect_header_files_rec(
         if path == generated_include {
             continue;
         }
-        if path.is_dir() {
-            if common::is_excluded(&path, exclude_dirs, include_paths) && include_paths.is_empty() {
+        let ft = entry.file_type().ok();
+        let is_dir = ft
+            .as_ref()
+            .map(|t| t.is_dir())
+            .unwrap_or_else(|| path.is_dir());
+        let is_symlink = ft.as_ref().is_some_and(|t| t.is_symlink());
+        if is_dir || (is_symlink && path.is_dir()) {
+            if filter.can_skip_dir(&path) {
                 continue;
             }
-            collect_header_files_rec(
-                root,
-                &path,
-                generated_include,
-                out,
-                exclude_dirs,
-                include_paths,
-            )?;
+            collect_header_files_rec(root, &path, generated_include, out, filter)?;
             continue;
         }
-        if !path.is_file() {
+        let is_file = ft
+            .as_ref()
+            .map(|t| t.is_file())
+            .unwrap_or_else(|| path.is_file());
+        if !(is_file || (is_symlink && path.is_file())) {
             continue;
         }
-        if common::is_excluded(&path, exclude_dirs, include_paths) {
+        if !is_header_file(&path) {
             continue;
         }
-        if is_header_file(&path) {
-            let relative = path
-                .strip_prefix(root)
-                .map_err(|err| err.to_string())?
-                .to_path_buf();
-            out.insert(path, relative);
+        if filter.is_excluded(&path) {
+            continue;
         }
+        let relative = path
+            .strip_prefix(root)
+            .map_err(|err| err.to_string())?
+            .to_path_buf();
+        out.insert(path, relative);
     }
     Ok(())
 }

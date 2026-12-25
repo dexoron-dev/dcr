@@ -20,7 +20,7 @@
 use crate::core::build::builder::{BuildContext, build as build_project, collect_sources};
 use crate::core::build::cache::{
     collect_header_files, collect_lib_files, compute_build_fingerprint, read_external_headers,
-    should_skip_build, write_build_fingerprint, write_external_headers,
+    remove_external_headers, should_skip_build, write_build_fingerprint, write_external_headers,
 };
 use crate::core::build::common;
 use crate::core::build::report::{
@@ -162,15 +162,21 @@ fn build_all(
             .ok_or_else(|| "Workspace root has no members defined".to_string())?;
         let members: Vec<_> = if let Some(filter_name) = workspace {
             ws.members
-                .into_iter()
+                .iter()
                 .filter(|m| m.name == filter_name)
+                .cloned()
                 .collect()
         } else {
-            ws.members
+            ws.members.clone()
         };
         if members.is_empty() {
             return Err("No matching workspace members to build".to_string());
         }
+        let ws_ctx = WorkspaceBuildContext {
+            root,
+            workspace: &ws,
+            root_config: config,
+        };
         for member in &members {
             build_project_at(
                 &member.path,
@@ -181,7 +187,7 @@ fn build_all(
                 &[],
                 force,
                 verbose,
-                Some(root),
+                Some(&ws_ctx),
                 resolve_options,
                 cancel,
                 &mut *rep,
@@ -252,6 +258,11 @@ fn build_all(
             });
         }
         if let Some(ws) = parse_workspace(config, profile, build_target.as_deref(), root)? {
+            let ws_ctx = WorkspaceBuildContext {
+                root,
+                workspace: &ws,
+                root_config: config,
+            };
             if let Some(filter_name) = workspace {
                 for member in ws.members.iter().filter(|m| m.name == filter_name) {
                     build_project_at(
@@ -263,7 +274,7 @@ fn build_all(
                         &[],
                         force,
                         verbose,
-                        Some(root),
+                        Some(&ws_ctx),
                         resolve_options,
                         cancel,
                         &mut *rep,
@@ -271,13 +282,12 @@ fn build_all(
                 }
             } else {
                 build_workspace(
-                    &ws,
+                    &ws_ctx,
                     profile,
                     build_target.as_deref(),
                     *explicit_target,
                     force,
                     verbose,
-                    Some(root),
                     resolve_options,
                     cancel,
                     &mut *rep,
@@ -321,21 +331,28 @@ fn build_all(
     Ok(elapsed)
 }
 
+/// Shared pre-parsed workspace context passed to every member build so the
+/// root `dcr.toml` and dependency topology are not reparsed per member.
+struct WorkspaceBuildContext<'a> {
+    root: &'a Path,
+    workspace: &'a crate::core::workspace::Workspace,
+    root_config: &'a Config,
+}
+
 /// Builds each workspace member in order (flat loop, not recursive into nested workspaces).
 #[allow(clippy::too_many_arguments)]
 fn build_workspace(
-    workspace: &crate::core::workspace::Workspace,
+    ws_ctx: &WorkspaceBuildContext<'_>,
     profile: &str,
     target: Option<&str>,
     explicit_target: bool,
     force: bool,
     verbose: bool,
-    workspace_root: Option<&Path>,
     resolve_options: ResolveOptions,
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
 ) -> Result<(), String> {
-    for member in &workspace.members {
+    for member in &ws_ctx.workspace.members {
         build_project_at(
             &member.path,
             None,
@@ -345,7 +362,7 @@ fn build_workspace(
             &[],
             force,
             verbose,
-            workspace_root,
+            Some(ws_ctx),
             resolve_options,
             cancel,
             &mut *rep,
@@ -365,7 +382,7 @@ fn build_project_at(
     exclude_dirs: &[std::path::PathBuf],
     force: bool,
     verbose: bool,
-    workspace_root: Option<&Path>,
+    workspace_ctx: Option<&WorkspaceBuildContext<'_>>,
     resolve_options: ResolveOptions,
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
@@ -380,7 +397,7 @@ fn build_project_at(
         exclude_dirs,
         force,
         verbose,
-        workspace_root,
+        workspace_ctx,
         resolve_options,
         cancel,
         rep,
@@ -399,7 +416,7 @@ fn build_project_at_with_stack(
     exclude_dirs: &[std::path::PathBuf],
     force: bool,
     verbose: bool,
-    workspace_root: Option<&Path>,
+    workspace_ctx: Option<&WorkspaceBuildContext<'_>>,
     resolve_options: ResolveOptions,
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
@@ -426,7 +443,7 @@ fn build_project_at_with_stack(
         exclude_dirs,
         force,
         verbose,
-        workspace_root,
+        workspace_ctx,
         resolve_options,
         cancel,
         rep,
@@ -447,7 +464,7 @@ fn build_project_at_inner(
     exclude_dirs: &[std::path::PathBuf],
     force: bool,
     verbose: bool,
-    workspace_root: Option<&Path>,
+    workspace_ctx: Option<&WorkspaceBuildContext<'_>>,
     resolve_options: ResolveOptions,
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
@@ -456,20 +473,21 @@ fn build_project_at_inner(
     if cancel.load(Ordering::SeqCst) {
         return Err("Build interrupted".to_string());
     }
+    let workspace_root = workspace_ctx.map(|ctx| ctx.root);
     let items = check_dir(project_root.to_str())
         .map_err(|_| "Failed to read project directory".to_string())?;
     if !items.contains(&"dcr.toml".to_string()) {
         return Err("dcr.toml file not found".to_string());
     }
     let config_path = project_root.join("dcr.toml");
-    let mut owned_config: Option<Config> = if preloaded_config.is_some() && workspace_root.is_none()
+    let mut owned_config: Option<Config> = if preloaded_config.is_some() && workspace_ctx.is_none()
     {
         None
     } else {
         Some(Config::open(&config_path.to_string_lossy()).map_err(|err| err.to_string())?)
     };
     // Inherit build fields from workspace root if configured
-    if let Some(root) = workspace_root
+    if let Some(ws_ctx) = workspace_ctx
         && let Some(cfg) = owned_config.as_mut()
     {
         let has_inherit = cfg
@@ -477,12 +495,7 @@ fn build_project_at_inner(
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
         if has_inherit {
-            let root_path = root.join("dcr.toml");
-            if root_path.is_file() {
-                let parent_config =
-                    Config::open(&root_path.to_string_lossy()).map_err(|e| e.to_string())?;
-                cfg.merge_parent(&parent_config);
-            }
+            cfg.merge_parent(ws_ctx.root_config);
         }
     }
     let config: &Config = match (&owned_config, preloaded_config) {
@@ -667,12 +680,9 @@ fn build_project_at_inner(
     let mut ws_lib_dirs = Vec::new();
     let mut ws_libs = Vec::new();
 
-    if let Some(wroot) = workspace_root {
-        let wroot_toml = wroot.join("dcr.toml");
-        if wroot_toml.is_file()
-            && let Ok(wroot_config) = Config::open(&wroot_toml.to_string_lossy())
-            && let Ok(Some(ws)) =
-                crate::core::workspace::parse_workspace(&wroot_config, profile, build_target, wroot)
+    if let Some(ws_ctx) = workspace_ctx {
+        let wroot = ws_ctx.root;
+        let ws = ws_ctx.workspace;
         {
             let current_abs = project_root
                 .canonicalize()
@@ -1004,17 +1014,12 @@ fn build_project_at_inner(
     let sources = collect_sources(&ctx)?;
     let headers = collect_header_files(&ctx, project_root)?;
     let lib_files = collect_lib_files(&ctx);
-    let abs_project_root = project_root
-        .canonicalize()
-        .unwrap_or_else(|_| project_root.to_path_buf());
+    let abs_project_root = crate::utils::fs::canonicalize_path(project_root);
     let external_include_roots: Vec<PathBuf> = ctx
         .include_dirs
         .iter()
-        .map(|d| {
-            let p = Path::new(d);
-            p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
-        })
-        .filter(|p| !p.starts_with(&abs_project_root))
+        .map(|d| crate::utils::fs::absolute_join(&abs_project_root, Path::new(d)))
+        .filter(|p| !common::path_is_under_normalized(p, &abs_project_root))
         .collect();
     let tracks_ext_headers = !external_include_roots.is_empty()
         && crate::core::build::builder::builder_for(&resolved_compiler).id() == "cc";
@@ -1087,25 +1092,29 @@ fn build_project_at_inner(
                 Some(dir) => Path::new(dir).join("obj"),
                 None => project_root.join("target").join(ctx.profile).join("obj"),
             };
-            let discovered = common::collect_external_dep_headers(
+            if let Some(discovered) = common::collect_external_dep_headers(
                 &obj_dir,
                 &sources,
                 "o",
                 &abs_project_root,
                 &external_include_roots,
-            );
-            write_external_headers(ctx.profile, ctx.target_dir, ctx.project_name, &discovered)?;
-            if discovered.as_slice() != ext_header_slice {
-                compute_build_fingerprint(
-                    &ctx,
-                    config.raw_text(),
-                    &lock_path,
-                    &sources,
-                    &headers,
-                    &discovered,
-                    &lib_files,
-                )?
+            ) {
+                write_external_headers(ctx.profile, ctx.target_dir, ctx.project_name, &discovered)?;
+                if discovered.as_slice() != ext_header_slice {
+                    compute_build_fingerprint(
+                        &ctx,
+                        config.raw_text(),
+                        &lock_path,
+                        &sources,
+                        &headers,
+                        &discovered,
+                        &lib_files,
+                    )?
+                } else {
+                    fingerprint
+                }
             } else {
+                remove_external_headers(ctx.profile, ctx.target_dir, ctx.project_name);
                 fingerprint
             }
         } else {

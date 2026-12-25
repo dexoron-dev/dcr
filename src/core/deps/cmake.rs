@@ -455,7 +455,12 @@ fn reusable_cache(out: &Path) -> bool {
     cache.lines().any(|l| l == "CMAKE_GENERATOR:INTERNAL=Ninja")
         && cache.lines().any(|l| {
             l.strip_prefix("CMAKE_MAKE_PROGRAM:FILEPATH=")
-                .is_some_and(|p| Path::new(p).file_stem().is_some_and(|s| s == "ninja"))
+                .is_some_and(|p| {
+                    Path::new(p)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|s| s.eq_ignore_ascii_case("ninja"))
+                })
         })
         && !cache
             .lines()

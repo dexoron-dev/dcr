@@ -1,5 +1,55 @@
 # Changelog
 
+## [v0.10.1] - 2026-12-25 "Build Speed, Real-World Benchmarks & Cross-Platform CI"
+
+### RU
+
+**Производительность и движок сборки:**
+
+- **CMake-провайдер без лишней линковки `dcr_probe`** — из CMake File API (`codemodel-v2`) извлекаются реальные build-цели зависимостей и передаются напрямую в Ninja; распарсенные требования использования кэшируются в `usage-cache.json` с валидацией по mtime `CMakeCache.txt` и каталога `reply/`.
+- **Трекер внешних заголовков (`.dcr-ext-headers-<pkg>`)** — fast-skip на повторных сборках работает даже с CMake-зависимостями, при этом правка публичных заголовков зависимости корректно пересобирает проект.
+- **Кэш `pkg-config`** — результаты стандартного `pkg-config` кэшируются в `target/.dcr-pkg-config-cache.json` с проверкой переменных окружения, `--static` и mtime `.pc`-файлов/каталогов (`--force` и пользовательские обёртки `PKG_CONFIG` обходят кэш).
+- **Исправлена коллизия кэша в workspace** — файлы `.dcr-build-<pkg>.hash` и `.dcr-ext-headers-<pkg>` разделены по имени пакета; корень workspace и граф участников больше не перепарсиваются для каждого пакета отдельно.
+- **Ускорен обход исходников и заголовков** — добавлены дедупликация корней в `collect_header_files`, предвычисленный `PathFilter` без повторных `getcwd()`, `entry.file_type()` и общий `MtimeCache` для `.d`-файлов при параллельной сборке.
+- **Убраны лишние операции на `noop`** — `toml_edit::DocumentMut` парсится лениво только при изменении манифеста, корневой `Config` открывается один раз за сборку, Qt-инструменты ищутся в `$PATH` только при `qt = true` или наличии `steps`, а `.dcr/build-info.json` и `.dcr/toolchain.json` не перезаписываются с `fsync()`, если метаданные не изменились.
+- **Инкрементальная упаковка библиотек** — `package_library` синхронизирует только изменившиеся и удалённые заголовки/артефакты вместо удаления `target/include`, сохраняя `mtime` неизменённых файлов.
+- **Исправлен приоритет `exclude` / `include`** — более специфичный паттерн (например, `exclude = ["upstream/src/luac.c"]`) теперь корректно перебивает более широкий каталог `include = ["upstream/src"]`.
+
+**Новые возможности `dcr.toml` и Cargo:**
+
+- Добавлены настройки **`build.pipe`** (флаг `-pipe` для GCC/Clang), **`build.use_linker`** (`"auto"`, `"mold"`, `"lld"`, `"gold"`, `"bfd"` → `-fuse-ld=...`) и **`build.jobs`** (алиас числа потоков компиляции, с поддержкой профилей).
+- Удалена неиспользуемая зависимость `env_logger` (минус 16 тяжёлых транзитивных крейтов, включая `jiff` и `regex`); релизный профиль переведён на `opt-level = 3`, `lto = "thin"`, `codegen-units = 4`, а для минимального размера бинарника добавлен `[profile.release-small]`.
+
+**Бенчмарки, примеры и CI/CD:**
+
+- **Кроссплатформенный `benchmarks/bench.py`** — поддержка Linux, macOS и Windows, базовый компилятор **Clang** (`--compiler clang|gcc`), новые сценарии `scale` (64 файла), `workspace` и `dep_header`, режим сравнения двух прогонов `--compare`, автогенерация `badge.json` (Shields.io) и новый дизайн HTML/PDF-отчётов в стиле сайта DCR.
+- **Реальные проекты в `examples/` и `--suite real`** — эталонные конфиги `dcr.toml` для полноценной сборки **Lua 5.4.7 CLI**, **SQLite 3 CLI**, **Meta Zstandard 1.5.7 CLI** и **C++17 `fmtlib/fmt` 11.1.4**.
+- **CI/CD** — добавлен workflow `benchmarks.yml` (автозапуск на тегах `v*` и ручной запуск с выбором платформ/наборов/компиляторов, публикацией в Job Summary, артефактах и бейдже `README.md`); оптимизированы `release.yml` (переиспользование Linux-бинарников в пакетах, `taiki-e/install-action`, `rust-cache`) и `ci.yml` (убран неиспользуемый вывод `sccache`).
+
+### EN
+
+**Build Performance & Engine:**
+
+- **CMake provider without dummy `dcr_probe` linking** — extract real dependency build targets from CMake File API (`codemodel-v2`) and invoke Ninja directly; cache parsed usage requirements in `usage-cache.json` validated against `CMakeCache.txt` and `reply/` mtimes.
+- **External header tracking (`.dcr-ext-headers-<pkg>`)** — enable fast-skip on unchanged builds with CMake dependencies while still rebuilding whenever a dependency's public header changes.
+- **`pkg-config` cache** — cache default `pkg-config` results in `target/.dcr-pkg-config-cache.json` validated by env vars, `--static`, and `.pc` file/directory mtimes (`--force` and custom `PKG_CONFIG` wrappers bypass the cache).
+- **Fixed workspace cache collisions** — namespace `.dcr-build-<pkg>.hash` and `.dcr-ext-headers-<pkg>` by package name, and pass pre-parsed workspace metadata into member builds.
+- **Faster source & header traversal** — deduplicate overlapping header roots, precompute `PathFilter` to eliminate per-file `getcwd()` calls, use `entry.file_type()`, and share an `MtimeCache` across parallel `.d` depfile checks.
+- **Eliminated redundant `noop` overhead** — parse `toml_edit::DocumentMut` lazily on write only, open root `Config` once per build, scan `$PATH` for Qt tools only when `qt = true` or steps exist, and skip rewriting `.dcr/*.json` (`fsync`) when metadata is unchanged.
+- **Incremental library packaging** — sync only changed/stale headers and library artifacts in `package_library` to preserve `mtime` on unchanged headers.
+- **Fixed `exclude` / `include` precedence** — more specific patterns (e.g. `exclude = ["upstream/src/luac.c"]`) now take precedence over broader directory includes (`include = ["upstream/src"]`).
+
+**New `dcr.toml` Options & Cargo Profiles:**
+
+- Added **`build.pipe`** (`-pipe` for GCC/Clang), **`build.use_linker`** (`"auto"`, `"mold"`, `"lld"`, `"gold"`, `"bfd"` → `-fuse-ld=...`), and **`build.jobs`** (profile-aware parallelism setting).
+- Removed unused `env_logger` dependency (dropping 16 transitive crates including `jiff` and `regex`); switched `[profile.release]` to `opt-level = 3`, `lto = "thin"`, `codegen-units = 4`, and added `[profile.release-small]`.
+
+**Benchmarks, Real-World Examples & CI/CD:**
+
+- **Cross-platform `benchmarks/bench.py`** — Linux, macOS, and Windows support, **Clang** as default compiler (`--compiler clang|gcc`), new `scale`, `workspace`, and `dep_header` scenarios, `--compare` baseline diff mode, Shields.io `badge.json`, and a dark report theme aligned with the DCR website.
+- **Real-world reference projects in `examples/` & `--suite real`** — full upstream builds for **Lua 5.4.7 CLI**, **SQLite 3 CLI**, **Meta Zstandard 1.5.7 CLI**, and **C++17 `fmtlib/fmt` 11.1.4**.
+- **CI/CD** — added `benchmarks.yml` (runs on `v*` tags and `workflow_dispatch` with platform/suite/compiler toggles, Job Summary, artifacts, and README badge updates); optimized `release.yml` (reuse built Linux binaries for deb/rpm/snap, `taiki-e/install-action`, `rust-cache`) and cleaned up unused `sccache` steps in `ci.yml`.
+
 ## [v0.10.0] - 2026-12-22 "CMake Integration & Incremental Build Optimization"
 
 ### RU
