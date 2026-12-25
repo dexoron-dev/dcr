@@ -360,9 +360,19 @@ jobs:
           cargo deb --no-build --no-strip --target ${{ matrix.target }}
           mkdir -p dist-packages && cp target/${{ matrix.target }}/debian/*.deb dist-packages/
 
+      - name: Cache cargo-generate-rpm
+        if: matrix.package_type == 'rpm'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-generate-rpm
+          key: cargo-generate-rpm-${{ runner.os }}-v1
+
       - name: Install cargo-generate-rpm
         if: matrix.package_type == 'rpm'
-        uses: taiki-e/install-action@cargo-generate-rpm
+        run: |
+          if ! command -v cargo-generate-rpm >/dev/null 2>&1; then
+            cargo install cargo-generate-rpm --locked
+          fi
 
       # ── RPM Build ──
       - name: Build RPM Package
@@ -486,7 +496,7 @@ jobs:
         include:
           - os: macos-15-intel
             target: x86_64-apple-darwin
-          - os: macos-latest
+          - os: macos-15
             target: aarch64-apple-darwin
     runs-on: ${{ matrix.os }}
     steps:
@@ -989,7 +999,7 @@ jobs:
           }
 
           package() {
-            cd "\$srcdir/\$pkgname-${PKGVER_ORIG}"
+            cd "\$srcdir/dcr-${PKGVER_ORIG}"
             install -Dm755 "target/release/dcr" "\$pkgdir/usr/bin/dcr"
             install -Dm644 LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE"
             for manpage in man/man1/*.1; do

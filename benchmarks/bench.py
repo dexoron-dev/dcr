@@ -174,7 +174,7 @@ def variants(specs, root=ROOT):
 
 def matrix_builds(path):
     """Allow only profile overrides, never commands or arbitrary environment keys."""
-    matrix = tomllib.loads(path.read_text())
+    matrix = tomllib.loads(path.read_text(encoding="utf-8"))
     if not matrix:
         raise ValueError("Empty Cargo matrix")
     for name, options in matrix.items():
@@ -271,7 +271,7 @@ def _rewrite_compilers(p, cc, cxx):
     ar_tool = find_archiver()
     for name in ("dcr.toml", "Makefile", "build.ninja", "CMakeLists.txt", "meson.build"):
         for path in p.rglob(name):
-            text = path.read_text()
+            text = path.read_text(encoding="utf-8")
             updated = text
             if name in ("dcr.toml", "Makefile", "build.ninja"):
                 if cc != "gcc" or cxx != "g++":
@@ -309,7 +309,7 @@ def _rewrite_compilers(p, cc, cxx):
                 elif name == "Makefile":
                     updated = re.sub(r"^bench:", "bench.exe:", updated, flags=re.M)
             if updated != text:
-                path.write_text(updated)
+                path.write_text(updated, encoding="utf-8")
 
 
 def _materialize_scale(p, cc):
@@ -819,10 +819,10 @@ def commands(case, tool, binary, jobs, compiler="clang"):
 
 
 def change(path, old, new):
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     if text.count(old) != 1:
         raise ValueError(f"Expected one {old!r} in {path}")
-    path.write_text(text.replace(old, new))
+    path.write_text(text.replace(old, new), encoding="utf-8")
 
 
 def _expected_initial(case):
@@ -955,15 +955,15 @@ def measure(
         expect_relink = False
         if step == "source":
             if case == "lua":
-                with (p / "upstream/src/lua.c").open("a") as f:
+                with (p / "upstream/src/lua.c").open("a", encoding="utf-8") as f:
                     f.write("\n/* dcr-bench-source-edit */\n")
                 expect_relink = True
             elif case == "sqlite":
-                with (p / "upstream/shell.c").open("a") as f:
+                with (p / "upstream/shell.c").open("a", encoding="utf-8") as f:
                     f.write("\n/* dcr-bench-source-edit */\n")
                 expect_relink = True
             elif case == "zstd":
-                with (p / "upstream/programs/zstdcli.c").open("a") as f:
+                with (p / "upstream/programs/zstdcli.c").open("a", encoding="utf-8") as f:
                     f.write("\n/* dcr-bench-source-edit */\n")
                 expect_relink = True
             else:
@@ -976,15 +976,15 @@ def measure(
                 expected = str(int(expected) + 5)
         elif step == "header":
             if case == "lua":
-                with (p / "upstream/src/lua.h").open("a") as f:
+                with (p / "upstream/src/lua.h").open("a", encoding="utf-8") as f:
                     f.write("\n/* dcr-bench-header-edit */\n")
                 expect_relink = True
             elif case == "sqlite":
-                with (p / "upstream/sqlite3.h").open("a") as f:
+                with (p / "upstream/sqlite3.h").open("a", encoding="utf-8") as f:
                     f.write("\n/* dcr-bench-header-edit */\n")
                 expect_relink = True
             elif case == "zstd":
-                with (p / "upstream/lib/zstd.h").open("a") as f:
+                with (p / "upstream/lib/zstd.h").open("a", encoding="utf-8") as f:
                     f.write("\n/* dcr-bench-header-edit */\n")
                 expect_relink = True
             else:
@@ -1152,11 +1152,13 @@ def execute(args, out):
     out.mkdir(parents=True, exist_ok=False)
 
     def save():
-        (out / "environment.json").write_text(json.dumps(info, indent=2) + "\n")
+        (out / "environment.json").write_text(
+            json.dumps(info, indent=2) + "\n", encoding="utf-8"
+        )
 
     save()
     rng = random.Random(args.seed)
-    with (out / "raw.csv").open("w", newline="") as stream:
+    with (out / "raw.csv").open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream, lineterminator="\n")
         writer.writerow(["round", "case", "tool", "step", "ms", "output"])
         for r in range(1, args.rounds + 1):
@@ -1194,6 +1196,9 @@ def execute(args, out):
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=["systems", "builds"], default="systems")
     parser.add_argument(

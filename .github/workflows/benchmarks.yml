@@ -49,6 +49,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
 
 jobs:
   config:
@@ -204,7 +206,7 @@ jobs:
     name: macOS · clang
     needs: config
     if: ${{ needs.config.outputs.run_macos == 'true' && needs.config.outputs.run_clang == 'true' }}
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -329,7 +331,7 @@ jobs:
 
       - name: Publish Job Summary
         shell: pwsh
-        run: Get-Content target/bench-out/results.md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        run: Get-Content -Encoding utf8 target/bench-out/results.md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
 
       - name: Upload benchmark report artifact
         uses: actions/upload-artifact@v4
@@ -375,8 +377,8 @@ jobs:
               "|---|---|---:|",
           ]
           for d in dirs:
-              badge = json.loads((d / "badge.json").read_text())
-              env = json.loads((d / "environment.json").read_text())
+              badge = json.loads((d / "badge.json").read_text(encoding="utf-8"))
+              env = json.loads((d / "environment.json").read_text(encoding="utf-8"))
               lines.append(
                   f"| `{d.name}` ({env.get('platform', '')}) | {badge['message']} | {len(env.get('tests', []))} |"
               )
@@ -388,8 +390,8 @@ jobs:
                       shutil.copy2(src, target_sub / fname)
 
           summary_md = "\n".join(lines) + "\n"
-          (out_dir / "SUMMARY.md").write_text(summary_md)
-          with open(pathlib.Path.cwd() / "summary.md", "w") as f:
+          (out_dir / "SUMMARY.md").write_text(summary_md, encoding="utf-8")
+          with open(pathlib.Path.cwd() / "summary.md", "w", encoding="utf-8") as f:
               f.write(summary_md)
 
           primary = next((d for d in dirs if d.name == "benchmark-linux-clang"), dirs[0])
