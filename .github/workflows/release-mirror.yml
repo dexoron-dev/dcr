@@ -126,7 +126,7 @@ jobs:
           remote="https://oauth2:${GITVERSE_PAT}@gitverse.ru/${GITVERSE_ORG}/${GITVERSE_REPO}.git"
           git clone --mirror "https://github.com/${GITHUB_REPOSITORY}.git" mirror.git
           git -C mirror.git remote add gitverse "$remote"
-          git -C mirror.git push gitverse "refs/tags/${TAG}:refs/tags/${TAG}"
+          git -C mirror.git push --force gitverse "refs/tags/${TAG}:refs/tags/${TAG}"
 
           title=$(jq -r '.name // .tag_name' release.json)
           notes=$(jq -r '.body // ""' release.json)
@@ -208,8 +208,8 @@ jobs:
           remote="https://anyname:${SOURCECRAFT_PAT}@git.sourcecraft.dev/${SOURCECRAFT_ORG}/${SOURCECRAFT_REPO}.git"
           git clone "$remote" sourcecraft
           git -C sourcecraft remote add github "https://github.com/${GITHUB_REPOSITORY}.git"
-          git -C sourcecraft fetch github "refs/tags/${TAG}:refs/tags/${TAG}"
-          git -C sourcecraft push origin "refs/tags/${TAG}"
+          git -C sourcecraft fetch --force github "refs/tags/${TAG}:refs/tags/${TAG}"
+          git -C sourcecraft push --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
 
           title=$(jq -r '.name // .tag_name' release.json)
           notes=$(jq -r '.body // ""' release.json)

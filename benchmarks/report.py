@@ -3,6 +3,7 @@
 import csv
 import json
 import math
+import sys
 from collections import defaultdict
 from html import escape
 from pathlib import Path
@@ -56,8 +57,16 @@ NAMES = {
 }
 
 
+def _safe_print(text):
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        enc = sys.stdout.encoding or "ascii"
+        print(text.encode(enc, errors="replace").decode(enc))
+
+
 def read_run(out):
-    info = json.loads((out / "environment.json").read_text())
+    info = json.loads((out / "environment.json").read_text(encoding="utf-8"))
     if not info["complete"]:
         raise ValueError("Incomplete benchmark")
     expected = {(c, s, t) for c, s in info["tests"] for t in info["tools"]}
@@ -71,7 +80,7 @@ def read_run(out):
         )
     samples = defaultdict(dict)
     outputs = defaultdict(set)
-    with (out / "raw.csv").open() as f:
+    with (out / "raw.csv").open(encoding="utf-8", newline="") as f:
         for row in csv.DictReader(f):
             k = row["case"], row["step"], row["tool"]
             i = int(row["round"])
@@ -127,7 +136,7 @@ def aggregate(info, samples):
 
 
 def write_csv(out, rows, scores):
-    with (out / "summary.csv").open("w") as f:
+    with (out / "summary.csv").open("w", encoding="utf-8", newline="") as f:
         w = csv.writer(f, lineterminator="\n")
         w.writerow(
             [
@@ -143,7 +152,7 @@ def write_csv(out, rows, scores):
         )
         for *row, ratio in rows:
             w.writerow([*row, round(ratio, 6)])
-    with (out / "ranking.csv").open("w") as f:
+    with (out / "ranking.csv").open("w", encoding="utf-8", newline="") as f:
         w = csv.writer(f, lineterminator="\n")
         w.writerow(["tool", "geomean_relative_time", "wins", "over_20_percent"])
         for t, (score, wins, gaps) in sorted(scores.items(), key=lambda x: x[1][0]):
@@ -173,7 +182,7 @@ def pdf(text, path, width):
 
 
 def _wrap_html(title, tag, body_html):
-    css = Path(__file__).with_name("report.css").read_text()
+    css = Path(__file__).with_name("report.css").read_text(encoding="utf-8")
     return (
         f'<!doctype html><html lang="ru"><meta charset="utf-8">'
         f'<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -480,13 +489,15 @@ def render(out, formats):
     )
     text = _wrap_html(title, tag, "".join(body))
     if "md" in formats:
-        (out / "results.md").write_text("\n".join(md) + "\n")
+        (out / "results.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     if "html" in formats:
-        (out / "index.html").write_text(text)
+        (out / "index.html").write_text(text, encoding="utf-8")
     if "pdf" in formats:
         pdf(text, out / "benchmark.pdf", max(1240, 360 + len(tools) * 170))
     write_badge(out, info, scores, ranked, label)
-    print("Ranking:", ", ".join(f"{label(t)} {scores[t][0]:.3f}x" for t in ranked))
+    _safe_print(
+        "Ranking: " + ", ".join(f"{label(t)} {scores[t][0]:.3f}x" for t in ranked)
+    )
 
 
 def write_badge(out, info, scores, ranked, label):
@@ -516,7 +527,7 @@ def write_badge(out, info, scores, ranked, label):
         "message": msg,
         "color": color,
     }
-    (out / "badge.json").write_text(json.dumps(payload, indent=2) + "\n")
+    (out / "badge.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
 def render_compare(baseline_dir, candidate_dir, out, formats, tool=None):
@@ -558,7 +569,7 @@ def render_compare(baseline_dir, candidate_dir, out, formats, tool=None):
     slower = sum(r[5] > 5.0 for r in rows)
     best_gain = min(rows, key=lambda r: r[5])
 
-    with (out / "compare.csv").open("w") as f:
+    with (out / "compare.csv").open("w", encoding="utf-8", newline="") as f:
         w = csv.writer(f, lineterminator="\n")
         w.writerow(
             [
@@ -661,12 +672,12 @@ def render_compare(baseline_dir, candidate_dir, out, formats, tool=None):
 
     text = _wrap_html(title, tag, "".join(body))
     if "md" in formats:
-        (out / "compare.md").write_text("\n".join(md) + "\n")
+        (out / "compare.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     if "html" in formats:
-        (out / "compare.html").write_text(text)
+        (out / "compare.html").write_text(text, encoding="utf-8")
     if "pdf" in formats:
         pdf(text, out / "compare.pdf", 1240)
-    print(
+    _safe_print(
         f"Compare: geomean speedup {geo_speedup:.3f}x "
         f"(faster={faster}, same={same}, slower={slower})"
     )

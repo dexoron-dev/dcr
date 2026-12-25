@@ -210,7 +210,7 @@ class BenchmarkTests(unittest.TestCase):
         )
         report.render_compare(base, cand, out, ["csv", "md", "html"])
         self.assertTrue((out / "compare.csv").is_file())
-        md = (out / "compare.md").read_text()
+        md = (out / "compare.md").read_text(encoding="utf-8")
         self.assertIn("-50.0%", md)
         self.assertTrue((out / "compare.html").is_file())
 
@@ -224,7 +224,7 @@ class BenchmarkTests(unittest.TestCase):
         report.write_badge(
             self.root, meta, scores, ["release", "ninja"], lambda t: "Ninja" if t == "ninja" else "DCR"
         )
-        badge = json.loads((self.root / "badge.json").read_text())
+        badge = json.loads((self.root / "badge.json").read_text(encoding="utf-8"))
         self.assertEqual(badge["schemaVersion"], 1)
         self.assertEqual(badge["color"], "22c55e")
         self.assertIn("1.020x vs Ninja 1.070x", badge["message"])
