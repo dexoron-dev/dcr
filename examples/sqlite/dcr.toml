@@ -33,7 +33,7 @@ ldflags = ["-lm"]
 cflags = [
   "-O2",
   "-DNDEBUG",
-  "-D_POSIX_C_SOURCE=200809L",
+  "-D_DARWIN_C_SOURCE",
   "-DSQLITE_THREADSAFE=0",
   "-DSQLITE_OMIT_LOAD_EXTENSION",
   "-DSQLITE_ENABLE_FTS5",
