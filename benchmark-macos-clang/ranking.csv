@@ -1,0 +1,5 @@
+tool,geomean_relative_time,wins,over_20_percent
+ninja,1.110255,23,17
+release,1.160241,22,22
+make,1.168491,15,21
+cmake,1.281674,11,26
