@@ -841,7 +841,8 @@ fn parse_d_file(content: &str) -> Vec<String> {
             in_escape = false;
         } else if c == '\\' {
             match chars.peek() {
-                Some('\n' | '\r' | ' ' | '\t' | '\\') => in_escape = true,
+                Some('\n' | '\r' | ' ' | '\t') => in_escape = true,
+                Some('\\') if !current_path.is_empty() => in_escape = true,
                 Some(_) => current_path.push('\\'),
                 None => current_path.push('\\'),
             }
@@ -1327,6 +1328,14 @@ mod tests {
                 "D:/a/dcr/local library/public headers/answer.h"
             ]
         );
+
+        let unc =
+            "target/obj/main.o: src/main.c \\\\?\\C:\\Users\\test\\local\\ library\\answer.h\n";
+        let deps = parse_d_file(unc);
+        assert_eq!(
+            deps,
+            vec!["src/main.c", r"\\?\C:\Users\test\local library\answer.h"]
+        );
     }
 
     #[test]
@@ -1359,26 +1368,33 @@ mod tests {
         .unwrap();
         fs::write(&header, "int answer(void);\n").unwrap();
 
-        let escaped_header = header.to_string_lossy().replace(' ', "\\ ");
+        let clean_header = crate::utils::fs::canonicalize_path(&header);
         let d_path = PathBuf::from(object_path(&obj_dir, "./src/main.c", "o")).with_extension("d");
-        fs::write(
-            &d_path,
-            format!("target/debug/obj/main.c.o: ./src/main.c {escaped_header}\n"),
-        )
-        .unwrap();
 
-        let discovered = collect_external_dep_headers(
-            &obj_dir,
-            &["./src/main.c".to_string()],
-            "o",
-            &app,
-            std::slice::from_ref(&ext_inc),
-        )
-        .expect("all .d files present");
-        assert_eq!(
-            discovered,
-            vec![crate::utils::fs::canonicalize_path(&header)]
-        );
+        for dep_str in [
+            clean_header.to_string_lossy().replace(' ', "\\ "),
+            clean_header
+                .to_string_lossy()
+                .replace('\\', "/")
+                .replace(' ', "\\ "),
+            header.to_string_lossy().replace(' ', "\\ "),
+        ] {
+            fs::write(
+                &d_path,
+                format!("target/debug/obj/main.c.o: ./src/main.c {dep_str}\n"),
+            )
+            .unwrap();
+
+            let discovered = collect_external_dep_headers(
+                &obj_dir,
+                &["./src/main.c".to_string()],
+                "o",
+                &app,
+                std::slice::from_ref(&ext_inc),
+            )
+            .expect("all .d files present");
+            assert_eq!(discovered, vec![clean_header.clone()]);
+        }
     }
 
     #[test]
