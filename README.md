@@ -4,6 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/dexoron-dev/dcr/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/dexoron-dev/dcr/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/dexoron-dev/dcr/actions/workflows/benchmarks.yml"><img alt="Benchmarks" src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/dexoron-dev/dcr/benchmarks-data/badge.json"></a>
   <a href="https://github.com/dexoron-dev/dcr/releases/latest"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/dexoron-dev/dcr"></a>
   <a href="https://github.com/dexoron-dev/dcr/releases"><img alt="Platform" src="https://img.shields.io/badge/platform-linux%20%7C%20macos%20%7C%20windows-lightgrey"></a>
   <br>
@@ -240,13 +241,17 @@ other in [docs/](docs/), `dcr --help` and `dcr <command> --help`
 
 ---
 
-## Build benchmarks
+## Build benchmarks & real-world examples
 
-[Run the Linux benchmarks](benchmarks/README.md) or inspect the [build system results](benchmarks/results/systems/results.md) and [Cargo profile comparison](benchmarks/results/builds/results.md). The runner uses binaries under this checkout's `target/` directory and checks the output of each C or C++ application.
+[Run the cross-platform benchmarks](benchmarks/README.md) (Linux, macOS, Windows; Clang by default) or inspect the [build system results](benchmarks/results/systems/results.md), [Cargo profile comparison](benchmarks/results/builds/results.md), and the latest [CI benchmark runs](https://github.com/dexoron-dev/dcr/actions/workflows/benchmarks.yml).
 
 ```sh
-python3 benchmarks/bench.py --build --systems dcr make --tests c:clean c:noop --formats csv md
+python3 benchmarks/bench.py --build --systems dcr make ninja --cases c --steps clean noop --formats csv md html
+# Real-world upstream projects (Lua 5.4 CLI, SQLite 3 CLI, Meta zstd CLI, fmtlib/fmt via CMake):
+python3 benchmarks/bench.py --suite real --systems dcr make ninja cmake --formats csv md html
 ```
+
+Reference `dcr.toml` setups for real upstream projects are included in [`examples/lua/`](examples/lua/README.md), [`examples/sqlite/`](examples/sqlite/README.md), [`examples/zstd/`](examples/zstd/README.md), and [`examples/fmt/`](examples/fmt/README.md).
 
 ## Documentation
 

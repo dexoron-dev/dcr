@@ -15,8 +15,8 @@ authors:
     website: "https://dexoron.tech"
   - alias: Kai
     website: "https://github.com/peoplemiau1"
-version: 0.9.6
-date-released: "2026-11-15"
+version: 0.10.1
+date-released: "2026-12-25"
 license: GPL-3.0-or-later
 repository-code: "https://github.com/dexoron-dev/dcr"
 repository-artifact: "https://github.com/dexoron-dev/dcr/releases"

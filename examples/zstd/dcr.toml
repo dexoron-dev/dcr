@@ -1,0 +1,40 @@
+[package]
+name = "zstd"
+version = "1.5.7"
+dcr-version = "0.10.1"
+
+[build]
+language = "c"
+standard = "c99"
+compiler = "clang"
+kind = "bin"
+roots = [
+  "upstream/lib/common",
+  "upstream/lib/compress",
+  "upstream/lib/decompress",
+  "upstream/lib/dictBuilder",
+  "upstream/programs",
+]
+include = [
+  "upstream/lib",
+  "upstream/lib/common",
+  "upstream/lib/compress",
+  "upstream/lib/decompress",
+  "upstream/lib/dictBuilder",
+  "upstream/programs",
+]
+cflags = [
+  "-O2",
+  "-DNDEBUG",
+  "-DZSTD_DISABLE_ASM=1",
+  "-DXXH_NAMESPACE=ZSTD_",
+  "-DZSTD_LEGACY_SUPPORT=0",
+]
+
+[build.linux]
+ldflags = ["-pthread", "-lm"]
+
+[build.macos]
+ldflags = ["-pthread", "-lm"]
+
+[dependencies]

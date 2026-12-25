@@ -1,6 +1,23 @@
-# Бенчмарки DCR 0.10.0
+# Бенчмарки DCR
 
-В наборе 8 проектов и 42 сценария. Можно сравнивать системы сборки или разные бинарники самого DCR. Скрипт разрешает пути от корня репозитория и не ищет DCR в `PATH`. Устанавливать DCR и менять системную версию не нужно.
+В наборе **10 синтетических проектов (56 сценариев)** и **4 реальных проекта (`--suite real`: полноценные CLI Lua 5.4.7, SQLite 3, Meta Zstandard 1.5.7 и C++ `fmt` 11.1.4 — ещё 20 сценариев)**. Базовый компилятор — **Clang** (`--compiler clang`), также поддерживается `--compiler gcc`. Работает на **Linux, macOS и Windows**. Можно сравнивать системы сборки, разные бинарники самого DCR или два сохранённых прогона (`--compare`).
+
+Оформление HTML и PDF отчётов приведено к стилю сайта DCR (тёмная палитра с переключением темы в браузере, карточки KPI и таблицы с пропорциональными полосами). Каждый прогон также формирует `badge.json` (Shields.io endpoint) для бейджа в `README.md`.
+
+### Реальные проекты в `examples/`
+
+Эталонные конфиги `dcr.toml` для сборки настоящих upstream-проектов лежат прямо в репозитории (исходники не дублируются в git-историю DCR, а загружаются по зафиксированным тегам):
+- [`examples/lua/`](../examples/lua/README.md) — полноценный интерпретатор **Lua 5.4.7** (`lua`, ~34 файла C, ~30k LOC, без обёрток)
+- [`examples/sqlite/`](../examples/sqlite/README.md) — полноценная утилита **`sqlite3`** (`sqlite3.c` + `shell.c`, ~280k LOC, без обёрток)
+- [`examples/zstd/`](../examples/zstd/README.md) — полноценный **Meta `zstd` 1.5.7** (~40 production-файлов C в 5 подкаталогах, ~100k+ LOC, без обёрток)
+- [`examples/fmt/`](../examples/fmt/README.md) — C++17 + **`fmt::fmt` 11.1.4** через Git CMake-провайдер DCR
+
+```sh
+# Запустить только реальные проекты (исходники скачиваются и кэшируются вне таймера):
+python3 benchmarks/bench.py --suite real --systems dcr make ninja cmake --formats csv md html
+# Запустить всё вместе (синтетика + реальные проекты):
+python3 benchmarks/bench.py --suite all --systems dcr make ninja cmake --formats csv md html
+```
 
 | Результаты | HTML | PDF для Telegram | Markdown | Замеры |
 |---|---|---|---|---|
@@ -12,7 +29,11 @@
 Команды ниже выполняются из корня репозитория. Нужен Linux с Python 3.11+, GCC, G++, binutils и установленным Rust/Cargo для сборки DCR. Для полного набора нужны также GNU Make, Ninja, CMake, pkg-config, заголовки zlib, Meson и WeasyPrint с системными библиотеками Pango и шрифтом с кириллицей. Проверить работу на одном проекте можно без Meson и WeasyPrint.
 
 ```sh
-python3 benchmarks/bench.py --build --systems dcr make --cases c --steps clean noop --formats csv md
+python3 benchmarks/bench.py --build --systems dcr make ninja --cases c --steps clean noop --formats csv md html
+# С GCC вместо базового Clang:
+python3 benchmarks/bench.py --compiler gcc --systems dcr make ninja cmake --cases c cmake --formats csv md html
+# Сравнение двух прогонов (было -> стало):
+python3 benchmarks/bench.py --compare target/benchmarks/OLD target/benchmarks/NEW --formats csv md html
 ```
 
 Полный запуск с PDF и тремя последовательными повторами без правок:
@@ -41,13 +62,15 @@ python benchmarks/bench.py --mode builds --dcr release fast --tests tiny:clean c
 | `tiny` | Один main.c |
 | `c` | main.c и 12 файлов C |
 | `cpp` | main.cpp и 6 файлов C++ с std::array и std::accumulate |
+| `scale` | Крупный проект: main.c и 64 файла C |
 | `native` | Приложение на C и статическая библиотека из четырёх исходников, описанная средствами каждой системы |
+| `workspace` | Workspace из двух статических библиотек (`math` → `core`) и приложения (`bench`) |
 | `cmake` | То же приложение с библиотекой CMake через именованную цель |
 | `pkg` | Системная zlib через pkg-config, вызов compressBound |
 | `static` | Локальный архив libcore.a |
 | `shared` | Локальная библиотека libcore.so |
 
-У всех проектов есть `clean` (первая сборка), `noop` (без изменений), `source` (правка main), `header` (правка общего заголовка), `rebuild` (полная пересборка с сохранённой конфигурацией). У `native` и `cmake` есть также `library` (правка функции библиотеки). Фильтры пересекаются. Скрипт всегда создаёт базовую сборку для инкрементальных тестов, но учитывает её время только при выборе `clean`. Не выбранные правки не применяются. В полной серии изменения накапливаются в указанном порядке, `rebuild` выполняется последним.
+У всех проектов есть `clean` (первая сборка), `noop` (без изменений), `source` (правка main), `header` (правка общего заголовка), `rebuild` (полная пересборка с сохранённой конфигурацией). У `native`, `workspace` и `cmake` есть также `library` (правка функции библиотеки) и `dep_header` (правка публичного заголовка зависимости). Фильтры пересекаются. Скрипт всегда создаёт базовую сборку для инкрементальных тестов, но учитывает её время только при выборе `clean`. Не выбранные правки не применяются. В полной серии изменения накапливаются в указанном порядке, `rebuild` выполняется последним.
 
 ## Сравнение сборок DCR
 

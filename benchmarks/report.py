@@ -12,11 +12,17 @@ CASES = {
     "tiny": "C · 1 файл",
     "c": "C · 13 файлов",
     "cpp": "C++ · 7 файлов",
+    "scale": "C · 64 файла",
     "native": "Своя библиотека",
+    "workspace": "Workspace · 2 либы + bin",
     "cmake": "Библиотека CMake",
     "pkg": "zlib · pkg-config",
     "static": "Локальная .a",
     "shared": "Локальная .so",
+    "lua": "Real · Lua 5.4.7 CLI",
+    "sqlite": "Real · SQLite 3 CLI",
+    "zstd": "Real · Zstandard 1.5.7 CLI",
+    "fmt": "Real · fmt 11.1.4 (CMake)",
 }
 STEPS = {
     "clean": (
@@ -36,6 +42,10 @@ STEPS = {
     "library": (
         "Правка библиотеки",
         "Изменена реализация функции в одном исходном файле библиотеки.",
+    ),
+    "dep_header": (
+        "Заголовок библиотеки",
+        "Изменена константа в публичном заголовке зависимости (api.h / math_api.h).",
     ),
 }
 NAMES = {
@@ -162,6 +172,43 @@ def pdf(text, path, width):
     document.write_pdf(path)
 
 
+def _wrap_html(title, tag, body_html):
+    css = Path(__file__).with_name("report.css").read_text()
+    return (
+        f'<!doctype html><html lang="ru"><meta charset="utf-8">'
+        f'<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f"<title>{escape(title)} · {escape(tag)}</title>"
+        f"<style>{css}</style><body>{body_html}</body></html>"
+    )
+
+
+def _hero_html(tag, title, subtitle, config_line):
+    return (
+        '<header class="hero">'
+        '<div class="hero-top">'
+        f'<span class="hero-badge">{escape(tag)}</span>'
+        '<span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span>'
+        "</div>"
+        f"<h1>{escape(title)}</h1>"
+        f'<p class="hero-sub">{escape(subtitle)}</p>'
+        f'<p class="hero-env">{escape(config_line)}</p>'
+        "</header>"
+    )
+
+
+def _kpi_strip(items):
+    cards = []
+    for label, value, sub, cls in items:
+        cards.append(
+            '<div class="kpi">'
+            f'<div class="kpi-label">{escape(label)}</div>'
+            f'<div class="kpi-value {cls}">{escape(value)}</div>'
+            f'<div class="kpi-sub">{escape(sub)}</div>'
+            "</div>"
+        )
+    return '<div class="kpi-grid">' + "".join(cards) + "</div>"
+
+
 def render(out, formats):
     info, v = read_run(out)
     med, rows, scores = aggregate(info, v)
@@ -169,26 +216,73 @@ def render(out, formats):
     tools = info["tools"]
     builds = info["builds"]
     variants = info["mode"] == "builds"
+    compiler_name = info.get("compiler", "gcc").upper()
 
     def label(t):
         if t in builds:
             return t if variants else f"DCR · {t}"
-        return NAMES[t]
+        return NAMES.get(t, t)
 
     n = len(info["tests"])
     title = "Сравнение сборок DCR" if variants else "Сколько времени занимает сборка"
     version = " / ".join(
         dict.fromkeys(x["version"].split()[1] for x in builds.values())
     )
-    tag = f"DCR {version}  /  {info['platform']}  /  {info['date'][:10]}"
-    subtitle = f"Вариантов: {len(tools)}   ·   Сценариев: {n}   ·   Повторов: {info['rounds']}   ·   Замеров: {len(v) * info['rounds']}"
+    tag = (
+        f"DCR {version or 'bench'}  /  {compiler_name}  /  {info['platform']}  /  {info['date'][:10]}"
+    )
+    subtitle = (
+        f"Вариантов: {len(tools)}   ·   Сценариев: {n}   ·   "
+        f"Повторов: {info['rounds']}   ·   Замеров: {len(v) * info['rounds']}"
+    )
     config = (
-        f"{info['cpu']}  ·  CPU {', '.join(map(str, info['cpus']))}  ·  {info['flags']}"
+        f"{info['cpu']}  ·  CPU {', '.join(map(str, info['cpus']))}  ·  "
+        f"{info.get('cc', 'gcc')} {info['flags']}"
     )
     md = [f"# {title}", "", tag, "", subtitle, "", config, ""]
-    body = [
-        f"<header><strong>{escape(tag)}</strong><h1>{title}</h1>{subtitle}<br>{escape(config)}</header>"
+    body = [_hero_html(tag, title, subtitle, config)]
+
+    ranked = sorted(tools, key=lambda t: scores[t][0])
+    leader = ranked[0]
+    first_dcr = next((t for t in tools if t in builds), None)
+    kpis = [
+        (
+            "Лидер рейтинга",
+            label(leader),
+            f"Индекс {scores[leader][0]:.3f}× · {scores[leader][1]}/{n} побед",
+            "good",
+        ),
     ]
+    if first_dcr:
+        dcr_rank = ranked.index(first_dcr) + 1
+        kpis.append(
+            (
+                label(first_dcr),
+                f"{scores[first_dcr][0]:.3f}×",
+                f"#{dcr_rank} место · {scores[first_dcr][1]}/{n} первых мест",
+                "accent" if dcr_rank == 1 else "brand",
+            )
+        )
+        kpis.append(
+            (
+                "Отставания >20%",
+                f"{scores[first_dcr][2]} / {n}",
+                "сценариев у " + label(first_dcr),
+                "good" if scores[first_dcr][2] == 0 else "",
+            )
+        )
+    else:
+        kpis.append(("Сценариев", str(n), f"Повторов: {info['rounds']}", "brand"))
+        kpis.append(("Замеров", str(len(v) * info["rounds"]), info["flags"], ""))
+    kpis.append(
+        (
+            "Компилятор",
+            compiler_name,
+            f"{info.get('cc', 'gcc')} · {info['flags']}",
+            "",
+        )
+    )
+    body.append(_kpi_strip(kpis))
 
     def section(heading, note, columns, lines, highlight=()):
         md.extend(
@@ -202,7 +296,13 @@ def render(out, formats):
             ]
         )
         body.append(
-            f'<section><h2>{escape(heading)}</h2><p>{escape(note)}</p><div class="scroll"><table><thead><tr>'
+            "<section>"
+            '<div class="sec-bar">'
+            f'<div class="sec-title-wrap"><h2>{escape(heading)}</h2></div>'
+            '<span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span>'
+            "</div>"
+            f'<p class="sec-note">{escape(note)}</p>'
+            '<div class="sec-body"><div class="scroll"><table><thead><tr>'
         )
         for name in columns:
             body.append(f"<th>{escape(name)}</th>")
@@ -227,9 +327,8 @@ def render(out, formats):
             body.append("</tr>")
             md.append("| " + " | ".join(parts) + " |")
         md.append("")
-        body.append("</tbody></table></div></section>")
+        body.append("</tbody></table></div></div></section>")
 
-    ranked = sorted(tools, key=lambda t: scores[t][0])
     ranknote = "Индекс — среднее геометрическое отношения времени к лучшему в каждом тесте. Меньше — лучше. Вес сценариев одинаковый."
     if variants:
         ranknote += (
@@ -284,7 +383,11 @@ def render(out, formats):
             )
     intro = "Медианы в миллисекундах. Под каждым значением — минимум и максимум. Зелёным выделен лучший результат в строке."
     body.append(
-        f'<div class="legend">{intro} <button onclick="document.body.classList.toggle(\'compact\')">Разброс</button></div>'
+        f'<div class="legend"><span>{intro}</span>'
+        '<div class="legend-actions">'
+        '<button onclick="document.body.classList.toggle(\'compact\')">Разброс</button>'
+        '<button onclick="document.body.classList.toggle(\'light\')">Тема</button>'
+        "</div></div>"
     )
     md += ["Медиана в миллисекундах. Минимум в строке выделен жирным.", ""]
 
@@ -305,7 +408,7 @@ def render(out, formats):
             f"{number:02} · {heading}",
             note,
             ["Проект"] + [label(t) for t in tools],
-            [(CASES[c], cells([(c, step, t) for t in tools])) for c in cases],
+            [(CASES.get(c, c), cells([(c, step, t) for t in tools])) for c in cases],
             [i for i, t in enumerate(tools) if t in builds and not variants],
         )
     extras = [
@@ -322,7 +425,7 @@ def render(out, formats):
             ["Проект", "Первый", "Второй", "Третий"],
             [
                 (
-                    CASES[c] + (f" · {t}" if len(builds) > 1 else ""),
+                    CASES.get(c, c) + (f" · {t}" if len(builds) > 1 else ""),
                     cells([(c, s, t) for s in ("noop", "noop2", "noop3")]),
                 )
                 for c, t in extras
@@ -366,22 +469,204 @@ def render(out, formats):
         versions,
     ]
     body.append(
-        "<section><h2>Как читать результаты</h2><ul>"
+        "<section>"
+        '<div class="sec-bar"><h2>Как читать результаты</h2>'
+        '<span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div>'
+        '<div class="sec-body"><ul>'
         + "".join(f"<li>{escape(note)}</li>" for note in notes)
         + "</ul>"
         + "".join(f'<p class="meta">{escape(line)}</p>' for line in details)
-        + f'<p class="meta">{escape(versions)}</p></section><div id="end"></div>'
+        + f'<p class="meta">{escape(versions)}</p></div></section><div id="end"></div>'
     )
-    css = Path(__file__).with_name("report.css").read_text()
-    text = (
-        f'<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{title} · {escape(tag)}</title><style>{css}</style><body>'
-        + "".join(body)
-        + "</body></html>"
-    )
+    text = _wrap_html(title, tag, "".join(body))
     if "md" in formats:
         (out / "results.md").write_text("\n".join(md) + "\n")
     if "html" in formats:
         (out / "index.html").write_text(text)
     if "pdf" in formats:
-        pdf(text, out / "benchmark.pdf", max(1200, 350 + len(tools) * 165))
+        pdf(text, out / "benchmark.pdf", max(1240, 360 + len(tools) * 170))
+    write_badge(out, info, scores, ranked, label)
     print("Ranking:", ", ".join(f"{label(t)} {scores[t][0]:.3f}x" for t in ranked))
+
+
+def write_badge(out, info, scores, ranked, label):
+    """Write a Shields.io endpoint JSON summary for README badges."""
+    builds = info["builds"]
+    n = len(info["tests"])
+    first_dcr = next((t for t in ranked if t in builds), None)
+    if not first_dcr:
+        return
+    dcr_score, dcr_wins, _ = scores[first_dcr]
+    dcr_rank = ranked.index(first_dcr) + 1
+    comp = info.get("compiler", "clang")
+    ref = next((t for t in ranked if t == "ninja"), None) or next(
+        (t for t in ranked if t != first_dcr), None
+    )
+    if ref:
+        msg = (
+            f"DCR {dcr_score:.3f}x vs {label(ref)} {scores[ref][0]:.3f}x "
+            f"({dcr_wins}/{n} wins · {comp})"
+        )
+    else:
+        msg = f"DCR {dcr_score:.3f}x ({n} scenarios · {comp})"
+    color = "22c55e" if dcr_rank == 1 else ("4a5fd9" if dcr_score <= 1.05 else "eab308")
+    payload = {
+        "schemaVersion": 1,
+        "label": "benchmarks",
+        "message": msg,
+        "color": color,
+    }
+    (out / "badge.json").write_text(json.dumps(payload, indent=2) + "\n")
+
+
+def render_compare(baseline_dir, candidate_dir, out, formats, tool=None):
+    """Compare two completed benchmark runs and render delta CSV/MD/HTML/PDF."""
+    base_info, base_v = read_run(baseline_dir)
+    cand_info, cand_v = read_run(candidate_dir)
+    base_med = {k: median(v) for k, v in base_v.items()}
+    cand_med = {k: median(v) for k, v in cand_v.items()}
+
+    def pick_tool(info):
+        if tool:
+            if tool not in info["tools"]:
+                raise ValueError(f"Tool {tool!r} not in {info['tools']}")
+            return tool
+        for t in info["tools"]:
+            if t in info["builds"]:
+                return t
+        return info["tools"][0]
+
+    base_tool = pick_tool(base_info)
+    cand_tool = pick_tool(cand_info)
+    cand_set = {tuple(x) for x in cand_info["tests"]}
+    shared = [tuple(x) for x in base_info["tests"] if tuple(x) in cand_set]
+    if not shared:
+        raise ValueError("No overlapping (case, step) tests between runs")
+
+    rows = []
+    for c, s in shared:
+        old = base_med[c, s, base_tool]
+        new = cand_med[c, s, cand_tool]
+        delta_ms = new - old
+        delta_pct = (new - old) / old * 100.0
+        speedup = old / new
+        rows.append((c, s, old, new, delta_ms, delta_pct, speedup))
+
+    geo_speedup = geometric_mean(r[6] for r in rows)
+    faster = sum(r[5] < -5.0 for r in rows)
+    same = sum(-5.0 <= r[5] <= 5.0 for r in rows)
+    slower = sum(r[5] > 5.0 for r in rows)
+    best_gain = min(rows, key=lambda r: r[5])
+
+    with (out / "compare.csv").open("w") as f:
+        w = csv.writer(f, lineterminator="\n")
+        w.writerow(
+            [
+                "case",
+                "step",
+                "baseline_ms",
+                "candidate_ms",
+                "delta_ms",
+                "delta_pct",
+                "speedup",
+            ]
+        )
+        for c, s, old, new, dms, dpct, spd in rows:
+            w.writerow(
+                [c, s, round(old, 4), round(new, 4), round(dms, 4), round(dpct, 2), round(spd, 4)]
+            )
+
+    title = "Сравнение прогонов (Baseline vs Candidate)"
+    base_tag = f"{baseline_dir.name} ({base_tool})"
+    cand_tag = f"{candidate_dir.name} ({cand_tool})"
+    tag = f"{base_tag}  →  {cand_tag}"
+    subtitle = (
+        f"Общих сценариев: {len(rows)}   ·   Ускорение (geomean): {geo_speedup:.3f}×   ·   "
+        f"Быстрее (>5%): {faster}   ·   В пределах ±5%: {same}   ·   Медленнее (>5%): {slower}"
+    )
+    config = (
+        f"Baseline: {base_info.get('compiler', 'gcc')} / {base_info['date'][:10]}   ·   "
+        f"Candidate: {cand_info.get('compiler', 'gcc')} / {cand_info['date'][:10]}"
+    )
+
+    md = [
+        f"# {title}",
+        "",
+        tag,
+        "",
+        subtitle,
+        "",
+        config,
+        "",
+        "| Проект | Сценарий | Было, мс | Стало, мс | Δ мс | Δ % | Ускорение |",
+        "|---|---|---:|---:|---:|---:|---:|",
+    ]
+    for c, s, old, new, dms, dpct, spd in rows:
+        sign = "+" if dms > 0 else ""
+        md.append(
+            f"| {CASES.get(c, c)} | {STEPS.get(s, (s, ''))[0]} | {old:.2f} | {new:.2f} | "
+            f"{sign}{dms:.2f} | {sign}{dpct:.1f}% | {spd:.2f}× |"
+        )
+
+    body = [
+        _hero_html(tag, title, subtitle, config),
+        _kpi_strip(
+            [
+                (
+                    "Общее ускорение",
+                    f"{geo_speedup:.3f}×",
+                    "среднее геометрическое",
+                    "good" if geo_speedup >= 1.0 else "bad",
+                ),
+                ("Быстрее (>5%)", f"{faster} / {len(rows)}", "улучшений", "good"),
+                (
+                    "Медленнее (>5%)",
+                    f"{slower} / {len(rows)}",
+                    "регрессий",
+                    "good" if slower == 0 else "bad",
+                ),
+                (
+                    "Лучший выигрыш",
+                    f"{best_gain[5]:+.1f}%",
+                    f"{CASES.get(best_gain[0], best_gain[0])} · {STEPS.get(best_gain[1], (best_gain[1], ''))[0]}",
+                    "accent",
+                ),
+            ]
+        ),
+        '<div class="legend"><span>Зелёным отмечены ускорения больше 5%, красным — замедления больше 5%.</span>'
+        '<div class="legend-actions">'
+        '<button onclick="document.body.classList.toggle(\'light\')">Тема</button>'
+        "</div></div>",
+        "<section>"
+        '<div class="sec-bar"><h2>Детальная дельта по сценариям</h2>'
+        '<span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div>'
+        '<div class="sec-body"><div class="scroll"><table><thead><tr>'
+        "<th>Сценарий</th><th>Было, мс</th><th>Стало, мс</th><th>Δ мс</th><th>Δ %</th><th>Ускорение</th>"
+        "</tr></thead><tbody>",
+    ]
+    max_abs = max((abs(r[5]) for r in rows), default=1.0) or 1.0
+    for c, s, old, new, dms, dpct, spd in rows:
+        cls = "best" if dpct < -5.0 else ("worse" if dpct > 5.0 else "")
+        width = min(100.0, abs(dpct) / max_abs * 100.0)
+        row_name = f"{CASES.get(c, c)} · {STEPS.get(s, (s, ''))[0]}"
+        body.append(
+            f"<tr><th>{escape(row_name)}</th>"
+            f"<td>{old:.2f}</td>"
+            f"<td><b>{new:.2f}</b></td>"
+            f'<td class="{cls}">{dms:+.2f}</td>'
+            f'<td class="{cls}"><b>{dpct:+.1f}%</b><i style="width:{width:.1f}%"></i></td>'
+            f'<td class="{cls}">{spd:.2f}×</td></tr>'
+        )
+    body.append("</tbody></table></div></div></section><div id=\"end\"></div>")
+
+    text = _wrap_html(title, tag, "".join(body))
+    if "md" in formats:
+        (out / "compare.md").write_text("\n".join(md) + "\n")
+    if "html" in formats:
+        (out / "compare.html").write_text(text)
+    if "pdf" in formats:
+        pdf(text, out / "compare.pdf", 1240)
+    print(
+        f"Compare: geomean speedup {geo_speedup:.3f}x "
+        f"(faster={faster}, same={same}, slower={slower})"
+    )

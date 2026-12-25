@@ -13,4 +13,4 @@ int u9(int);
 int u10(int);
 int u11(int);
 #include "api.h"
-int main(void){int v=OFFSET+0+u0(10)+u1(10)+u2(10)+u3(10)+u4(10)+u5(10)+u6(10)+u7(10)+u8(10)+u9(10)+u10(10)+u11(10)+answer();printf("%d\n",v);return 0;}
+int main(void){int v=OFFSET+0+API_BONUS+u0(10)+u1(10)+u2(10)+u3(10)+u4(10)+u5(10)+u6(10)+u7(10)+u8(10)+u9(10)+u10(10)+u11(10)+answer();printf("%d\n",v);return 0;}

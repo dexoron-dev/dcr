@@ -19,8 +19,8 @@
 /// This module provides the main build logic for projects and workspaces.
 use crate::core::build::builder::{BuildContext, build as build_project, collect_sources};
 use crate::core::build::cache::{
-    collect_header_files, collect_lib_files, compute_build_fingerprint, should_skip_build,
-    write_build_fingerprint,
+    collect_header_files, collect_lib_files, compute_build_fingerprint, read_external_headers,
+    remove_external_headers, should_skip_build, write_build_fingerprint, write_external_headers,
 };
 use crate::core::build::common;
 use crate::core::build::report::{
@@ -28,8 +28,8 @@ use crate::core::build::report::{
 };
 use crate::core::build::resolve::{
     get_bool_with_profile_and_target, get_build_string_with_profile, get_config_value,
-    get_lang_string, get_list_with_profile_and_target, get_string_with_profile_and_target,
-    get_targets, resolve_cflags,
+    get_config_value_raw, get_lang_string, get_list_with_profile_and_target,
+    get_string_with_profile_and_target, get_targets, resolve_cflags,
 };
 use crate::core::build::steps::{
     StepVars, build_step_flags, build_steps_need_run, clean_generated_files,
@@ -43,7 +43,7 @@ use crate::utils::build::{
     PkgConfigOptions, default_target_triple, get_bool_with_profile, get_config_opt, get_config_str,
     get_language_with_profile, normalize_kind, normalize_platform, normalize_target_os,
     parse_version_info, prepend_clang_target_flag, primary_language, resolve_artifact_target_dir,
-    resolve_pkg_config, resolve_tool, substitute_vars,
+    resolve_pkg_config_cached, resolve_tool, substitute_vars,
 };
 use crate::utils::fs::check_dir;
 use std::fs;
@@ -104,13 +104,27 @@ fn run_compile(
 ///
 /// # Returns
 /// `BuildOutcome` with elapsed seconds, or `BuildError` on failure/cancel.
+#[allow(dead_code)]
 pub fn run_build(
     root: &Path,
     req: &BuildRequest,
     rep: &mut dyn BuildReporter,
 ) -> Result<BuildOutcome, BuildError> {
+    let config =
+        Config::open(root.join("dcr.toml").to_str().unwrap()).map_err(|err| err.to_string())?;
+    run_build_with_config(root, &config, req, rep)
+}
+
+/// Same as [`run_build`], reusing an already-parsed root `Config`.
+pub fn run_build_with_config(
+    root: &Path,
+    config: &Config,
+    req: &BuildRequest,
+    rep: &mut dyn BuildReporter,
+) -> Result<BuildOutcome, BuildError> {
     let secs = build_all(
         root,
+        config,
         &req.profile,
         req.target.as_deref(),
         req.force,
@@ -133,6 +147,7 @@ pub fn run_build(
 #[allow(unused_variables, clippy::too_many_arguments)]
 fn build_all(
     root: &Path,
+    config: &Config,
     profile: &str,
     target: Option<&str>,
     force: bool,
@@ -142,33 +157,37 @@ fn build_all(
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
 ) -> Result<f64, String> {
-    let config =
-        Config::open(root.join("dcr.toml").to_str().unwrap()).map_err(|err| err.to_string())?;
-
     if config.is_workspace_only() {
-        let ws = parse_workspace(&config, profile, target, root)?
+        let ws = parse_workspace(config, profile, target, root)?
             .ok_or_else(|| "Workspace root has no members defined".to_string())?;
         let members: Vec<_> = if let Some(filter_name) = workspace {
             ws.members
-                .into_iter()
+                .iter()
                 .filter(|m| m.name == filter_name)
+                .cloned()
                 .collect()
         } else {
-            ws.members
+            ws.members.clone()
         };
         if members.is_empty() {
             return Err("No matching workspace members to build".to_string());
         }
+        let ws_ctx = WorkspaceBuildContext {
+            root,
+            workspace: &ws,
+            root_config: config,
+        };
         for member in &members {
             build_project_at(
                 &member.path,
+                None,
                 profile,
                 target,
                 target.is_some_and(|t| !t.trim().is_empty()),
                 &[],
                 force,
                 verbose,
-                Some(root),
+                Some(&ws_ctx),
                 resolve_options,
                 cancel,
                 &mut *rep,
@@ -190,8 +209,8 @@ fn build_all(
         return Ok(0.0);
     }
 
-    let project_name = get_config_str(&config, "package.name");
-    let project_version = get_config_str(&config, "package.version");
+    let project_name = get_config_str(config, "package.name");
+    let project_version = get_config_str(config, "package.version");
 
     let targets_to_build: Vec<(Option<String>, bool)> = if let Some(t) = target {
         let normalized = normalize_target_os(t);
@@ -201,7 +220,7 @@ fn build_all(
             vec![(Some(normalized.to_string()), true)]
         }
     } else {
-        let config_targets = get_targets(&config, profile)?;
+        let config_targets = get_targets(config, profile)?;
         if config_targets.is_empty() {
             vec![(Some(default_target_triple()), false)]
         } else {
@@ -238,18 +257,24 @@ fn build_all(
                 target: target_label,
             });
         }
-        if let Some(ws) = parse_workspace(&config, profile, build_target.as_deref(), root)? {
+        if let Some(ws) = parse_workspace(config, profile, build_target.as_deref(), root)? {
+            let ws_ctx = WorkspaceBuildContext {
+                root,
+                workspace: &ws,
+                root_config: config,
+            };
             if let Some(filter_name) = workspace {
                 for member in ws.members.iter().filter(|m| m.name == filter_name) {
                     build_project_at(
                         &member.path,
+                        None,
                         profile,
                         build_target.as_deref(),
                         *explicit_target,
                         &[],
                         force,
                         verbose,
-                        Some(root),
+                        Some(&ws_ctx),
                         resolve_options,
                         cancel,
                         &mut *rep,
@@ -257,13 +282,12 @@ fn build_all(
                 }
             } else {
                 build_workspace(
-                    &ws,
+                    &ws_ctx,
                     profile,
                     build_target.as_deref(),
                     *explicit_target,
                     force,
                     verbose,
-                    Some(root),
                     resolve_options,
                     cancel,
                     &mut *rep,
@@ -272,6 +296,7 @@ fn build_all(
                     ws.members.iter().map(|m| m.path.clone()).collect();
                 build_project_at(
                     root,
+                    Some(config),
                     profile,
                     build_target.as_deref(),
                     *explicit_target,
@@ -287,6 +312,7 @@ fn build_all(
         } else {
             build_project_at(
                 root,
+                Some(config),
                 profile,
                 build_target.as_deref(),
                 *explicit_target,
@@ -305,30 +331,38 @@ fn build_all(
     Ok(elapsed)
 }
 
+/// Shared pre-parsed workspace context passed to every member build so the
+/// root `dcr.toml` and dependency topology are not reparsed per member.
+struct WorkspaceBuildContext<'a> {
+    root: &'a Path,
+    workspace: &'a crate::core::workspace::Workspace,
+    root_config: &'a Config,
+}
+
 /// Builds each workspace member in order (flat loop, not recursive into nested workspaces).
 #[allow(clippy::too_many_arguments)]
 fn build_workspace(
-    workspace: &crate::core::workspace::Workspace,
+    ws_ctx: &WorkspaceBuildContext<'_>,
     profile: &str,
     target: Option<&str>,
     explicit_target: bool,
     force: bool,
     verbose: bool,
-    workspace_root: Option<&Path>,
     resolve_options: ResolveOptions,
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
 ) -> Result<(), String> {
-    for member in &workspace.members {
+    for member in &ws_ctx.workspace.members {
         build_project_at(
             &member.path,
+            None,
             profile,
             target,
             explicit_target,
             &[],
             force,
             verbose,
-            workspace_root,
+            Some(ws_ctx),
             resolve_options,
             cancel,
             &mut *rep,
@@ -341,13 +375,14 @@ fn build_workspace(
 #[allow(clippy::too_many_arguments)]
 fn build_project_at(
     project_root: &Path,
+    preloaded_config: Option<&Config>,
     profile: &str,
     target: Option<&str>,
     explicit_target: bool,
     exclude_dirs: &[std::path::PathBuf],
     force: bool,
     verbose: bool,
-    workspace_root: Option<&Path>,
+    workspace_ctx: Option<&WorkspaceBuildContext<'_>>,
     resolve_options: ResolveOptions,
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
@@ -355,13 +390,14 @@ fn build_project_at(
     let mut dependency_stack = Vec::new();
     build_project_at_with_stack(
         project_root,
+        preloaded_config,
         profile,
         target,
         explicit_target,
         exclude_dirs,
         force,
         verbose,
-        workspace_root,
+        workspace_ctx,
         resolve_options,
         cancel,
         rep,
@@ -373,13 +409,14 @@ fn build_project_at(
 #[allow(clippy::too_many_arguments)]
 fn build_project_at_with_stack(
     project_root: &Path,
+    preloaded_config: Option<&Config>,
     profile: &str,
     target: Option<&str>,
     explicit_target: bool,
     exclude_dirs: &[std::path::PathBuf],
     force: bool,
     verbose: bool,
-    workspace_root: Option<&Path>,
+    workspace_ctx: Option<&WorkspaceBuildContext<'_>>,
     resolve_options: ResolveOptions,
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
@@ -399,13 +436,14 @@ fn build_project_at_with_stack(
     dependency_stack.push(root);
     let result = build_project_at_inner(
         project_root,
+        preloaded_config,
         profile,
         target,
         explicit_target,
         exclude_dirs,
         force,
         verbose,
-        workspace_root,
+        workspace_ctx,
         resolve_options,
         cancel,
         rep,
@@ -419,13 +457,14 @@ fn build_project_at_with_stack(
 #[allow(clippy::too_many_arguments)]
 fn build_project_at_inner(
     project_root: &Path,
+    preloaded_config: Option<&Config>,
     profile: &str,
     target: Option<&str>,
     explicit_target: bool,
     exclude_dirs: &[std::path::PathBuf],
     force: bool,
     verbose: bool,
-    workspace_root: Option<&Path>,
+    workspace_ctx: Option<&WorkspaceBuildContext<'_>>,
     resolve_options: ResolveOptions,
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
@@ -434,32 +473,40 @@ fn build_project_at_inner(
     if cancel.load(Ordering::SeqCst) {
         return Err("Build interrupted".to_string());
     }
+    let workspace_root = workspace_ctx.map(|ctx| ctx.root);
     let items = check_dir(project_root.to_str())
         .map_err(|_| "Failed to read project directory".to_string())?;
     if !items.contains(&"dcr.toml".to_string()) {
         return Err("dcr.toml file not found".to_string());
     }
     let config_path = project_root.join("dcr.toml");
-    let mut config = Config::open(&config_path.to_string_lossy()).map_err(|err| err.to_string())?;
+    let mut owned_config: Option<Config> = if preloaded_config.is_some() && workspace_ctx.is_none()
+    {
+        None
+    } else {
+        Some(Config::open(&config_path.to_string_lossy()).map_err(|err| err.to_string())?)
+    };
     // Inherit build fields from workspace root if configured
-    if let Some(root) = workspace_root {
-        let has_inherit = config
+    if let Some(ws_ctx) = workspace_ctx
+        && let Some(cfg) = owned_config.as_mut()
+    {
+        let has_inherit = cfg
             .get("build.inherit")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
         if has_inherit {
-            let root_path = root.join("dcr.toml");
-            if root_path.is_file() {
-                let parent_config =
-                    Config::open(&root_path.to_string_lossy()).map_err(|e| e.to_string())?;
-                config.merge_parent(&parent_config);
-            }
+            cfg.merge_parent(ws_ctx.root_config);
         }
     }
-    let project_name = get_config_str(&config, "package.name");
-    let project_version = get_config_str(&config, "package.version");
+    let config: &Config = match (&owned_config, preloaded_config) {
+        (Some(c), _) => c,
+        (None, Some(c)) => c,
+        (None, None) => unreachable!("config loaded when preloaded_config is None"),
+    };
+    let project_name = get_config_str(config, "package.name");
+    let project_version = get_config_str(config, "package.version");
     let host_target = default_target_triple();
-    let build_target_config = get_build_string_with_profile(&config, "target", profile);
+    let build_target_config = get_build_string_with_profile(config, "target", profile);
     let has_explicit_target = explicit_target || !build_target_config.is_empty();
     let explicit_build_target = explicit_target
         .then_some(target)
@@ -495,69 +542,73 @@ fn build_project_at_inner(
         .or_else(implicit_build_target)
         .unwrap_or(host_target);
     let build_target = Some(build_target_owned.as_str());
-    let pkg_config_static = get_bool_with_profile_and_target(
-        &config,
-        "pkg_config_static",
-        profile,
-        build_target,
-        false,
-    );
-    let build_language = get_language_with_profile(&config, profile)?;
-    let build_qt = get_bool_with_profile(&config, "qt", profile, false);
+    let pkg_config_static =
+        get_bool_with_profile_and_target(config, "pkg_config_static", profile, build_target, false);
+    let build_language = get_language_with_profile(config, profile)?;
+    let build_qt = get_bool_with_profile(config, "qt", profile, false);
     let lang_key = primary_language(&build_language);
-    let build_standard = get_lang_string(&config, &lang_key, "standard", profile, build_target)
+    let build_standard = get_lang_string(config, &lang_key, "standard", profile, build_target)
         .unwrap_or_else(|| {
-            get_string_with_profile_and_target(&config, "standard", profile, build_target)
+            get_string_with_profile_and_target(config, "standard", profile, build_target)
         });
     let build_cxx_standard =
-        get_lang_string(&config, &lang_key, "cxx_standard", profile, build_target).unwrap_or_else(
-            || get_string_with_profile_and_target(&config, "cxx_standard", profile, build_target),
+        get_lang_string(config, &lang_key, "cxx_standard", profile, build_target).unwrap_or_else(
+            || get_string_with_profile_and_target(config, "cxx_standard", profile, build_target),
         );
-    let build_kind = get_string_with_profile_and_target(&config, "kind", profile, build_target);
+    let build_kind = get_string_with_profile_and_target(config, "kind", profile, build_target);
     let build_platform =
-        get_string_with_profile_and_target(&config, "platform", profile, build_target);
-    let mut build_type = get_string_with_profile_and_target(&config, "type", profile, build_target);
+        get_string_with_profile_and_target(config, "platform", profile, build_target);
+    let mut build_type = get_string_with_profile_and_target(config, "type", profile, build_target);
     if build_type.is_empty() {
-        build_type = get_config_str(&config, "package.type");
+        build_type = get_config_str(config, "package.type");
     }
-    let tc_ar = get_config_value(&config, "toolchain", "ar", profile, build_target)
-        .or_else(|| get_config_opt(&config, "toolchain.ar"));
-    let tc_ld = get_config_value(&config, "toolchain", "ld", profile, build_target)
-        .or_else(|| get_config_opt(&config, "toolchain.ld"));
-    let tc_uic = get_config_value(&config, "toolchain", "uic", profile, build_target)
-        .or_else(|| get_config_opt(&config, "toolchain.uic"));
-    let tc_moc = get_config_value(&config, "toolchain", "moc", profile, build_target)
-        .or_else(|| get_config_opt(&config, "toolchain.moc"));
-    let tc_rcc = get_config_value(&config, "toolchain", "rcc", profile, build_target)
-        .or_else(|| get_config_opt(&config, "toolchain.rcc"));
-    let mut build_cflags = resolve_cflags(&config, &lang_key, profile, build_target)?;
+    let tc_ar = get_config_value(config, "toolchain", "ar", profile, build_target)
+        .or_else(|| get_config_opt(config, "toolchain.ar"));
+    let tc_ld = get_config_value(config, "toolchain", "ld", profile, build_target)
+        .or_else(|| get_config_opt(config, "toolchain.ld"));
+    let tc_uic = get_config_value(config, "toolchain", "uic", profile, build_target)
+        .or_else(|| get_config_opt(config, "toolchain.uic"));
+    let tc_moc = get_config_value(config, "toolchain", "moc", profile, build_target)
+        .or_else(|| get_config_opt(config, "toolchain.moc"));
+    let tc_rcc = get_config_value(config, "toolchain", "rcc", profile, build_target)
+        .or_else(|| get_config_opt(config, "toolchain.rcc"));
+    let mut build_cflags = resolve_cflags(config, &lang_key, profile, build_target)?;
     let mut build_ldflags =
-        get_list_with_profile_and_target(&config, "ldflags", profile, build_target)?;
+        get_list_with_profile_and_target(config, "ldflags", profile, build_target)?;
     let build_ldscript =
-        get_string_with_profile_and_target(&config, "ldscript", profile, build_target);
+        get_string_with_profile_and_target(config, "ldscript", profile, build_target);
     if !build_ldscript.is_empty() {
         build_ldflags.push(format!("-T{}", build_ldscript));
     }
 
     // Новые поля: filename и extension
     let output_filename =
-        get_string_with_profile_and_target(&config, "filename", profile, build_target);
+        get_string_with_profile_and_target(config, "filename", profile, build_target);
     let output_extension =
-        get_string_with_profile_and_target(&config, "extension", profile, build_target);
+        get_string_with_profile_and_target(config, "extension", profile, build_target);
     let build_excludes =
-        get_list_with_profile_and_target(&config, "exclude", profile, build_target)?;
+        get_list_with_profile_and_target(config, "exclude", profile, build_target)?;
     let build_includes =
-        get_list_with_profile_and_target(&config, "include", profile, build_target)?;
-    let build_roots = get_list_with_profile_and_target(&config, "roots", profile, build_target)?;
-    let src_disable = get_bool_with_profile(&config, "src_disable", profile, false);
-    let freestanding = get_bool_with_profile(&config, "freestanding", profile, false);
-    let lto = get_bool_with_profile(&config, "lto", profile, false);
-    let strip = get_bool_with_profile(&config, "strip", profile, false);
-    let panic_val = get_string_with_profile_and_target(&config, "panic", profile, build_target);
+        get_list_with_profile_and_target(config, "include", profile, build_target)?;
+    let build_roots = get_list_with_profile_and_target(config, "roots", profile, build_target)?;
+    let src_disable = get_bool_with_profile(config, "src_disable", profile, false);
+    let freestanding = get_bool_with_profile(config, "freestanding", profile, false);
+    let lto = get_bool_with_profile(config, "lto", profile, false);
+    let strip = get_bool_with_profile(config, "strip", profile, false);
+    let panic_val = get_string_with_profile_and_target(config, "panic", profile, build_target);
     let panic_abort = panic_val == "abort";
+    let pipe = get_bool_with_profile_and_target(config, "pipe", profile, build_target, false);
+    let use_linker =
+        get_string_with_profile_and_target(config, "use_linker", profile, build_target);
     let codegen_units: usize =
-        get_string_with_profile_and_target(&config, "codegen-units", profile, build_target)
+        get_string_with_profile_and_target(config, "codegen-units", profile, build_target)
             .parse()
+            .ok()
+            .or_else(|| {
+                get_config_value_raw(config, "build", "jobs", profile, build_target)
+                    .and_then(|v| v.as_integer())
+                    .and_then(|n| usize::try_from(n).ok())
+            })
             .unwrap_or(0);
 
     if lto {
@@ -568,21 +619,29 @@ fn build_project_at_inner(
         build_ldflags.push("-s".to_string());
     }
 
-    let build_expects = get_list_with_profile_and_target(&config, "expect", profile, build_target)?;
+    let build_expects = get_list_with_profile_and_target(config, "expect", profile, build_target)?;
     let pkg_configs =
-        get_list_with_profile_and_target(&config, "pkg_config", profile, build_target)?;
+        get_list_with_profile_and_target(config, "pkg_config", profile, build_target)?;
     let build_generated =
-        get_list_with_profile_and_target(&config, "generated", profile, build_target)?;
-    let build_steps = get_build_steps_with_profile(&config, "steps", profile)?;
-    let build_post_steps = get_build_steps_with_profile(&config, "post_steps", profile)?;
+        get_list_with_profile_and_target(config, "generated", profile, build_target)?;
+    let build_steps = get_build_steps_with_profile(config, "steps", profile)?;
+    let build_post_steps = get_build_steps_with_profile(config, "post_steps", profile)?;
 
     let resolved_compiler = crate::core::build::resolve::project_compiler(
-        &config,
+        config,
         &build_language,
         profile,
         build_target,
     );
     let resolved_linker = resolve_tool("DCR_LD", tc_ld.as_deref());
+    if !use_linker.is_empty()
+        && resolved_linker.is_none()
+        && crate::core::build::builder::builder_for(&resolved_compiler).id() == "cc"
+        && !build_ldflags.iter().any(|f| f.starts_with("-fuse-ld="))
+        && let Some(flavor) = resolve_linker_flavor(&use_linker)
+    {
+        build_ldflags.push(format!("-fuse-ld={flavor}"));
+    }
     // The host triple is still used for native target-specific configuration and
     // artifact paths, but native Clang must select the platform SDK implicitly.
     // Pass --target only when the user/config explicitly requested a target.
@@ -595,7 +654,7 @@ fn build_project_at_inner(
     );
     let resolved_archiver = resolve_tool("DCR_AR", tc_ar.as_deref());
 
-    let out_dir_config = get_build_string_with_profile(&config, "out_dir", profile);
+    let out_dir_config = get_build_string_with_profile(config, "out_dir", profile);
     let target_dir_binding = resolve_artifact_target_dir(
         project_root,
         workspace_root,
@@ -621,12 +680,9 @@ fn build_project_at_inner(
     let mut ws_lib_dirs = Vec::new();
     let mut ws_libs = Vec::new();
 
-    if let Some(wroot) = workspace_root {
-        let wroot_toml = wroot.join("dcr.toml");
-        if wroot_toml.is_file()
-            && let Ok(wroot_config) = Config::open(&wroot_toml.to_string_lossy())
-            && let Ok(Some(ws)) =
-                crate::core::workspace::parse_workspace(&wroot_config, profile, build_target, wroot)
+    if let Some(ws_ctx) = workspace_ctx {
+        let wroot = ws_ctx.root;
+        let ws = ws_ctx.workspace;
         {
             let current_abs = project_root
                 .canonicalize()
@@ -707,13 +763,7 @@ fn build_project_at_inner(
         }
     }
 
-    let mut resolved = resolve_deps(
-        &config,
-        profile,
-        build_target,
-        project_root,
-        resolve_options,
-    )?;
+    let mut resolved = resolve_deps(config, profile, build_target, project_root, resolve_options)?;
     resolved.include_dirs.extend(ws_include_dirs);
     resolved.lib_dirs.extend(ws_lib_dirs);
     resolved.libs.extend(ws_libs);
@@ -735,12 +785,17 @@ fn build_project_at_inner(
             })?;
         let name = get_config_str(&dep_config, "package.name");
         let version = get_config_str(&dep_config, "package.version");
+        let dep_has_deps = dep_config
+            .get("dependencies")
+            .and_then(|v| v.as_table())
+            .is_some_and(|t| !t.is_empty());
         rep.on_event(BuildEvent::DepBuilding {
             name: &name,
             version: &version,
         });
         build_project_at_with_stack(
             dep_root,
+            Some(&dep_config),
             profile,
             build_target,
             has_explicit_target,
@@ -758,24 +813,30 @@ fn build_project_at_inner(
             version: &version,
             rebuilt: true,
         });
-        extend_transitive_link_deps(
-            dep_root,
-            profile,
-            build_target,
-            &mut resolved,
-            &mut transitive_roots,
-            resolve_options,
-        )?;
+        if dep_has_deps {
+            extend_transitive_link_deps(
+                dep_root,
+                Some(&dep_config),
+                profile,
+                build_target,
+                &mut resolved,
+                &mut transitive_roots,
+                resolve_options,
+            )?;
+        }
     }
 
     resolved.validate_built_dirs()?;
-    let pkg_resolution = resolve_pkg_config(
+    let pkg_cache_dir = project_root.join("target");
+    let pkg_resolution = resolve_pkg_config_cached(
+        Some(&pkg_cache_dir),
         &pkg_configs,
         &build_cflags,
         &build_ldflags,
         PkgConfigOptions {
             static_linking: pkg_config_static,
         },
+        force,
     )?;
     let (mut resolved_cflags, mut resolved_ldflags) =
         (pkg_resolution.cflags, pkg_resolution.ldflags);
@@ -862,7 +923,16 @@ fn build_project_at_inner(
         .iter()
         .map(|f| substitute_vars(f, &version_info, profile, &project_name))
         .collect();
-    let tool_execs = resolve_toolchain_execs(&tc_uic, &tc_moc, &tc_rcc, &pkg_configs);
+    let needs_qt_tools = build_qt || !build_steps.is_empty() || !build_post_steps.is_empty();
+    let tool_execs = if needs_qt_tools {
+        resolve_toolchain_execs(&tc_uic, &tc_moc, &tc_rcc, &pkg_configs)
+    } else {
+        ToolchainExecs {
+            uic: tc_uic.unwrap_or_else(|| "uic".to_string()),
+            moc: tc_moc.unwrap_or_else(|| "moc".to_string()),
+            rcc: tc_rcc.unwrap_or_else(|| "rcc".to_string()),
+        }
+    };
     let mut ctx = BuildContext {
         force_relink: false,
         profile,
@@ -891,6 +961,7 @@ fn build_project_at_inner(
         },
         freestanding,
         panic_abort,
+        pipe,
         codegen_units,
         source_roots: &source_roots,
         exclude_dirs: &combined_excludes,
@@ -912,6 +983,8 @@ fn build_project_at_inner(
         },
         verbose,
         qt: build_qt,
+        precollected_sources: None,
+        precollected_libs: None,
     };
     let step_flags = build_step_flags(&resolved_cflags, &resolved.include_dirs, &resolved_compiler);
     let step_vars = StepVars {
@@ -941,17 +1014,41 @@ fn build_project_at_inner(
     let sources = collect_sources(&ctx)?;
     let headers = collect_header_files(&ctx, project_root)?;
     let lib_files = collect_lib_files(&ctx);
-    let fingerprint = compute_build_fingerprint(&ctx, &sources, &headers, &lib_files)?;
+    let abs_project_root = crate::utils::fs::canonicalize_path(project_root);
+    let external_include_roots: Vec<PathBuf> = ctx
+        .include_dirs
+        .iter()
+        .map(|d| crate::utils::fs::absolute_join(&abs_project_root, Path::new(d)))
+        .filter(|p| !common::path_is_under_normalized(p, &abs_project_root))
+        .collect();
+    let tracks_ext_headers = !external_include_roots.is_empty()
+        && crate::core::build::builder::builder_for(&resolved_compiler).id() == "cc";
+    let tracked_ext_headers = if tracks_ext_headers {
+        read_external_headers(ctx.profile, ctx.target_dir, ctx.project_name)
+    } else {
+        None
+    };
+    let ext_header_slice: &[PathBuf] = tracked_ext_headers.as_deref().unwrap_or(&[]);
+    let lock_path = project_root.join("dcr.lock");
+    let fingerprint = compute_build_fingerprint(
+        &ctx,
+        config.raw_text(),
+        &lock_path,
+        &sources,
+        &headers,
+        ext_header_slice,
+        &lib_files,
+    )?;
     let is_library =
         ctx.package_type == Some("lib") || matches!(ctx.kind, "staticlib" | "sharedlib");
     let package_root = ctx
         .target_dir
         .map(|dir| find_target_root(dir, &project_root.join("target")))
         .unwrap_or_else(|| project_root.join("target"));
-    // External CMake headers are outside the package fingerprint. Consult the
-    // compiler's per-object dependency files even on a project cache hit.
+    let can_trust_ext_headers =
+        !resolved.has_cmake || (tracks_ext_headers && tracked_ext_headers.is_some());
     ctx.force_relink = force || !should_skip_build(&ctx, &fingerprint);
-    let mut skip = !resolved.has_cmake && !ctx.force_relink;
+    let mut skip = can_trust_ext_headers && !ctx.force_relink;
     if skip && is_library {
         let include = package_root.join("include");
         skip = headers
@@ -968,6 +1065,8 @@ fn build_project_at_inner(
     if skip && !debug_enabled {
         return Ok(());
     }
+    ctx.precollected_sources = Some(&sources);
+    ctx.precollected_libs = Some(&lib_files);
     if !skip {
         rep.on_event(BuildEvent::Compiling {
             name: &project_name,
@@ -988,7 +1087,40 @@ fn build_project_at_inner(
         )?;
     }
     if !skip {
-        write_build_fingerprint(&ctx, &fingerprint)?;
+        let final_fingerprint = if tracks_ext_headers {
+            let obj_dir = match ctx.target_dir {
+                Some(dir) => Path::new(dir).join("obj"),
+                None => project_root.join("target").join(ctx.profile).join("obj"),
+            };
+            if let Some(discovered) = common::collect_external_dep_headers(
+                &obj_dir,
+                &sources,
+                "o",
+                &abs_project_root,
+                &external_include_roots,
+            ) {
+                write_external_headers(ctx.profile, ctx.target_dir, ctx.project_name, &discovered)?;
+                if discovered.as_slice() != ext_header_slice {
+                    compute_build_fingerprint(
+                        &ctx,
+                        config.raw_text(),
+                        &lock_path,
+                        &sources,
+                        &headers,
+                        &discovered,
+                        &lib_files,
+                    )?
+                } else {
+                    fingerprint
+                }
+            } else {
+                remove_external_headers(ctx.profile, ctx.target_dir, ctx.project_name);
+                fingerprint
+            }
+        } else {
+            fingerprint
+        };
+        write_build_fingerprint(&ctx, &final_fingerprint)?;
     }
     let mut post_steps_dirty = build_steps_need_run(&build_post_steps, &step_vars)?;
     if force {
@@ -1028,6 +1160,7 @@ fn build_project_at_inner(
 /// consumer must link every transitive package in dependency order.
 fn extend_transitive_link_deps(
     package_root: &Path,
+    preloaded_config: Option<&Config>,
     profile: &str,
     target: Option<&str>,
     consumer_deps: &mut crate::core::deps::common::ResolvedDeps,
@@ -1040,9 +1173,16 @@ fn extend_transitive_link_deps(
     if !visited.insert(root.clone()) {
         return Ok(());
     }
-    let config =
-        Config::open(&root.join("dcr.toml").to_string_lossy()).map_err(|err| err.to_string())?;
-    let deps = resolve_deps(&config, profile, target, &root, resolve_options)?;
+    let owned_config;
+    let config: &Config = match preloaded_config {
+        Some(c) => c,
+        None => {
+            owned_config = Config::open(&root.join("dcr.toml").to_string_lossy())
+                .map_err(|err| err.to_string())?;
+            &owned_config
+        }
+    };
+    let deps = resolve_deps(config, profile, target, &root, resolve_options)?;
     consumer_deps.include_dirs.extend(deps.include_dirs);
     consumer_deps.lib_dirs.extend(deps.lib_dirs);
     consumer_deps.libs.extend(deps.libs);
@@ -1052,6 +1192,7 @@ fn extend_transitive_link_deps(
     for child_root in deps.package_roots {
         extend_transitive_link_deps(
             Path::new(&child_root),
+            None,
             profile,
             target,
             consumer_deps,
@@ -1104,19 +1245,16 @@ fn package_library(
     let include_dir = target_root.join("include");
     let lib_dir = target_root.join("lib");
 
-    // A standalone package owns its entire include directory. Workspace
-    // members share it, so only retire paths previously exported by this member.
-    if workspace_member.is_none() && include_dir.exists() {
-        fs::remove_dir_all(&include_dir)
-            .map_err(|e| format!("Failed to clean header directory {:?}: {}", include_dir, e))?;
-    }
+    // A standalone package owns its entire include directory. Sync
+    // incrementally so unchanged headers keep their mtime and do not trigger
+    // unnecessary recompilation of downstream consumers.
     fs::create_dir_all(&include_dir).map_err(|e| e.to_string())?;
     fs::create_dir_all(&lib_dir).map_err(|e| e.to_string())?;
 
     if let Some(member) = workspace_member {
         package_workspace_headers(target_root, member, headers)?;
     } else {
-        copy_headers(&include_dir, headers)?;
+        sync_standalone_headers(&include_dir, headers)?;
     }
 
     let mut outputs = Vec::new();
@@ -1151,16 +1289,74 @@ fn package_library(
             && let Some(name) = path.file_name()
         {
             let dest = lib_dir.join(name);
-            fs::copy(path, dest).map_err(|e| format!("Failed to copy lib {:?}: {}", path, e))?;
+            if file_differs(path, &dest) {
+                fs::copy(path, dest)
+                    .map_err(|e| format!("Failed to copy lib {:?}: {}", path, e))?;
+            }
         }
     }
 
     Ok(())
 }
 
+fn file_differs(src: &Path, dest: &Path) -> bool {
+    let Ok(src_meta) = fs::metadata(src) else {
+        return true;
+    };
+    let Ok(dest_meta) = fs::metadata(dest) else {
+        return true;
+    };
+    if src_meta.len() != dest_meta.len() {
+        return true;
+    }
+    !matches!((src_meta.modified(), dest_meta.modified()), (Ok(s), Ok(d)) if d >= s)
+}
+
+fn sync_standalone_headers(
+    include_dir: &Path,
+    headers: &super::cache::Headers,
+) -> Result<(), String> {
+    let expected: std::collections::HashSet<&Path> =
+        headers.values().map(PathBuf::as_path).collect();
+    prune_stale_headers(include_dir, include_dir, &expected)?;
+    copy_headers(include_dir, headers)
+}
+
+fn prune_stale_headers(
+    root: &Path,
+    dir: &Path,
+    expected: &std::collections::HashSet<&Path>,
+) -> Result<(), String> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Ok(());
+    };
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        if path.is_dir() {
+            prune_stale_headers(root, &path, expected)?;
+            if fs::read_dir(&path)
+                .map(|mut d| d.next().is_none())
+                .unwrap_or(false)
+            {
+                let _ = fs::remove_dir(&path);
+            }
+        } else if let Ok(rel) = path.strip_prefix(root)
+            && !expected.contains(rel)
+        {
+            fs::remove_file(&path)
+                .map_err(|e| format!("Failed to remove stale header {:?}: {}", path, e))?;
+        }
+    }
+    Ok(())
+}
+
 fn copy_headers(include_dir: &Path, headers: &super::cache::Headers) -> Result<(), String> {
     for (header, relative) in headers {
         let dest = include_dir.join(relative);
+        if !file_differs(header, &dest) {
+            continue;
+        }
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("Failed to create header directory {:?}: {}", parent, e))?;
@@ -1357,6 +1553,27 @@ fn detect_qt6_tool_variant(tool: &str) -> Option<String> {
     [format!("{tool}6"), format!("{tool}-qt6")]
         .into_iter()
         .find(|candidate| is_on_path(candidate))
+}
+
+/// Resolves `build.use_linker` (e.g. `"auto"`, `"lld"`, `"mold"`, `"gold"`, `"bfd"`).
+fn resolve_linker_flavor(setting: &str) -> Option<String> {
+    let trimmed = setting.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.eq_ignore_ascii_case("auto") {
+        if cfg!(target_os = "macos") {
+            return None;
+        }
+        if is_on_path("mold") {
+            return Some("mold".to_string());
+        }
+        if is_on_path("ld.lld") || is_on_path("lld") {
+            return Some("lld".to_string());
+        }
+        return None;
+    }
+    Some(trimmed.to_string())
 }
 
 /// Checks if a command is available either as a file or in the PATH environment variable.

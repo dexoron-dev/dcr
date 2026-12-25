@@ -529,6 +529,7 @@ fn collect_project_info_inner(
         package_type: None,
         freestanding: false,
         panic_abort: false,
+        pipe: false,
         codegen_units: 0,
         source_roots: &source_roots,
         exclude_dirs: &combined_excludes,
@@ -543,6 +544,8 @@ fn collect_project_info_inner(
         output_extension: output_extension.as_deref(),
         verbose: false,
         qt: false,
+        precollected_sources: None,
+        precollected_libs: None,
     };
 
     let sources = collect_sources(&ctx).map_err(|e| format!("Failed to collect sources: {e}"))?;
@@ -739,6 +742,16 @@ fn civil_from_days(days: i64) -> (i32, u32, u32) {
 /// # Returns
 /// `Ok(())` on success, or an error string if directory/file writes fail.
 pub fn write_dcr_metadata(root: &Path, info: &ProjectInfo) -> Result<(), String> {
+    let dcr = root.join(".dcr");
+    let build_info_path = dcr.join("build-info.json");
+    let toolchain_path = dcr.join("toolchain.json");
+
+    // Fast path: if both metadata files already exist and match the current
+    // build metadata, avoid scanning PATH and calling fsync() on every no-op build.
+    if build_info_matches(&build_info_path, info) && toolchain_matches(&toolchain_path, info) {
+        return Ok(());
+    }
+
     let dcr = ensure_dcr_dir(root).map_err(|e| format!("Failed to create .dcr/: {e}"))?;
 
     let artifact_json = match &info.artifact_path {
@@ -750,8 +763,9 @@ pub fn write_dcr_metadata(root: &Path, info: &ProjectInfo) -> Result<(), String>
         None => "null".to_string(),
     };
 
-    let build_info = format!(
-        r#"{{
+    if !build_info_matches(&build_info_path, info) {
+        let build_info = format!(
+            r#"{{
   "schemaVersion": 1,
   "generatedAt": {generated},
   "profile": {profile},
@@ -762,46 +776,80 @@ pub fn write_dcr_metadata(root: &Path, info: &ProjectInfo) -> Result<(), String>
   "artifact_kind": {kind}
 }}
 "#,
-        generated = json_str(&utc_now_iso()),
-        profile = json_str(&info.profile),
-        compiler = json_str(&info.compiler),
-        target = json_str(&info.target),
-        target_dir = target_dir_json,
-        artifact = artifact_json,
-        kind = json_str(&info.artifact_kind),
-    );
-    atomic_write(&dcr.join("build-info.json"), build_info.as_bytes())
-        .map_err(|e| format!("Failed to write build-info.json: {e}"))?;
+            generated = json_str(&utc_now_iso()),
+            profile = json_str(&info.profile),
+            compiler = json_str(&info.compiler),
+            target = json_str(&info.target),
+            target_dir = target_dir_json,
+            artifact = artifact_json,
+            kind = json_str(&info.artifact_kind),
+        );
+        atomic_write(&dcr.join("build-info.json"), build_info.as_bytes())
+            .map_err(|e| format!("Failed to write build-info.json: {e}"))?;
+    }
 
-    let compiler_path = find_in_path(&info.compiler).unwrap_or_else(|| info.compiler.clone());
-    let debugger_path = find_in_path(&info.debugger).unwrap_or_else(|| info.debugger.clone());
+    if !toolchain_matches(&toolchain_path, info) {
+        let compiler_path = find_in_path(&info.compiler).unwrap_or_else(|| info.compiler.clone());
+        let debugger_path = find_in_path(&info.debugger).unwrap_or_else(|| info.debugger.clone());
 
-    let mut toolchain = String::from("{\n");
-    toolchain.push_str("  \"schemaVersion\": 1,\n");
-    toolchain.push_str(&format!("  \"compiler\": {},\n", json_str(&info.compiler)));
-    toolchain.push_str(&format!(
-        "  \"compilerPath\": {},\n",
-        json_str(&compiler_path)
-    ));
-    toolchain.push_str(&format!("  \"debugger\": {},\n", json_str(&info.debugger)));
-    toolchain.push_str(&format!("  \"debuggerPath\": {}", json_str(&debugger_path)));
-    if let Some(ref m) = info.moc {
-        toolchain.push_str(",\n");
-        toolchain.push_str(&format!("  \"moc\": {}", json_str(m)));
+        let mut toolchain = String::from("{\n");
+        toolchain.push_str("  \"schemaVersion\": 1,\n");
+        toolchain.push_str(&format!("  \"compiler\": {},\n", json_str(&info.compiler)));
+        toolchain.push_str(&format!(
+            "  \"compilerPath\": {},\n",
+            json_str(&compiler_path)
+        ));
+        toolchain.push_str(&format!("  \"debugger\": {},\n", json_str(&info.debugger)));
+        toolchain.push_str(&format!("  \"debuggerPath\": {}", json_str(&debugger_path)));
+        if let Some(ref m) = info.moc {
+            toolchain.push_str(",\n");
+            toolchain.push_str(&format!("  \"moc\": {}", json_str(m)));
+        }
+        if let Some(ref u) = info.uic {
+            toolchain.push_str(",\n");
+            toolchain.push_str(&format!("  \"uic\": {}", json_str(u)));
+        }
+        if let Some(ref r) = info.rcc {
+            toolchain.push_str(",\n");
+            toolchain.push_str(&format!("  \"rcc\": {}", json_str(r)));
+        }
+        toolchain.push_str("\n}\n");
+        atomic_write(&dcr.join("toolchain.json"), toolchain.as_bytes())
+            .map_err(|e| format!("Failed to write toolchain.json: {e}"))?;
     }
-    if let Some(ref u) = info.uic {
-        toolchain.push_str(",\n");
-        toolchain.push_str(&format!("  \"uic\": {}", json_str(u)));
-    }
-    if let Some(ref r) = info.rcc {
-        toolchain.push_str(",\n");
-        toolchain.push_str(&format!("  \"rcc\": {}", json_str(r)));
-    }
-    toolchain.push_str("\n}\n");
-    atomic_write(&dcr.join("toolchain.json"), toolchain.as_bytes())
-        .map_err(|e| format!("Failed to write toolchain.json: {e}"))?;
 
     Ok(())
+}
+
+fn build_info_matches(path: &Path, info: &ProjectInfo) -> bool {
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return false;
+    };
+    val["schemaVersion"].as_u64() == Some(1)
+        && val["profile"].as_str() == Some(info.profile.as_str())
+        && val["compiler"].as_str() == Some(info.compiler.as_str())
+        && val["target"].as_str() == Some(info.target.as_str())
+        && val["target_dir"].as_str() == info.target_dir.as_deref()
+        && val["artifact_path"].as_str() == info.artifact_path.as_deref()
+        && val["artifact_kind"].as_str() == Some(info.artifact_kind.as_str())
+}
+
+fn toolchain_matches(path: &Path, info: &ProjectInfo) -> bool {
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return false;
+    };
+    val["schemaVersion"].as_u64() == Some(1)
+        && val["compiler"].as_str() == Some(info.compiler.as_str())
+        && val["debugger"].as_str() == Some(info.debugger.as_str())
+        && val["moc"].as_str() == info.moc.as_deref()
+        && val["uic"].as_str() == info.uic.as_deref()
+        && val["rcc"].as_str() == info.rcc.as_deref()
 }
 
 fn ensure_clangd(root: &Path, quiet: bool) {

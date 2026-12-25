@@ -46,19 +46,25 @@ pub fn build(ctx: &BuildContext) -> Result<f64, String> {
         None
     };
 
-    let mut all_source_roots = ctx.source_roots.to_vec();
-    if let Some(qt_path) = &qt_include_path {
-        all_source_roots.push(qt_path.clone());
-    }
-
-    let extensions = source_extensions(ctx.language);
-    let sources = common::collect_sources(
-        &all_source_roots,
-        &extensions,
-        ctx.exclude_dirs,
-        ctx.include_paths,
-    )?;
-    let objects = build_objects(compiler, &sources, &obj_dir, ctx, "o", qt_include_path)?;
+    let owned_sources;
+    let sources: &[String] = match ctx.precollected_sources {
+        Some(pre) if qt_include_path.is_none() => pre,
+        _ => {
+            let mut all_source_roots = ctx.source_roots.to_vec();
+            if let Some(qt_path) = &qt_include_path {
+                all_source_roots.push(qt_path.clone());
+            }
+            let extensions = source_extensions(ctx.language);
+            owned_sources = common::collect_sources(
+                &all_source_roots,
+                &extensions,
+                ctx.exclude_dirs,
+                ctx.include_paths,
+            )?;
+            &owned_sources
+        }
+    };
+    let objects = build_objects(compiler, sources, &obj_dir, ctx, "o", qt_include_path)?;
 
     if is_compile_only(ctx.kind) && !is_flat_bin(ctx.kind) {
         return Ok(common::elapsed_secs(start_time));
@@ -110,6 +116,8 @@ fn build_objects(
         .map(|s| common::object_path(obj_dir, s, obj_ext))
         .collect();
 
+    let mtime_cache = common::MtimeCache::default();
+
     // Compile objects in parallel
     common::parallel_build(
         sources.len(),
@@ -120,6 +128,7 @@ fn build_objects(
                 &objects[i],
                 ctx,
                 qt_include_dir.as_deref(),
+                &mtime_cache,
             )
         },
         ctx.codegen_units,
@@ -137,6 +146,7 @@ fn build_object(
     obj_path: &str,
     ctx: &BuildContext,
     qt_include_dir: Option<&Path>,
+    mtime_cache: &common::MtimeCache,
 ) -> Result<(), String> {
     if let Some(parent) = Path::new(obj_path).parent() {
         fs::create_dir_all(parent).map_err(|err| format!("obj dir error: {err}"))?;
@@ -144,6 +154,10 @@ fn build_object(
 
     let mut cmd = Command::new(compiler);
     cmd.arg("-c");
+
+    if ctx.pipe && ctx.language.to_lowercase() != "asm" {
+        cmd.arg("-pipe");
+    }
 
     if let Some(flag) = asm_lang_flag(source) {
         cmd.arg("-x").arg(flag);
@@ -217,7 +231,7 @@ fn build_object(
     cmd.arg("-MMD").arg("-MF").arg(&d_path);
 
     let (stamp, hash) = common::compile_stamp(&cmd, obj_path);
-    if !common::needs_rebuild(source, obj_path)
+    if !common::needs_rebuild_with_cache(source, obj_path, Some(mtime_cache))
         && fs::read_to_string(&stamp).ok().as_ref() == Some(&hash)
     {
         return Ok(());

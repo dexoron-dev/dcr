@@ -11,5 +11,13 @@ personal/
 !.github/
 graphify-out/
 
-# Example projects are local checkouts, not tracked submodules.
-/examples/
+# Example projects are mostly local checkouts, except the tracked reference examples below.
+/examples/*
+!/examples/lua/
+!/examples/sqlite/
+!/examples/zstd/
+!/examples/fmt/
+/examples/*/upstream/
+/examples/*/target/
+/examples/*/.dcr/
+/examples/*/dcr.lock
