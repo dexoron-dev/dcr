@@ -316,7 +316,7 @@ jobs:
           python benchmarks/bench.py `
             --compiler clang `
             --systems dcr ninja cmake `
-            --cases @cases `
+            --cases $cases `
             --rounds "${{ needs.config.outputs.rounds }}" `
             --steady `
             --formats csv md html `
@@ -354,7 +354,11 @@ jobs:
           root = pathlib.Path("collected")
           out_dir = pathlib.Path("badge-publish")
           out_dir.mkdir(exist_ok=True)
-          dirs = sorted(p for p in root.iterdir() if p.is_dir() and (p / "badge.json").is_file())
+          dirs = (
+              sorted(p for p in root.iterdir() if p.is_dir() and (p / "badge.json").is_file())
+              if root.is_dir()
+              else []
+          )
           if not dirs:
               print("No benchmark artifacts with badge.json found.")
               raise SystemExit(0)

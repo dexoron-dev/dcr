@@ -103,10 +103,21 @@ def detect_cpu_name():
 
 
 def find_archiver():
-    for candidate in ("ar", "llvm-ar"):
+    candidates = ("llvm-ar", "ar") if IS_WINDOWS else ("ar", "llvm-ar")
+    for candidate in candidates:
         if shutil.which(candidate):
             return candidate
-    return "ar"
+    return candidates[0]
+
+
+def tool_version(tool, env):
+    try:
+        out = run([tool, "--version"], ROOT, env)
+        return out.splitlines()[0] if out else tool
+    except RuntimeError:
+        if tool == "ar":
+            return "BSD ar" if IS_MACOS else "ar"
+        raise
 
 
 def select(args):
@@ -256,19 +267,27 @@ def run(cmd, p, env):
 
 def _rewrite_compilers(p, cc, cxx):
     ar_tool = find_archiver()
-    for name in ("dcr.toml", "Makefile", "build.ninja"):
+    for name in ("dcr.toml", "Makefile", "build.ninja", "CMakeLists.txt", "meson.build"):
         for path in p.rglob(name):
             text = path.read_text()
             updated = text
-            if cc != "gcc" or cxx != "g++":
-                updated = re.sub(r"\bg\+\+", cxx, updated)
-                updated = re.sub(r"(?<!deps = )\bgcc\b", cc, updated)
-            if ar_tool != "ar":
-                updated = re.sub(r"\bar rcs\b", f"{ar_tool} rcs", updated)
-            if IS_MACOS and name in ("Makefile", "build.ninja"):
+            if name in ("dcr.toml", "Makefile", "build.ninja"):
+                if cc != "gcc" or cxx != "g++":
+                    updated = re.sub(r"\bg\+\+", cxx, updated)
+                    updated = re.sub(r"(?<!deps = )\bgcc\b", cc, updated)
+                if ar_tool != "ar":
+                    updated = re.sub(r"\bar rcs\b", f"{ar_tool} rcs", updated)
+            if IS_MACOS and name in ("Makefile", "build.ninja", "CMakeLists.txt", "meson.build"):
                 updated = updated.replace("libcore.so", "libcore.dylib")
-            elif IS_WINDOWS and name in ("Makefile", "build.ninja"):
+            elif IS_WINDOWS and name in ("Makefile", "build.ninja", "CMakeLists.txt", "meson.build"):
                 updated = updated.replace("libcore.so", "libcore.dll")
+                if name in ("Makefile", "build.ninja", "meson.build"):
+                    updated = updated.replace("dep/libcore.a", "dep/core.lib")
+                if name == "build.ninja":
+                    updated = re.sub(r"^build bench:", "build bench.exe:", updated, flags=re.M)
+                    updated = re.sub(r"^default bench$", "default bench.exe", updated, flags=re.M)
+                elif name == "Makefile":
+                    updated = re.sub(r"^bench:", "bench.exe:", updated, flags=re.M)
             if updated != text:
                 path.write_text(updated)
 
@@ -498,8 +517,10 @@ def _materialize_real_c(p, case, cc, cached_upstream):
             "-DSQLITE_OMIT_LOAD_EXTENSION",
             "-DSQLITE_ENABLE_FTS5",
         ]
-        if IS_LINUX or IS_MACOS:
+        if IS_LINUX:
             extra_cflags.append("-D_POSIX_C_SOURCE=200809L")
+        elif IS_MACOS:
+            extra_cflags.append("-D_DARWIN_C_SOURCE")
         ldflags = ["-lm"] if (IS_LINUX or IS_MACOS) else []
     else:  # zstd
         roots = [
@@ -603,13 +624,14 @@ def _materialize_fmt(p, cxx, cached_upstream):
     shutil.copytree(cached_upstream, p / "lib")
     exe = f"bench{EXE_SUFFIX}"
 
+    win_crt_opt = ', CMAKE_MSVC_RUNTIME_LIBRARY = "MultiThreaded"' if IS_WINDOWS else ""
     (p / "dcr.toml").write_text(
         '[package]\nname = "bench"\nversion = "1.0.0"\ndcr-version = "0.10.1"\n'
         f'[build]\nkind = "bin"\nlanguage = "c++"\ncxx_standard = "c++17"\ncompiler = "{cxx}"\n'
         'cflags = ["-O2","-DNDEBUG"]\n'
         '[dependencies.fmt]\npath = "lib"\nprovider = "cmake"\ntarget = "fmt::fmt"\n'
         '[dependencies.fmt.cmake]\ngenerator = "Ninja"\n'
-        'options = { FMT_TEST = false, FMT_DOC = false, CMAKE_CXX_FLAGS_RELEASE = "-O2 -DNDEBUG" }\n'
+        f'options = {{ FMT_TEST = false, FMT_DOC = false, CMAKE_CXX_FLAGS_RELEASE = "-O2 -DNDEBUG"{win_crt_opt} }}\n'
     )
 
     fmt_lib = "dep/fmt.lib" if IS_WINDOWS else "dep/libfmt.a"
@@ -643,7 +665,7 @@ def _materialize_fmt(p, cxx, cached_upstream):
     )
     (p / "meson.build").write_text(
         "project('bench','cpp',default_options:['buildtype=plain','warning_level=0','cpp_std=c++17','b_staticpic=false'])\n"
-        f"executable('bench',['src/main.cpp'],cpp_args:['-O2','-DNDEBUG'],include_directories:include_directories('lib/include'),link_args:['{fmt_lib}'])\n"
+        f"executable('bench',['src/main.cpp'],cpp_args:['-O2','-DNDEBUG'],include_directories:include_directories('lib/include'),link_args:[meson.current_source_dir() / '{fmt_lib}'],link_depends:files('{fmt_lib}'))\n"
     )
 
 
@@ -697,7 +719,7 @@ def materialize(p, case, env, compiler="clang", real_sources=None):
         else:
             cmd = [cc, SHARED_FLAG, "-o", f"lib/libcore.{SHARED_EXT}"]
             if IS_MACOS:
-                cmd.extend(["-install_name", "@rpath/libcore.dylib"])
+                cmd.extend(["-install_name", str((p / "lib/libcore.dylib").resolve())])
         run(cmd + objects, p, env)
 
 
@@ -705,6 +727,7 @@ def commands(case, tool, binary, jobs, compiler="clang"):
     cc, cxx = COMPILERS[compiler]
     j = f"-j{jobs}"
     setup, pre = [], []
+    win_crt = ["-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"] if IS_WINDOWS else []
     if case in CMAKE_PROVIDER_CASES and tool not in ("dcr", "cmake"):
         if case == "fmt":
             setup.append(
@@ -721,6 +744,7 @@ def commands(case, tool, binary, jobs, compiler="clang"):
                     "-DCMAKE_CXX_FLAGS_RELEASE=" + FLAGS,
                     "-DFMT_TEST=OFF",
                     "-DFMT_DOC=OFF",
+                    *win_crt,
                 ]
             )
         else:
@@ -736,6 +760,7 @@ def commands(case, tool, binary, jobs, compiler="clang"):
                     "-DCMAKE_BUILD_TYPE=Release",
                     f"-DCMAKE_C_COMPILER={cc}",
                     "-DCMAKE_C_FLAGS_RELEASE=" + FLAGS,
+                    *win_crt,
                 ]
             )
         pre = [["ninja", "-C", "dep", j]]
@@ -754,6 +779,7 @@ def commands(case, tool, binary, jobs, compiler="clang"):
                 "-DCMAKE_BUILD_TYPE=Release",
                 f"-DCMAKE_{lang}_COMPILER={comp}",
                 f"-DCMAKE_{lang}_FLAGS_RELEASE=" + FLAGS,
+                *win_crt,
             ]
         )
     if tool == "meson":
@@ -1054,9 +1080,7 @@ def execute(args, out):
         needs.add("cmake")
     if {"meson", "cmake"}.intersection(needs) or CMAKE_PROVIDER_CASES.intersection(cases):
         needs.add("ninja")
-    versions = {
-        t: run([t, "--version"], ROOT, env).splitlines()[0] for t in sorted(needs)
-    }
+    versions = {t: tool_version(t, env) for t in sorted(needs)}
     if "pkg" in cases:
         versions["zlib"] = run(["pkg-config", "--modversion", "zlib"], ROOT, env)
     binaries = {
