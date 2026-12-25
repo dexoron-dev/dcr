@@ -61,6 +61,8 @@ PRESETS = {
     "dev": f"target/debug/dcr{EXE_SUFFIX}",
 }
 FLAGS = "-O2 -DNDEBUG"
+WIN_CXX_EXTRA = "-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" if IS_WINDOWS else ""
+CXX_FLAGS = f"{FLAGS} {WIN_CXX_EXTRA}".strip()
 LIBRARIES = {"native", "cmake", "static", "shared"}
 LIB_EDIT_CASES = {"native", "cmake", "workspace"}
 CMAKE_PROVIDER_CASES = {"cmake", "fmt"}
@@ -279,10 +281,28 @@ def _rewrite_compilers(p, cc, cxx):
                     updated = re.sub(r"\bar rcs\b", f"{ar_tool} rcs", updated)
             if IS_MACOS and name in ("Makefile", "build.ninja", "CMakeLists.txt", "meson.build"):
                 updated = updated.replace("libcore.so", "libcore.dylib")
-            elif IS_WINDOWS and name in ("Makefile", "build.ninja", "CMakeLists.txt", "meson.build"):
-                updated = updated.replace("libcore.so", "libcore.dll")
+            elif IS_WINDOWS:
+                if name == "dcr.toml":
+                    if 'language = "cpp"' in updated or 'language = "c++"' in updated:
+                        updated = updated.replace(
+                            'cflags = ["-O2","-DNDEBUG"]',
+                            f'cflags = ["-O2","-DNDEBUG","{WIN_CXX_EXTRA}"]',
+                        )
+                    updated = updated.replace(
+                        'options={CMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG"}',
+                        'options={CMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG", CMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded"}',
+                    )
+                if name in ("Makefile", "build.ninja", "CMakeLists.txt", "meson.build"):
+                    updated = updated.replace("libcore.so", "libcore.dll")
                 if name in ("Makefile", "build.ninja", "meson.build"):
                     updated = updated.replace("dep/libcore.a", "dep/core.lib")
+                if name in ("Makefile", "build.ninja"):
+                    updated = updated.replace(f"{cxx} {FLAGS}", f"{cxx} {CXX_FLAGS}")
+                if name == "meson.build":
+                    updated = updated.replace(
+                        "cpp_args:['-O2', '-DNDEBUG']",
+                        f"cpp_args:['-O2', '-DNDEBUG', '{WIN_CXX_EXTRA}']",
+                    )
                 if name == "build.ninja":
                     updated = re.sub(r"^build bench:", "build bench.exe:", updated, flags=re.M)
                     updated = re.sub(r"^default bench$", "default bench.exe", updated, flags=re.M)
@@ -625,13 +645,16 @@ def _materialize_fmt(p, cxx, cached_upstream):
     exe = f"bench{EXE_SUFFIX}"
 
     win_crt_opt = ', CMAKE_MSVC_RUNTIME_LIBRARY = "MultiThreaded"' if IS_WINDOWS else ""
+    cxx_cflags = ["-O2", "-DNDEBUG", *([WIN_CXX_EXTRA] if WIN_CXX_EXTRA else [])]
+    cxx_cflags_toml = ", ".join(f'"{f}"' for f in cxx_cflags)
+    cxx_cflags_meson = ", ".join(f"'{f}'" for f in cxx_cflags)
     (p / "dcr.toml").write_text(
         '[package]\nname = "bench"\nversion = "1.0.0"\ndcr-version = "0.10.1"\n'
         f'[build]\nkind = "bin"\nlanguage = "c++"\ncxx_standard = "c++17"\ncompiler = "{cxx}"\n'
-        'cflags = ["-O2","-DNDEBUG"]\n'
+        f"cflags = [{cxx_cflags_toml}]\n"
         '[dependencies.fmt]\npath = "lib"\nprovider = "cmake"\ntarget = "fmt::fmt"\n'
         '[dependencies.fmt.cmake]\ngenerator = "Ninja"\n'
-        f'options = {{ FMT_TEST = false, FMT_DOC = false, CMAKE_CXX_FLAGS_RELEASE = "-O2 -DNDEBUG"{win_crt_opt} }}\n'
+        f'options = {{ FMT_TEST = false, FMT_DOC = false, CMAKE_CXX_FLAGS_RELEASE = "{CXX_FLAGS}"{win_crt_opt} }}\n'
     )
 
     fmt_lib = "dep/fmt.lib" if IS_WINDOWS else "dep/libfmt.a"
@@ -639,12 +662,12 @@ def _materialize_fmt(p, cxx, cached_upstream):
         f"{exe}: a0.o {fmt_lib}\n"
         f"\t{cxx} $^ -o $@\n"
         f"a0.o: src/main.cpp\n"
-        f"\t{cxx} -std=c++17 {FLAGS} -Ilib/include -MMD -MF $@.d -c $< -o $@\n"
+        f"\t{cxx} -std=c++17 {CXX_FLAGS} -Ilib/include -MMD -MF $@.d -c $< -o $@\n"
         "-include $(wildcard *.d)\n"
     )
     (p / "build.ninja").write_text(
         "rule cc\n"
-        f"  command = {cxx} -std=c++17 {FLAGS} -Ilib/include -MMD -MF $out.d -c $in -o $out\n"
+        f"  command = {cxx} -std=c++17 {CXX_FLAGS} -Ilib/include -MMD -MF $out.d -c $in -o $out\n"
         "  depfile = $out.d\n"
         "  deps = gcc\n"
         "rule link\n"
@@ -665,7 +688,7 @@ def _materialize_fmt(p, cxx, cached_upstream):
     )
     (p / "meson.build").write_text(
         "project('bench','cpp',default_options:['buildtype=plain','warning_level=0','cpp_std=c++17','b_staticpic=false'])\n"
-        f"executable('bench',['src/main.cpp'],cpp_args:['-O2','-DNDEBUG'],include_directories:include_directories('lib/include'),link_args:[meson.current_source_dir() / '{fmt_lib}'],link_depends:files('{fmt_lib}'))\n"
+        f"executable('bench',['src/main.cpp'],cpp_args:[{cxx_cflags_meson}],include_directories:include_directories('lib/include'),link_args:[meson.current_source_dir() / '{fmt_lib}'],link_depends:files('{fmt_lib}'))\n"
     )
 
 
@@ -741,7 +764,7 @@ def commands(case, tool, binary, jobs, compiler="clang"):
                     "Ninja",
                     "-DCMAKE_BUILD_TYPE=Release",
                     f"-DCMAKE_CXX_COMPILER={cxx}",
-                    "-DCMAKE_CXX_FLAGS_RELEASE=" + FLAGS,
+                    "-DCMAKE_CXX_FLAGS_RELEASE=" + CXX_FLAGS,
                     "-DFMT_TEST=OFF",
                     "-DFMT_DOC=OFF",
                     *win_crt,
@@ -767,6 +790,7 @@ def commands(case, tool, binary, jobs, compiler="clang"):
     if tool == "cmake":
         lang = "CXX" if case in ("cpp", "fmt") else "C"
         comp = cxx if lang == "CXX" else cc
+        lang_flags = CXX_FLAGS if lang == "CXX" else FLAGS
         setup.append(
             [
                 "cmake",
@@ -778,7 +802,7 @@ def commands(case, tool, binary, jobs, compiler="clang"):
                 "Ninja",
                 "-DCMAKE_BUILD_TYPE=Release",
                 f"-DCMAKE_{lang}_COMPILER={comp}",
-                f"-DCMAKE_{lang}_FLAGS_RELEASE=" + FLAGS,
+                f"-DCMAKE_{lang}_FLAGS_RELEASE=" + lang_flags,
                 *win_crt,
             ]
         )
@@ -898,6 +922,7 @@ def measure(
     steady=False,
     compiler="clang",
     real_sources=None,
+    make_one_sec_mtime=False,
 ):
     materialize(p, case, env, compiler=compiler, real_sources=real_sources)
     clean, repeat = commands(case, tool, binary, jobs, compiler=compiler)
@@ -919,6 +944,14 @@ def measure(
         if step != "clean" and step not in steps:
             continue
         prev_exe_mtime = exe.stat().st_mtime_ns if (exe and exe.exists()) else None
+        if (
+            make_one_sec_mtime
+            and prev_exe_mtime is not None
+            and step in ("source", "header", "library", "dep_header")
+        ):
+            prev_sec = prev_exe_mtime // 1_000_000_000
+            while int(time.time()) <= prev_sec:
+                time.sleep(0.05)
         expect_relink = False
         if step == "source":
             if case == "lua":
@@ -1145,6 +1178,11 @@ def execute(args, out):
                         args.steady,
                         compiler=args.compiler,
                         real_sources=real_sources,
+                        make_one_sec_mtime=(
+                            not binary
+                            and t == "make"
+                            and "3.81" in versions.get("make", "")
+                        ),
                     ):
                         writer.writerow([r, c, t, *row])
                     stream.flush()

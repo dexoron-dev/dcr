@@ -218,7 +218,7 @@ jobs:
 
       - name: Setup Zig
         if: matrix.target != 'x86_64-unknown-linux-gnu'
-        uses: mlugg/setup-zig@v1
+        uses: mlugg/setup-zig@v2
         with:
           version: 0.14.1
 
@@ -323,7 +323,7 @@ jobs:
 
       - name: Setup Zig (fallback build)
         if: matrix.package_type != 'arch' && steps.prebuilt.outputs.found != 'true' && matrix.target != 'x86_64-unknown-linux-gnu'
-        uses: mlugg/setup-zig@v1
+        uses: mlugg/setup-zig@v2
         with:
           version: 0.14.1
 

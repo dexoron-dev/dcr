@@ -217,7 +217,9 @@ jobs:
           cache-all-crates: true
 
       - name: Install build tools
-        run: brew install ninja cmake pkg-config
+        run: |
+          brew install make ninja cmake pkg-config
+          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
 
       - name: Cache real-project upstream sources
         if: needs.config.outputs.suite != 'synthetic'
@@ -288,7 +290,10 @@ jobs:
         shell: pwsh
         run: |
           choco install ninja llvm -y
-          if (Test-Path "C:\Program Files\LLVM\bin") {
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -property installationPath
+          if ($vs -and (Test-Path "$vs\VC\Tools\Llvm\x64\bin")) {
+            "$vs\VC\Tools\Llvm\x64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          } elseif (Test-Path "C:\Program Files\LLVM\bin") {
             "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           }
 
