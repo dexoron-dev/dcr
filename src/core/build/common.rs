@@ -1488,6 +1488,54 @@ mod tests {
     }
 
     #[test]
+    fn collect_external_dep_headers_tracks_msvc_obj_depfiles() {
+        let root =
+            std::env::temp_dir().join(format!("dcr_ext_headers_msvc_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let project = root.join("app");
+        let obj_dir = root.join("target/release/obj");
+        let ext_inc = root.join("target/include");
+        fs::create_dir_all(project.join("src")).unwrap();
+        fs::create_dir_all(&obj_dir).unwrap();
+        fs::create_dir_all(&ext_inc).unwrap();
+
+        let ext_hdr = ext_inc.join("math_api.h");
+        fs::write(&ext_hdr, "#define API_BONUS 7\n").unwrap();
+
+        let src = project.join("src/main.c");
+        fs::write(&src, "#include \"math_api.h\"\n").unwrap();
+        let obj = object_path(&obj_dir, &src.to_string_lossy(), "obj");
+        let d_file = PathBuf::from(&obj).with_extension("d");
+        fs::create_dir_all(d_file.parent().unwrap()).unwrap();
+        fs::write(
+            &d_file,
+            format!(
+                "{}: \\\n  {} \\\n",
+                obj.replace('\\', "/"),
+                ext_hdr
+                    .to_string_lossy()
+                    .replace('\\', "/")
+                    .replace(' ', "\\ ")
+            ),
+        )
+        .unwrap();
+
+        let discovered = collect_external_dep_headers(
+            &obj_dir,
+            &[src.to_string_lossy().to_string()],
+            "obj",
+            &project,
+            std::slice::from_ref(&ext_inc),
+        )
+        .expect("msvc .d depfile should be discovered");
+        assert_eq!(
+            discovered,
+            vec![crate::utils::fs::canonicalize_path(&ext_hdr)]
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn collect_external_dep_headers_returns_none_when_depfile_missing() {
         let dir = temp_dir("ext_headers_missing_d");
         let app = dir.join("app");

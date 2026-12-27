@@ -1199,8 +1199,9 @@ fn build_project_at_inner(
         }
         out
     };
-    let tracks_ext_headers = !external_include_roots.is_empty()
-        && crate::core::build::builder::builder_for(&resolved_compiler).id() == "cc";
+    let builder_id = crate::core::build::builder::builder_for(&resolved_compiler).id();
+    let tracks_ext_headers =
+        !external_include_roots.is_empty() && matches!(builder_id, "cc" | "msvc");
     let tracked_ext_headers = if tracks_ext_headers {
         read_external_headers(ctx.profile, ctx.target_dir, ctx.project_name)
     } else {
@@ -1272,10 +1273,11 @@ fn build_project_at_inner(
             };
             let abs_project_root = abs_project_root_cache
                 .get_or_insert_with(|| crate::utils::fs::canonicalize_path(project_root));
+            let obj_ext = if builder_id == "msvc" { "obj" } else { "o" };
             if let Some(discovered) = common::collect_external_dep_headers(
                 &obj_dir,
                 &sources,
-                "o",
+                obj_ext,
                 abs_project_root,
                 &external_include_roots,
             ) {
