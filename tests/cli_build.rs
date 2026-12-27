@@ -458,3 +458,228 @@ fn short_target_section_sets_binary_filename() {
         "--print-artifact-path should use the target-specific filename:\n{printed}"
     );
 }
+
+#[test]
+fn build_with_pch_rebuilds_when_header_changes() {
+    let Some(compiler) = available_compiler() else {
+        eprintln!("no compiler found; skipping pch test");
+        return;
+    };
+    if compiler == "cl" {
+        return;
+    }
+
+    let dir = unique_sandbox_dir("pch_build");
+    std::fs::create_dir_all(dir.join("src")).expect("create src");
+    std::fs::write(
+        dir.join("dcr.toml"),
+        format!(
+            r#"[package]
+name = "pchdemo"
+version = "0.1.0"
+dcr-version = "{}"
+
+[build]
+language = "c"
+standard = "c11"
+compiler = "{compiler}"
+kind = "bin"
+pch = "src/pch.h"
+"#,
+            env!("CARGO_PKG_VERSION")
+        ),
+    )
+    .expect("write dcr.toml");
+    std::fs::write(
+        dir.join("src/pch.h"),
+        "#pragma once\n#include <stdio.h>\n#define PCH_VAL 10\n",
+    )
+    .expect("write pch.h");
+    std::fs::write(
+        dir.join("src/main.c"),
+        "int main(void) { printf(\"%d\\n\", PCH_VAL); return 0; }\n",
+    )
+    .expect("write main.c");
+
+    let envs = [("DCR_NO_GLOBAL_CONFIG", "1")];
+    let first = run_dcr_env(&["run"], &dir, &envs);
+    assert!(
+        first.status.success(),
+        "pch build/run failed:\n{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&first.stdout).contains("10"),
+        "expected 10 in stdout, got: {}",
+        String::from_utf8_lossy(&first.stdout)
+    );
+
+    // Edit the PCH header and verify both PCH and object rebuild cleanly.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(
+        dir.join("src/pch.h"),
+        "#pragma once\n#include <stdio.h>\n#define PCH_VAL 42\n",
+    )
+    .expect("update pch.h");
+    let second = run_dcr_env(&["run"], &dir, &envs);
+    assert!(
+        second.status.success(),
+        "pch rebuild failed:\n{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&second.stdout).contains("42"),
+        "expected updated 42 in stdout, got: {}",
+        String::from_utf8_lossy(&second.stdout)
+    );
+}
+
+#[test]
+fn build_with_unity_batches_and_rebuilds_on_edit() {
+    let Some(compiler) = available_compiler() else {
+        eprintln!("no compiler found; skipping unity test");
+        return;
+    };
+    if compiler == "cl" {
+        return;
+    }
+
+    let dir = unique_sandbox_dir("unity_build");
+    std::fs::create_dir_all(dir.join("src")).expect("create src");
+    std::fs::write(
+        dir.join("dcr.toml"),
+        format!(
+            r#"[package]
+name = "unitydemo"
+version = "0.1.0"
+dcr-version = "{}"
+
+[build]
+language = "c"
+standard = "c11"
+compiler = "{compiler}"
+kind = "bin"
+unity = true
+unity_batch_size = 2
+"#,
+            env!("CARGO_PKG_VERSION")
+        ),
+    )
+    .expect("write dcr.toml");
+    std::fs::write(dir.join("src/a.c"), "int fa(void) { return 7; }\n").expect("write a.c");
+    std::fs::write(dir.join("src/b.c"), "int fb(void) { return 8; }\n").expect("write b.c");
+    std::fs::write(
+        dir.join("src/main.c"),
+        "#include <stdio.h>\nint fa(void);\nint fb(void);\nint main(void) { printf(\"%d\\n\", fa() + fb()); return 0; }\n",
+    )
+    .expect("write main.c");
+
+    let envs = [("DCR_NO_GLOBAL_CONFIG", "1")];
+    let first = run_dcr_env(&["run"], &dir, &envs);
+    assert!(
+        first.status.success(),
+        "unity build/run failed:\n{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&first.stdout).contains("15"),
+        "expected 15 in stdout, got: {}",
+        String::from_utf8_lossy(&first.stdout)
+    );
+
+    let unity_dir = host_profile_dir(&dir, "debug").join("obj").join("unity");
+    assert!(
+        unity_dir.join("unity_c_0.c").is_file(),
+        "expected generated unity_c_0.c in {}",
+        unity_dir.display()
+    );
+
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(dir.join("src/a.c"), "int fa(void) { return 20; }\n").expect("update a.c");
+    let second = run_dcr_env(&["run"], &dir, &envs);
+    assert!(second.status.success(), "unity rebuild failed");
+    assert!(
+        String::from_utf8_lossy(&second.stdout).contains("28"),
+        "expected updated 28 in stdout, got: {}",
+        String::from_utf8_lossy(&second.stdout)
+    );
+}
+
+#[test]
+fn global_config_build_defaults_and_setup_json() {
+    let Some(compiler) = available_compiler() else {
+        eprintln!("no compiler found; skipping global config test");
+        return;
+    };
+    if compiler == "cl" {
+        return;
+    }
+
+    let dir = unique_sandbox_dir("global_cfg");
+    let home = dir.join("dcr-home");
+    std::fs::create_dir_all(&home).expect("create dcr-home");
+    std::fs::write(
+        home.join("config.toml"),
+        format!(
+            r#"[build]
+compiler = "{compiler}"
+compiler_cache = "none"
+pipe = true
+jobs = 2
+"#
+        ),
+    )
+    .expect("write global config.toml");
+
+    let home_str = home.to_string_lossy().into_owned();
+    let setup = run_dcr_env(
+        &["--output", "json", "setup"],
+        &dir,
+        &[("DCR_HOME", &home_str)],
+    );
+    assert!(
+        setup.status.success(),
+        "dcr setup failed: {}",
+        String::from_utf8_lossy(&setup.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&setup.stdout).expect("valid setup JSON");
+    assert_eq!(json["build"]["pipe"], serde_json::json!(true));
+    assert_eq!(json["build"]["jobs"], serde_json::json!(2));
+    assert_eq!(json["build"]["compiler_cache"], serde_json::json!("none"));
+
+    // Build a project that also enables lto = "thin" and split_dwarf = true.
+    let proj = dir.join("proj");
+    std::fs::create_dir_all(proj.join("src")).expect("create proj/src");
+    std::fs::write(
+        proj.join("dcr.toml"),
+        format!(
+            r#"[package]
+name = "globaldemo"
+version = "0.1.0"
+dcr-version = "{}"
+
+[build]
+language = "c"
+standard = "c11"
+compiler = "{compiler}"
+kind = "bin"
+split_dwarf = true
+compiler_cache = "none"
+
+[build.release]
+lto = "thin"
+"#,
+            env!("CARGO_PKG_VERSION")
+        ),
+    )
+    .expect("write dcr.toml");
+    std::fs::write(proj.join("src/main.c"), "int main(void) { return 0; }\n")
+        .expect("write main.c");
+
+    let built = run_dcr_env(&["build"], &proj, &[("DCR_HOME", &home_str)]);
+    assert!(
+        built.status.success(),
+        "build with global config + split_dwarf failed:\n{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+}

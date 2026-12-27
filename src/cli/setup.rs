@@ -53,6 +53,7 @@ pub fn setup(args: &[String]) -> i32 {
                     "index_path": crate::core::deps::register::get_index_path(),
                     "cache_root": crate::core::deps::register::get_registry_cache_root(),
                     "registries": registries,
+                    "build": manager.config.build,
                 });
                 crate::utils::output::write_stdout_raw(&format!("{value}\n"));
                 return 0;
@@ -63,6 +64,32 @@ pub fn setup(args: &[String]) -> i32 {
             )];
             for (name, reg) in manager.config.registry {
                 lines.push(format!("  {name}: {} (priority {})", reg.url, reg.priority));
+            }
+            let b = &manager.config.build;
+            let mut build_items = Vec::new();
+            if let Some(v) = &b.compiler {
+                build_items.push(format!("compiler = {v}"));
+            }
+            if let Some(v) = &b.compiler_cache {
+                build_items.push(format!("compiler_cache = {v}"));
+            }
+            if let Some(v) = &b.use_linker {
+                build_items.push(format!("use_linker = {v}"));
+            }
+            if let Some(v) = b.pipe {
+                build_items.push(format!("pipe = {v}"));
+            }
+            if let Some(v) = b.jobs {
+                build_items.push(format!("jobs = {v}"));
+            }
+            if let Some(v) = b.split_dwarf {
+                build_items.push(format!("split_dwarf = {v}"));
+            }
+            if !build_items.is_empty() {
+                lines.push("Global [build] defaults:".to_string());
+                for item in build_items {
+                    lines.push(format!("  {item}"));
+                }
             }
             crate::say!("{}", lines.join("\n"));
             0

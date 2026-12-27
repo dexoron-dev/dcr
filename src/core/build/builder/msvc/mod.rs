@@ -95,7 +95,8 @@ pub fn build(ctx: &BuildContext) -> Result<f64, String> {
         }
     }
 
-    let mut cmd = Command::new(compiler);
+    let mut cmd =
+        crate::core::build::builder::cc_common::make_compiler_command(compiler, ctx.compiler_cache);
     cmd.arg("/nologo");
     if ctx.kind == "sharedlib" {
         cmd.arg("/LD");
@@ -152,7 +153,8 @@ fn link_flat_msvc(
         .to_string_lossy()
         .to_string();
 
-    let mut cmd = Command::new(compiler);
+    let mut cmd =
+        crate::core::build::builder::cc_common::make_compiler_command(compiler, ctx.compiler_cache);
     cmd.arg("/nologo");
     for obj in objects {
         cmd.arg(obj);
@@ -286,7 +288,8 @@ fn build_object(
         fs::create_dir_all(parent).map_err(|err| format!("obj dir error: {err}"))?;
     }
 
-    let mut cmd = Command::new(compiler);
+    let mut cmd =
+        crate::core::build::builder::cc_common::make_compiler_command(compiler, ctx.compiler_cache);
     cmd.arg("/nologo");
 
     let ext = Path::new(source)
@@ -334,8 +337,8 @@ fn build_object(
     cmd.arg("/showIncludes");
 
     let (stamp, hash) = common::compile_stamp(&cmd, obj_path);
-    if !common::needs_rebuild(source, obj_path)
-        && fs::read_to_string(&stamp).ok().as_ref() == Some(&hash)
+    if fs::read_to_string(&stamp).ok().as_ref() == Some(&hash)
+        && !common::needs_rebuild(source, obj_path)
     {
         return Ok(());
     }

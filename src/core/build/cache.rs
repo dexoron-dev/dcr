@@ -43,15 +43,25 @@ pub(crate) fn compute_build_fingerprint(
     lib_files: &[PathBuf],
 ) -> Result<String, String> {
     let mut hasher = Sha256::new();
-    // Invalidate outputs cached before link inputs and pipe/ext-headers participated.
-    hasher.update(b"dcr-build-v3\0");
+    // Invalidate outputs cached before link inputs and v0.10.2 build options participated.
+    hasher.update(b"dcr-build-v4\0");
     hasher.update(ctx.profile.as_bytes());
     hasher.update(ctx.project_name.as_bytes());
     hasher.update(ctx.compiler.as_bytes());
     hasher.update(ctx.language.as_bytes());
     hasher.update(ctx.standard.as_bytes());
+    hasher.update(ctx.cxx_standard.as_bytes());
     hasher.update(ctx.kind.as_bytes());
-    hasher.update([u8::from(ctx.pipe)]);
+    hasher.update([u8::from(ctx.pipe), u8::from(ctx.unity)]);
+    hasher.update(ctx.unity_batch_size.to_le_bytes());
+    if let Some(v) = ctx.compiler_cache {
+        hasher.update(b"cache:");
+        hasher.update(v.as_bytes());
+    }
+    if let Some(v) = ctx.pch {
+        hasher.update(b"pch:");
+        hasher.update(v.as_bytes());
+    }
     if let Some(v) = ctx.target_dir {
         hasher.update(v.as_bytes());
     }

@@ -246,6 +246,7 @@ def environment(jobs, compiler="clang"):
         CXX=cxx,
         CMAKE_BUILD_PARALLEL_LEVEL=str(jobs),
         CCACHE_DISABLE="1",
+        DCR_NO_GLOBAL_CONFIG="1",
         LC_ALL="C",
     )
     return env
@@ -333,7 +334,7 @@ def _materialize_scale(p, cc):
     exe = f"bench{EXE_SUFFIX}"
 
     (p / "dcr.toml").write_text(
-        '[package]\nname = "bench"\nversion = "1.0.0"\ndcr-version = "0.10.1"\n'
+        '[package]\nname = "bench"\nversion = "1.0.0"\ndcr-version = "0.10.2"\n'
         f'[build]\nkind = "bin"\nlanguage = "c"\ncompiler = "{cc}"\n'
         'cflags = ["-O2","-DNDEBUG"]\n'
     )
@@ -386,7 +387,7 @@ def _materialize_workspace(p, cc):
     for k in (1, 2, 3):
         (p / f"math/src/m{k}.c").write_text(f"int m{k}(void){{return {k};}}\n")
     (p / "math/dcr.toml").write_text(
-        '[package]\nname = "math"\nversion = "1.0.0"\ndcr-version = "0.10.1"\n'
+        '[package]\nname = "math"\nversion = "1.0.0"\ndcr-version = "0.10.2"\n'
         f'[build]\nkind = "staticlib"\nlanguage = "c"\ncompiler = "{cc}"\n'
         'cflags = ["-O2","-DNDEBUG"]\n'
     )
@@ -399,7 +400,7 @@ def _materialize_workspace(p, cc):
     for k in (1, 2, 3):
         (p / f"core/src/c{k}.c").write_text(f"int c{k}(void){{return {k};}}\n")
     (p / "core/dcr.toml").write_text(
-        '[package]\nname = "core"\nversion = "1.0.0"\ndcr-version = "0.10.1"\n'
+        '[package]\nname = "core"\nversion = "1.0.0"\ndcr-version = "0.10.2"\n'
         f'[build]\nkind = "staticlib"\nlanguage = "c"\ncompiler = "{cc}"\n'
         'cflags = ["-O2","-DNDEBUG"]\n'
     )
@@ -419,7 +420,7 @@ def _materialize_workspace(p, cc):
         f'int main(void){{int v=OFFSET+0+API_BONUS+{calls}+core_val();printf("%d\\n",v);return 0;}}\n'
     )
     (p / "app/dcr.toml").write_text(
-        '[package]\nname = "bench"\nversion = "1.0.0"\ndcr-version = "0.10.1"\n'
+        '[package]\nname = "bench"\nversion = "1.0.0"\ndcr-version = "0.10.2"\n'
         f'[build]\nkind = "bin"\nlanguage = "c"\ncompiler = "{cc}"\n'
         'cflags = ["-O2","-DNDEBUG"]\n'
     )
@@ -576,7 +577,7 @@ def _materialize_real_c(p, case, cc, cached_upstream):
     cflags_toml = ", ".join(f'"{f}"' for f in cflags_list)
     ldflags_toml = ", ".join(f'"{f}"' for f in ldflags)
     (p / "dcr.toml").write_text(
-        '[package]\nname = "bench"\nversion = "1.0.0"\ndcr-version = "0.10.1"\n'
+        '[package]\nname = "bench"\nversion = "1.0.0"\ndcr-version = "0.10.2"\n'
         f'[build]\nkind = "bin"\nlanguage = "c"\nstandard = "{std}"\ncompiler = "{cc}"\n'
         f"roots = [{roots_toml}]\ninclude = [{inc_toml}]\nexclude = [{excl_toml}]\n"
         f"cflags = [{cflags_toml}]\nldflags = [{ldflags_toml}]\n"
@@ -649,7 +650,7 @@ def _materialize_fmt(p, cxx, cached_upstream):
     cxx_cflags_toml = ", ".join(f'"{f}"' for f in cxx_cflags)
     cxx_cflags_meson = ", ".join(f"'{f}'" for f in cxx_cflags)
     (p / "dcr.toml").write_text(
-        '[package]\nname = "bench"\nversion = "1.0.0"\ndcr-version = "0.10.1"\n'
+        '[package]\nname = "bench"\nversion = "1.0.0"\ndcr-version = "0.10.2"\n'
         f'[build]\nkind = "bin"\nlanguage = "c++"\ncxx_standard = "c++17"\ncompiler = "{cxx}"\n'
         f"cflags = [{cxx_cflags_toml}]\n"
         '[dependencies.fmt]\npath = "lib"\nprovider = "cmake"\ntarget = "fmt::fmt"\n'

@@ -4,6 +4,20 @@ sidebar_label: Changelog
 
 # Changelog
 
+## 0.10.2 (2026-12-27)
+
+- **Pipelined parallel compilation** — compile dirty object files across eligible workspace members and local DCR path libraries in a single shared parallel pool, then archive, link, and package in topological order.
+- **CMake `noop` fast-skip** — skip spawning `ninja` on unchanged CMake dependencies by validating a source-tree, `build.ninja`, and output-artifact digest in `usage-cache.json`.
+- **Global `[build]` config** — configure default `compiler_cache`, `use_linker`, `pipe`, `jobs`, `compiler`, and `split_dwarf` in `~/.dcr/config.toml` (`$DCR_HOME/config.toml`), inspected via `dcr setup` and bypassed with `DCR_NO_GLOBAL_CONFIG=1`.
+- **New `dcr.toml` build options** — added `compiler_cache` (`auto`/`sccache`/`ccache`/`none`), `pch` (precompiled headers for Clang/GCC), `unity` & `unity_batch_size` (unity builds), `lto = "thin" | "full" | "off"`, `sanitizers`, and `split_dwarf`.
+- **CI & benchmark polish** — isolated benchmarks from global config (`DCR_NO_GLOBAL_CONFIG=1`), switched macOS benchmark runner to `macos-15-intel`, and fixed the `workflow_run` condition in `dexoron-packages-index.yml`.
+
+## 0.10.1 (2026-12-25)
+
+- **CMake & incremental speedups** — build real CMake targets directly from File API (`codemodel-v2`) without dummy `dcr_probe` linking, cache parsed CMake usage and `pkg-config` queries, track external headers (`.dcr-ext-headers-<pkg>`), namespace workspace caches per package, and eliminate redundant `noop` I/O.
+- **New `dcr.toml` options** — added `build.pipe`, `build.use_linker`, and `build.jobs`.
+- **Cross-platform benchmarks & real-world examples** — added Clang-default Linux/macOS/Windows benchmarks, real upstream projects (`examples/lua`, `examples/sqlite`, `examples/zstd`, `examples/fmt`), `--compare` delta reports, and automated CI benchmark badges.
+
 ## 0.10.0 (2026-12-22)
 
 - Reuse the generated Ninja graph for eligible CMake dependencies when configuration and environment match. Use `dcr build --force` to reconfigure.

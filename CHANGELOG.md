@@ -1,5 +1,55 @@
 # Changelog
 
+## [v0.10.2] - 2026-12-27 "Pipelined Parallel Builds, CMake Fast-Skip, PCH, Unity & Global Config"
+
+### RU
+
+**Производительность и движок сборки (честные оптимизации без потери качества и размера бинарников):**
+
+- **Сквозная параллельная компиляция (pipelining) для `workspace` и локальных DCR-библиотек** — объектные файлы всех подходящих `cc`-пакетов (участников workspace и локальных path-зависимостей) компилируются в едином общем пуле потоков без последовательных барьеров между пакетами; архивация, линковка и упаковка выполняются строго в топологическом порядке. Значительно ускоряет `clean`, `rebuild` и `dep_header` в мультипакетных проектах.
+- **Мгновенный `noop` для CMake-зависимостей** — в `usage-cache.json` сохраняется метаданный дайджест дерева исходников CMake-зависимости (до 512 файлов, без симлинков), `build.ninja` и собранных артефактов. При неизменных входах DCR пропускает форк `ninja` целиком, снижая `noop` с ~4.8 мс до ~1.7 мс на Linux и с ~40 мс до ~9 мс на Windows; любая правка исходников, заголовков, `CMakeLists.txt` или удаление артефакта сразу запускает Ninja.
+- **Ускорение горячего пути компиляции объектов** — директории `.o` создаются один раз до запуска пула потоков, `DCR_DEBUG` проверяется один раз на сборку, а `.cmdhash`-штамп проверяется до парсинга `.d`-файлов заголовков.
+
+**Новые настройки `dcr.toml` и глобальный `~/.dcr/config.toml`:**
+
+- **Глобальная секция `[build]` в `~/.dcr/config.toml` (`$DCR_HOME/config.toml`)** — поддержка глобальных значений по умолчанию: `compiler_cache`, `use_linker`, `pipe`, `jobs`, `compiler`, `split_dwarf` (переопределяются настройками проекта и переменными окружения; отключаются через `DCR_NO_GLOBAL_CONFIG=1` для воспроизводимых бенчмарков и CI). `dcr setup` (включая `--output json`) теперь показывает активные глобальные `[build]`-настройки.
+- **Кэш компиляции (`build.compiler_cache` / `DCR_COMPILER_CACHE`)** — интеграция с `sccache`, `ccache`, режимом `"auto"` (автовыбор `sccache` → `ccache` с учётом `SCCACHE_DISABLE`/`CCACHE_DISABLE`), `"none"` или произвольной обёрткой для Clang, GCC и MSVC.
+- **Precompiled Headers (`build.pch`)** — автоматическая сборка и инъекция предкомпилированных заголовков (`-include-pch` на Clang, `.gch` + `-include` на GCC) с полным трекингом `.d`-зависимостей и автоматической пересборкой объектов при обновлении PCH.
+- **Unity / Jumbo Builds (`build.unity`, `build.unity_batch_size`)** — опциональное объединение одноязычных C/C++ исходников в батчи (по умолчанию 8 файлов) с сохранением `mtime` неизменённых батчей для многократного ускорения чистой сборки крупных C++-проектов.
+- **Гибкий `build.lto`** — теперь принимает не только `true`/`false`, но и строковые режимы `"thin"` (`-flto=thin` для Clang, `-flto=auto` для GCC), `"full"` и `"off"`.
+- **Санитайзеры и Split DWARF** — добавлены `build.sanitizers` (например, `["address", "undefined"]`, включая `/fsanitize=address` для MSVC) и `build.split_dwarf = true` (`-gsplit-dwarf` на ELF для ускорения линковки отладочных сборок).
+- Все новые параметры `dcr.toml` поддерживаются на уровне профилей, таргетов и наследования `build.inherit = true` в workspace и входят в отпечаток сборки (`dcr-build-v4`).
+
+**Бенчмарки и CI/CD:**
+
+- `benchmarks/bench.py` теперь выставляет `DCR_NO_GLOBAL_CONFIG=1` для полной изоляции от локального `~/.dcr/config.toml`.
+- В `.github/workflows/benchmarks.yml` джоб `bench-macos` переведён на `macos-15-intel` во избежание отмен из-за очередей `arm64`-раннеров GitHub.
+- В `.github/workflows/dexoron-packages-index.yml` исправлена опечатка `github.event_workflow_run` → `github.event.workflow_run`.
+
+### EN
+
+**Build Performance & Engine (honest speedups with zero binary quality/size trade-offs):**
+
+- **Pipelined parallel compilation for workspaces and local DCR libraries** — eligible `cc` packages (workspace members and local path library dependencies) now compile dirty object files across a single shared worker pool instead of draining per-package barriers; archiving, linking, and packaging still run in strict topological order. Cuts multi-package `clean`, `rebuild`, and `dep_header` build times.
+- **Sound `noop` fast-skip for CMake dependencies** — `usage-cache.json` now stores a metadata digest of the CMake dependency source tree (up to 512 non-symlink entries), `build.ninja`, and output library artifacts. When unchanged, DCR skips spawning `ninja` altogether (dropping `noop` from ~4.8 ms to ~1.7 ms on Linux and ~40 ms to ~9 ms on Windows), while any edit to sources, headers, `CMakeLists.txt`, or output artifacts immediately triggers Ninja.
+- **Leaner object compilation hot path** — unique object directories are created once before spawning workers, `DCR_DEBUG` is checked once per build, and `.cmdhash` stamps are verified before parsing `.d` header depfiles.
+
+**New `dcr.toml` Options & Global `~/.dcr/config.toml`:**
+
+- **Global `[build]` defaults in `~/.dcr/config.toml` (`$DCR_HOME/config.toml`)** — configure `compiler_cache`, `use_linker`, `pipe`, `jobs`, `compiler`, and `split_dwarf` once globally (project `dcr.toml` and env vars take precedence; bypass with `DCR_NO_GLOBAL_CONFIG=1`). Displayed by `dcr setup` (human and `--output json`).
+- **Compiler cache wrapper (`build.compiler_cache` / `DCR_COMPILER_CACHE`)** — supports `"auto"` (`sccache` → `ccache`, respecting `SCCACHE_DISABLE`/`CCACHE_DISABLE`), `"sccache"`, `"ccache"`, `"none"`, or a custom wrapper path for Clang, GCC, and MSVC.
+- **Precompiled Headers (`build.pch`)** — builds and injects PCH automatically (`-include-pch` on Clang, `.gch` + `-include` on GCC) with full `.d` dependency tracking and automatic object invalidation when the PCH changes.
+- **Unity / Jumbo Builds (`build.unity`, `build.unity_batch_size`)** — opt-in same-language C/C++ batching (default batch size 8) preserving unchanged batch mtimes for faster clean builds on template-heavy C++ codebases.
+- **ThinLTO support in `build.lto`** — accepts `"thin"` (`-flto=thin` on Clang, `-flto=auto` on GCC), `"full"`, `"off"`, as well as booleans.
+- **Sanitizers & Split DWARF** — added `build.sanitizers` (e.g. `["address", "undefined"]`, plus `/fsanitize=address` on MSVC) and `build.split_dwarf = true` (`-gsplit-dwarf` on ELF targets).
+- All new options work across profiles, targets, workspace `build.inherit = true`, and participate in the build fingerprint (`dcr-build-v4`).
+
+**Benchmarks & CI/CD:**
+
+- `benchmarks/bench.py` sets `DCR_NO_GLOBAL_CONFIG=1` so global user configs never skew benchmark results.
+- Switched `bench-macos` in `.github/workflows/benchmarks.yml` to `macos-15-intel` to avoid GitHub `arm64` runner queue cancellations.
+- Fixed `github.event_workflow_run` → `github.event.workflow_run` typo in `.github/workflows/dexoron-packages-index.yml`.
+
 ## [v0.10.1] - 2026-12-25 "Build Speed, Real-World Benchmarks & Cross-Platform CI"
 
 ### RU

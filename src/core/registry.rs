@@ -26,10 +26,54 @@ pub struct Registry {
     pub priority: i32,
 }
 
+/// Global default build settings loaded from `~/.dcr/config.toml` (`[build]`).
+/// Project-level `dcr.toml` values always take precedence over these defaults.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GlobalBuildConfig {
+    #[serde(default)]
+    pub compiler_cache: Option<String>,
+    #[serde(default)]
+    pub use_linker: Option<String>,
+    #[serde(default)]
+    pub pipe: Option<bool>,
+    #[serde(default)]
+    pub jobs: Option<usize>,
+    #[serde(default)]
+    pub compiler: Option<String>,
+    #[serde(default)]
+    pub split_dwarf: Option<bool>,
+}
+
 /// Represents the overall configuration loaded from config.toml, mapping registry names to their details.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Config {
+    #[serde(default)]
     pub registry: HashMap<String, Registry>,
+    #[serde(default)]
+    pub build: GlobalBuildConfig,
+}
+
+/// Loads optional global `[build]` defaults from `$DCR_HOME/config.toml` (or `~/.dcr/config.toml`).
+///
+/// Returns defaults when `DCR_NO_GLOBAL_CONFIG` is set (`1`/`true`) or when the
+/// config file does not exist or has no `[build]` table.
+pub fn load_global_build_config() -> GlobalBuildConfig {
+    if std::env::var("DCR_NO_GLOBAL_CONFIG")
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+    {
+        return GlobalBuildConfig::default();
+    }
+    let Some(dcr_dir) = crate::utils::fs::dcr_config_dir() else {
+        return GlobalBuildConfig::default();
+    };
+    let config_path = dcr_dir.join("config.toml");
+    let Ok(content) = fs::read_to_string(&config_path) else {
+        return GlobalBuildConfig::default();
+    };
+    toml::from_str::<Config>(&content)
+        .map(|cfg| cfg.build)
+        .unwrap_or_default()
 }
 
 /// Manages the DCR registry configuration, loading from ~/.dcr/config.toml.

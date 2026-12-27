@@ -165,11 +165,35 @@ compiler = "clang"
 kind = "sharedlib"
 cflags = ["-Wall", "-Wextra"]
 opt_level = "z"
-lto = true
+lto = "thin"               # true | false | "thin" | "full" | "off"
 strip = true
 panic = "abort"
-codegen-units = "2"
+pipe = true
+use_linker = "auto"        # "auto" | "mold" | "lld" | "gold" | "bfd"
+compiler_cache = "auto"    # "auto" | "sccache" | "ccache" | "none" | "/path/to/wrapper"
+pch = "src/pch.h"          # Precompiled header (Clang / GCC)
+unity = false              # Unity / jumbo build batching
+unity_batch_size = 8       # Files per unity batch
+split_dwarf = false        # -gsplit-dwarf on ELF debug builds
+sanitizers = ["address", "undefined"]
+jobs = 8                   # Alias for codegen-units
 ```
+
+## Global `~/.dcr/config.toml` (`[build]`)
+
+User-wide defaults can be placed in `~/.dcr/config.toml` (or `$DCR_HOME/config.toml`). Project `dcr.toml` settings and `DCR_*` environment variables always take precedence; set `DCR_NO_GLOBAL_CONFIG=1` to ignore the global file completely (e.g. in CI or benchmarks).
+
+```toml
+[build]
+compiler_cache = "auto"
+use_linker = "auto"
+pipe = true
+jobs = 8
+compiler = "clang"
+split_dwarf = true
+```
+
+Run `dcr setup` (or `dcr --output json setup`) to inspect active registries and global `[build]` defaults.
 
 ## [toolchain]
 

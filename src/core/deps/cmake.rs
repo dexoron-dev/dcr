@@ -22,6 +22,12 @@ struct CachedUsage {
     include_dirs: Vec<String>,
     cflags: Vec<String>,
     ldflags: Vec<String>,
+    #[serde(default)]
+    build_ninja_mtime_nanos: u128,
+    #[serde(default)]
+    source_tree_digest: Option<String>,
+    #[serde(default)]
+    output_artifacts: Vec<(String, u64, u128)>,
 }
 
 impl CachedUsage {
@@ -282,12 +288,19 @@ target_link_libraries(dcr_probe PRIVATE "${{DCR_TARGET}}")
         if build {
             if reuse {
                 let cached = read_cached_usage(&usage_cache_path, &reply);
+                if let Some(ref c) = cached
+                    && can_skip_ninja_build(&self.source, &out, c)
+                {
+                    return Ok(c.to_resolved_deps());
+                }
                 let initial_targets = match &cached {
                     Some(c) => c.build_targets.clone(),
                     None => match read_usage_and_targets(&out, &reply, kind) {
-                        Ok(fresh) => {
+                        Ok(mut fresh) => {
+                            run_ninja_targets(&out, &fresh.build_targets)?;
+                            populate_skip_metadata(&mut fresh, &self.source, &out);
                             write_cached_usage(&usage_cache_path, &fresh);
-                            fresh.build_targets
+                            return Ok(fresh.to_resolved_deps());
                         }
                         Err(_) => {
                             // Reply was removed independently: restore via normal configure.
@@ -298,9 +311,10 @@ target_link_libraries(dcr_probe PRIVATE "${{DCR_TARGET}}")
                             {
                                 write_changed(&stamp, &format!("{signature}:{m}"))?;
                             }
-                            let fresh = read_usage_and_targets(&out, &reply, kind)?;
-                            write_cached_usage(&usage_cache_path, &fresh);
+                            let mut fresh = read_usage_and_targets(&out, &reply, kind)?;
                             run_ninja_targets(&out, &fresh.build_targets)?;
+                            populate_skip_metadata(&mut fresh, &self.source, &out);
+                            write_cached_usage(&usage_cache_path, &fresh);
                             return Ok(fresh.to_resolved_deps());
                         }
                     },
@@ -308,7 +322,7 @@ target_link_libraries(dcr_probe PRIVATE "${{DCR_TARGET}}")
                 run_ninja_targets(&out, &initial_targets)?;
                 // If Ninja did not regenerate CMake, the File API reply index is
                 // unchanged and we can return the cached usage without reparsing JSON.
-                if let Some(c) = cached
+                if let Some(mut c) = cached
                     && reply_index_matches(
                         &reply,
                         &c.index_file,
@@ -316,13 +330,16 @@ target_link_libraries(dcr_probe PRIVATE "${{DCR_TARGET}}")
                         c.reply_dir_mtime_nanos,
                     )
                 {
+                    populate_skip_metadata(&mut c, &self.source, &out);
+                    write_cached_usage(&usage_cache_path, &c);
                     return Ok(c.to_resolved_deps());
                 }
-                if let Ok(fresh) = read_usage_and_targets(&out, &reply, kind) {
-                    write_cached_usage(&usage_cache_path, &fresh);
+                if let Ok(mut fresh) = read_usage_and_targets(&out, &reply, kind) {
                     if fresh.build_targets != initial_targets && !fresh.build_targets.is_empty() {
                         run_ninja_targets(&out, &fresh.build_targets)?;
                     }
+                    populate_skip_metadata(&mut fresh, &self.source, &out);
+                    write_cached_usage(&usage_cache_path, &fresh);
                     return Ok(fresh.to_resolved_deps());
                 }
                 // Regeneration removed reply unexpectedly: restore via normal configure.
@@ -335,20 +352,24 @@ target_link_libraries(dcr_probe PRIVATE "${{DCR_TARGET}}")
                 }
             }
 
-            let fresh = read_usage_and_targets(&out, &reply, kind)?;
-            write_cached_usage(&usage_cache_path, &fresh);
+            let mut fresh = read_usage_and_targets(&out, &reply, kind)?;
             if ninja {
                 if !fresh.build_targets.is_empty() {
                     run_ninja_targets(&out, &fresh.build_targets)?;
                 }
-            } else if !fresh.build_targets.is_empty() {
-                let mut build_cmd = Command::new("cmake");
-                build_cmd
-                    .arg("--build")
-                    .arg(&out)
-                    .args(["--config", kind, "--target"]);
-                build_cmd.args(&fresh.build_targets);
-                run(&mut build_cmd)?;
+                populate_skip_metadata(&mut fresh, &self.source, &out);
+                write_cached_usage(&usage_cache_path, &fresh);
+            } else {
+                write_cached_usage(&usage_cache_path, &fresh);
+                if !fresh.build_targets.is_empty() {
+                    let mut build_cmd = Command::new("cmake");
+                    build_cmd
+                        .arg("--build")
+                        .arg(&out)
+                        .args(["--config", kind, "--target"]);
+                    build_cmd.args(&fresh.build_targets);
+                    run(&mut build_cmd)?;
+                }
             }
             return Ok(fresh.to_resolved_deps());
         }
@@ -429,6 +450,135 @@ fn write_cached_usage(cache_path: &Path, cached: &CachedUsage) {
     if let Ok(bytes) = serde_json::to_vec(cached) {
         let _ = fs::write(cache_path, bytes);
     }
+}
+
+const MAX_FAST_SKIP_ENTRIES: usize = 512;
+
+fn file_len_and_mtime(path: &Path) -> Option<(u64, u128)> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let mtime = meta
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some((meta.len(), mtime))
+}
+
+/// Computes a deterministic metadata digest of the CMake dependency's source
+/// tree (up to `MAX_FAST_SKIP_ENTRIES` files/dirs). Returns `None` if the tree
+/// is larger, contains symlinks, or cannot be read — forcing a normal Ninja run.
+fn source_tree_digest(source: &Path) -> Option<String> {
+    let mut entries: Vec<(PathBuf, bool, u64, u128)> = Vec::new();
+    collect_source_tree_entries(source, source, &mut entries)?;
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut hash = Sha256::new();
+    for (rel, is_dir, len, mtime) in entries {
+        hash.update([u8::from(is_dir)]);
+        hash.update(rel.as_os_str().as_encoded_bytes());
+        hash.update([0]);
+        hash.update(len.to_le_bytes());
+        hash.update(mtime.to_le_bytes());
+    }
+    Some(format!("{:x}", hash.finalize()))
+}
+
+fn collect_source_tree_entries(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<(PathBuf, bool, u64, u128)>,
+) -> Option<()> {
+    if out.len() >= MAX_FAST_SKIP_ENTRIES {
+        return None;
+    }
+    let dir_meta = fs::symlink_metadata(dir).ok()?;
+    if dir_meta.file_type().is_symlink() {
+        return None;
+    }
+    let dir_mtime = dir_meta
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    let rel_dir = dir.strip_prefix(root).unwrap_or(dir).to_path_buf();
+    out.push((rel_dir, true, 0, dir_mtime));
+
+    for entry in fs::read_dir(dir).ok()? {
+        let entry = entry.ok()?;
+        let name = entry.file_name();
+        if matches!(name.to_str(), Some(".git" | "target" | ".dcr" | ".cache")) {
+            continue;
+        }
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path).ok()?;
+        if meta.file_type().is_symlink() {
+            return None;
+        }
+        if meta.is_dir() {
+            collect_source_tree_entries(root, &path, out)?;
+        } else if meta.is_file() {
+            if out.len() >= MAX_FAST_SKIP_ENTRIES {
+                return None;
+            }
+            let mtime = meta
+                .modified()
+                .ok()?
+                .duration_since(UNIX_EPOCH)
+                .ok()?
+                .as_nanos();
+            let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
+            out.push((rel, false, meta.len(), mtime));
+        }
+    }
+    Some(())
+}
+
+fn collect_output_artifacts(out: &Path, ldflags: &[String]) -> Vec<(String, u64, u128)> {
+    let mut artifacts = Vec::new();
+    for flag in ldflags {
+        if flag.starts_with('-') {
+            continue;
+        }
+        let path = Path::new(flag);
+        if path.starts_with(out)
+            && let Some((len, mtime)) = file_len_and_mtime(path)
+        {
+            artifacts.push((flag.clone(), len, mtime));
+        }
+    }
+    artifacts
+}
+
+fn populate_skip_metadata(cached: &mut CachedUsage, source: &Path, out: &Path) {
+    cached.build_ninja_mtime_nanos = file_mtime_nanos(&out.join("build.ninja")).unwrap_or(0);
+    cached.source_tree_digest = source_tree_digest(source);
+    cached.output_artifacts = collect_output_artifacts(out, &cached.ldflags);
+}
+
+/// Returns `true` only when every input in the CMake source tree, `build.ninja`,
+/// and every built output library is provably unchanged since the last Ninja run.
+fn can_skip_ninja_build(source: &Path, out: &Path, cached: &CachedUsage) -> bool {
+    if cached.build_ninja_mtime_nanos == 0
+        || file_mtime_nanos(&out.join("build.ninja")) != Some(cached.build_ninja_mtime_nanos)
+    {
+        return false;
+    }
+    if !cached.build_targets.is_empty() && cached.output_artifacts.is_empty() {
+        return false;
+    }
+    let Some(expected_digest) = cached.source_tree_digest.as_deref() else {
+        return false;
+    };
+    for (path_str, expected_len, expected_mtime) in &cached.output_artifacts {
+        if file_len_and_mtime(Path::new(path_str)) != Some((*expected_len, *expected_mtime)) {
+            return false;
+        }
+    }
+    source_tree_digest(source).as_deref() == Some(expected_digest)
 }
 
 fn configure_signature(cmd: &Command) -> String {
@@ -579,5 +729,8 @@ fn read_usage_and_targets(out: &Path, reply: &Path, kind: &str) -> Result<Cached
         include_dirs,
         cflags,
         ldflags,
+        build_ninja_mtime_nanos: 0,
+        source_tree_digest: None,
+        output_artifacts: Vec::new(),
     })
 }

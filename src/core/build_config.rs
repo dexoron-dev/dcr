@@ -204,6 +204,29 @@ pub struct BuildConfig {
     pub use_linker: Option<String>,
     #[serde(default)]
     pub jobs: Option<usize>,
+    #[serde(default)]
+    pub compiler_cache: Option<String>,
+    #[serde(default)]
+    pub pch: Option<String>,
+    #[serde(default)]
+    pub unity: Option<bool>,
+    #[serde(default)]
+    pub unity_batch_size: Option<usize>,
+    #[serde(default)]
+    pub split_dwarf: Option<bool>,
+    #[serde(default)]
+    pub sanitizers: Vec<String>,
+    #[serde(default)]
+    pub lto: Option<LtoConfig>,
+}
+
+/// LTO setting accepting either a boolean (`true`/`false`) or a mode string (`"thin"`, `"full"`, `"off"`).
+#[allow(dead_code)]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum LtoConfig {
+    Bool(bool),
+    Mode(String),
 }
 
 /// Language configuration can be a single string or array of strings (e.g. for multi-language builds).
@@ -313,6 +336,17 @@ impl Config {
         &self.raw_text
     }
 
+    /// Cheap in-memory clone for read-only build pipelining without re-reading disk.
+    pub fn clone_for_pipeline(&self) -> Result<Self, String> {
+        Ok(Self {
+            path: self.path.clone(),
+            raw_text: self.raw_text.clone(),
+            data: self.data.clone(),
+            typed: self.typed.clone(),
+            doc: None,
+        })
+    }
+
     #[allow(dead_code)]
     /// Returns the fully typed configuration struct.
     pub fn typed(&self) -> &DcrConfig {
@@ -420,6 +454,16 @@ impl Config {
             "roots",
             "clean",
             "src_disable",
+            "pipe",
+            "use_linker",
+            "jobs",
+            "compiler_cache",
+            "pch",
+            "unity",
+            "unity_batch_size",
+            "split_dwarf",
+            "sanitizers",
+            "lto",
         ];
         let parent_build = match parent.data.get("build").and_then(|v| v.as_table()) {
             Some(t) => t.clone(),
@@ -589,6 +633,23 @@ impl Config {
         {
             return Err(ConfigError::Invalid("build.jobs must be >= 1".into()));
         }
+        if let Some(cache) = &build.compiler_cache {
+            validate_non_empty_string(cache, "build.compiler_cache")?;
+        }
+        if let Some(pch) = &build.pch {
+            validate_non_empty_string(pch, "build.pch")?;
+        }
+        if let Some(batch) = build.unity_batch_size
+            && batch == 0
+        {
+            return Err(ConfigError::Invalid(
+                "build.unity_batch_size must be >= 1".into(),
+            ));
+        }
+        validate_sanitizers(&build.sanitizers, "build.sanitizers")?;
+        if let Some(LtoConfig::Mode(mode)) = &build.lto {
+            validate_lto_mode(mode, "build.lto")?;
+        }
         for profile in ["release", "debug"] {
             if let Some(section) = self
                 .data
@@ -740,6 +801,27 @@ fn validate_use_linker(value: &str, key: &str) -> Result<(), ConfigError> {
     Ok(())
 }
 
+fn validate_lto_mode(value: &str, key: &str) -> Result<(), ConfigError> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "thin" | "full" | "fat" | "off" => Ok(()),
+        _ => Err(ConfigError::Invalid(format!(
+            "{key} must be a boolean or one of \"thin\", \"full\", \"off\""
+        ))),
+    }
+}
+
+fn validate_sanitizers(values: &[String], key: &str) -> Result<(), ConfigError> {
+    for value in values {
+        let trimmed = value.trim();
+        if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+            return Err(ConfigError::Invalid(format!(
+                "{key} contains invalid sanitizer name '{value}'"
+            )));
+        }
+    }
+    Ok(())
+}
+
 impl Config {
     fn validate_language(&self, value: &Value) -> Result<(), ConfigError> {
         if let Some(s) = value.as_str() {
@@ -793,7 +875,13 @@ impl Config {
                 )));
             }
         }
-        for key in ["src_disable", "pkg_config_static", "pipe"] {
+        for key in [
+            "src_disable",
+            "pkg_config_static",
+            "pipe",
+            "unity",
+            "split_dwarf",
+        ] {
             if let Some(value) = table.get(key)
                 && !value.is_bool()
             {
@@ -802,17 +890,36 @@ impl Config {
                 )));
             }
         }
+        if let Some(value) = table.get("lto") {
+            match value {
+                Value::Boolean(_) => {}
+                Value::String(s) => validate_lto_mode(s, &format!("build.{profile}.lto"))?,
+                _ => {
+                    return Err(ConfigError::Invalid(format!(
+                        "build.{profile}.lto must be a boolean or one of \"thin\", \"full\", \"off\""
+                    )));
+                }
+            }
+        }
         if let Some(value) = table.get("use_linker") {
             let s = value.as_str().unwrap_or("");
             validate_use_linker(s, &format!("build.{profile}.use_linker"))?;
         }
-        if let Some(value) = table.get("jobs") {
-            match value.as_integer() {
-                Some(n) if n >= 1 => {}
-                _ => {
-                    return Err(ConfigError::Invalid(format!(
-                        "build.{profile}.jobs must be a positive integer"
-                    )));
+        for key in ["compiler_cache", "pch"] {
+            if let Some(value) = table.get(key) {
+                let s = value.as_str().unwrap_or("");
+                validate_non_empty_string(s, &format!("build.{profile}.{key}"))?;
+            }
+        }
+        for key in ["jobs", "unity_batch_size"] {
+            if let Some(value) = table.get(key) {
+                match value.as_integer() {
+                    Some(n) if n >= 1 => {}
+                    _ => {
+                        return Err(ConfigError::Invalid(format!(
+                            "build.{profile}.{key} must be a positive integer"
+                        )));
+                    }
                 }
             }
         }
@@ -827,6 +934,7 @@ impl Config {
             "expect",
             "clean",
             "targets",
+            "sanitizers",
         ] {
             if let Some(val) = table.get(key) {
                 let arr = val.as_array().ok_or_else(|| {

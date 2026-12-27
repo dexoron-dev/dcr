@@ -206,7 +206,7 @@ jobs:
     name: macOS · clang
     needs: config
     if: ${{ needs.config.outputs.run_macos == 'true' && needs.config.outputs.run_clang == 'true' }}
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 

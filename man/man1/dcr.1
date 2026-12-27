@@ -1,4 +1,4 @@
-.TH DCR 1 "2026-12-22" "dcr 0.10.0" "DCR Manual"
+.TH DCR 1 "2026-12-27" "dcr 0.10.2" "DCR Manual"
 .SH NAME
 dcr \- Cargo\-like build tool and package manager for C/C++ projects
 .SH SYNOPSIS
@@ -192,13 +192,28 @@ Compiler to use: \fBclang\fR, \fBgcc\fR, \fBcl\fR, \fBclang-cl\fR (default: \fBc
 .TP
 .B build.kind
 Output type: \fBbin\fR, \fBlib\fR (static or dynamic), \fBstaticlib\fR, \fBsharedlib\fR (default: \fBbin\fR).
+.TP
+.B build.compiler_cache
+Optional compiler cache wrapper: \fBauto\fR (\fBsccache\fR then \fBccache\fR), \fBsccache\fR, \fBccache\fR, \fBnone\fR, or a custom binary path.
+.TP
+.B build.pch
+Path to a precompiled header compiled automatically for Clang/GCC builds.
+.TP
+.B build.unity\fR / \fBbuild.unity_batch_size
+Enable opt-in unity builds grouping same-language C/C++ sources into batches (default batch size: \fB8\fR).
+.TP
+.B build.lto
+Link-time optimization: boolean or \fBthin\fR, \fBfull\fR, \fBoff\fR.
+.TP
+.B build.use_linker\fR / \fBbuild.pipe\fR / \fBbuild.jobs\fR / \fBbuild.split_dwarf\fR / \fBbuild.sanitizers
+Fast linker selection (\fBauto\fR/\fBmold\fR/\fBlld\fR), \fB-pipe\fR, parallel jobs, ELF \fB-gsplit-dwarf\fR, and sanitizer list (e.g. \fB["address", "undefined"]\fR).
 .SH FILES
 .TP
 .I dcr.toml
 Project manifest file.
 .TP
 .I ~/.dcr/config.toml
-User-level DCR configuration.
+User-level DCR configuration (registries and global \fB[build]\fR defaults).
 .TP
 .I ~/.dcr/index.json
 Local registry index.
@@ -209,6 +224,12 @@ Override the compiler used for building.
 .TP
 .B DCR_CC
 Alternative way to override the compiler.
+.TP
+.B DCR_COMPILER_CACHE
+Override \fBbuild.compiler_cache\fR (e.g. \fBsccache\fR, \fBccache\fR, \fBauto\fR, \fBnone\fR).
+.TP
+.B DCR_NO_GLOBAL_CONFIG
+Set to \fB1\fR to ignore global \fB[build]\fR defaults from \fI~/.dcr/config.toml\fR.
 .SH EXAMPLES
 .TP
 Create a new project:

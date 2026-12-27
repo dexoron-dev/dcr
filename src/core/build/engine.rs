@@ -17,7 +17,9 @@
 
 /// Core build engine module for DCR.
 /// This module provides the main build logic for projects and workspaces.
-use crate::core::build::builder::{BuildContext, build as build_project, collect_sources};
+use crate::core::build::builder::{
+    BuildContext, build as build_project, cc_common, collect_sources,
+};
 use crate::core::build::cache::{
     collect_header_files, collect_lib_files, compute_build_fingerprint, read_external_headers,
     remove_external_headers, should_skip_build, write_build_fingerprint, write_external_headers,
@@ -38,6 +40,7 @@ use crate::core::build::steps::{
 use crate::core::build_config::Config;
 use crate::core::deps::common::ResolveOptions;
 use crate::core::deps::resolve_deps;
+use crate::core::registry::{GlobalBuildConfig, load_global_build_config};
 use crate::core::workspace::parse_workspace;
 use crate::utils::build::{
     PkgConfigOptions, default_target_triple, get_bool_with_profile, get_config_opt, get_config_str,
@@ -157,6 +160,7 @@ fn build_all(
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
 ) -> Result<f64, String> {
+    let global_build = load_global_build_config();
     if config.is_workspace_only() {
         let ws = parse_workspace(config, profile, target, root)?
             .ok_or_else(|| "Workspace root has no members defined".to_string())?;
@@ -177,21 +181,40 @@ fn build_all(
             workspace: &ws,
             root_config: config,
         };
-        for member in &members {
-            build_project_at(
-                &member.path,
-                None,
+        let explicit_target = target.is_some_and(|t| !t.trim().is_empty());
+        if workspace.is_none()
+            && members.len() > 1
+            && try_build_workspace_pipelined(
+                &ws_ctx,
+                &global_build,
                 profile,
                 target,
-                target.is_some_and(|t| !t.trim().is_empty()),
-                &[],
+                explicit_target,
                 force,
                 verbose,
-                Some(&ws_ctx),
-                resolve_options,
                 cancel,
                 &mut *rep,
-            )?;
+            )?
+        {
+            // Pipelined compile + topological archive/link completed all members.
+        } else {
+            for member in &members {
+                build_project_at(
+                    &member.path,
+                    None,
+                    &global_build,
+                    profile,
+                    target,
+                    explicit_target,
+                    &[],
+                    force,
+                    verbose,
+                    Some(&ws_ctx),
+                    resolve_options,
+                    cancel,
+                    &mut *rep,
+                )?;
+            }
         }
         if let Some(archive) = &config.typed().archive {
             #[cfg(feature = "archive")]
@@ -268,6 +291,7 @@ fn build_all(
                     build_project_at(
                         &member.path,
                         None,
+                        &global_build,
                         profile,
                         build_target.as_deref(),
                         *explicit_target,
@@ -283,6 +307,7 @@ fn build_all(
             } else {
                 build_workspace(
                     &ws_ctx,
+                    &global_build,
                     profile,
                     build_target.as_deref(),
                     *explicit_target,
@@ -297,6 +322,7 @@ fn build_all(
                 build_project_at(
                     root,
                     Some(config),
+                    &global_build,
                     profile,
                     build_target.as_deref(),
                     *explicit_target,
@@ -313,6 +339,7 @@ fn build_all(
             build_project_at(
                 root,
                 Some(config),
+                &global_build,
                 profile,
                 build_target.as_deref(),
                 *explicit_target,
@@ -339,10 +366,11 @@ struct WorkspaceBuildContext<'a> {
     root_config: &'a Config,
 }
 
-/// Builds each workspace member in order (flat loop, not recursive into nested workspaces).
+/// Builds each workspace member in order (pipelined object compilation when eligible).
 #[allow(clippy::too_many_arguments)]
 fn build_workspace(
     ws_ctx: &WorkspaceBuildContext<'_>,
+    global_build: &GlobalBuildConfig,
     profile: &str,
     target: Option<&str>,
     explicit_target: bool,
@@ -352,10 +380,26 @@ fn build_workspace(
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
 ) -> Result<(), String> {
+    if ws_ctx.workspace.members.len() > 1
+        && try_build_workspace_pipelined(
+            ws_ctx,
+            global_build,
+            profile,
+            target,
+            explicit_target,
+            force,
+            verbose,
+            cancel,
+            &mut *rep,
+        )?
+    {
+        return Ok(());
+    }
     for member in &ws_ctx.workspace.members {
         build_project_at(
             &member.path,
             None,
+            global_build,
             profile,
             target,
             explicit_target,
@@ -376,6 +420,7 @@ fn build_workspace(
 fn build_project_at(
     project_root: &Path,
     preloaded_config: Option<&Config>,
+    global_build: &GlobalBuildConfig,
     profile: &str,
     target: Option<&str>,
     explicit_target: bool,
@@ -391,6 +436,7 @@ fn build_project_at(
     build_project_at_with_stack(
         project_root,
         preloaded_config,
+        global_build,
         profile,
         target,
         explicit_target,
@@ -410,6 +456,7 @@ fn build_project_at(
 fn build_project_at_with_stack(
     project_root: &Path,
     preloaded_config: Option<&Config>,
+    global_build: &GlobalBuildConfig,
     profile: &str,
     target: Option<&str>,
     explicit_target: bool,
@@ -437,6 +484,7 @@ fn build_project_at_with_stack(
     let result = build_project_at_inner(
         project_root,
         preloaded_config,
+        global_build,
         profile,
         target,
         explicit_target,
@@ -458,6 +506,7 @@ fn build_project_at_with_stack(
 fn build_project_at_inner(
     project_root: &Path,
     preloaded_config: Option<&Config>,
+    global_build: &GlobalBuildConfig,
     profile: &str,
     target: Option<&str>,
     explicit_target: bool,
@@ -593,13 +642,50 @@ fn build_project_at_inner(
     let build_roots = get_list_with_profile_and_target(config, "roots", profile, build_target)?;
     let src_disable = get_bool_with_profile(config, "src_disable", profile, false);
     let freestanding = get_bool_with_profile(config, "freestanding", profile, false);
-    let lto = get_bool_with_profile(config, "lto", profile, false);
+    let lto_mode = resolve_lto_mode(config, profile, build_target);
     let strip = get_bool_with_profile(config, "strip", profile, false);
     let panic_val = get_string_with_profile_and_target(config, "panic", profile, build_target);
     let panic_abort = panic_val == "abort";
-    let pipe = get_bool_with_profile_and_target(config, "pipe", profile, build_target, false);
-    let use_linker =
-        get_string_with_profile_and_target(config, "use_linker", profile, build_target);
+    let pipe = get_config_value_raw(config, "build", "pipe", profile, build_target)
+        .and_then(|v| v.as_bool())
+        .or(global_build.pipe)
+        .unwrap_or(false);
+    let use_linker = {
+        let project =
+            get_string_with_profile_and_target(config, "use_linker", profile, build_target);
+        if !project.is_empty() {
+            project
+        } else {
+            global_build.use_linker.clone().unwrap_or_default()
+        }
+    };
+    let compiler_cache = resolve_compiler_cache(config, global_build, profile, build_target);
+    let pch_path: Option<String> = {
+        let raw = get_string_with_profile_and_target(config, "pch", profile, build_target);
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            let p = Path::new(trimmed);
+            let abs = if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                project_root.join(p)
+            };
+            Some(abs.to_string_lossy().into_owned())
+        }
+    };
+    let unity = get_bool_with_profile_and_target(config, "unity", profile, build_target, false);
+    let unity_batch_size: usize =
+        get_config_value_raw(config, "build", "unity_batch_size", profile, build_target)
+            .and_then(|v| v.as_integer())
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(8);
+    let split_dwarf = get_config_value_raw(config, "build", "split_dwarf", profile, build_target)
+        .and_then(|v| v.as_bool())
+        .or(global_build.split_dwarf)
+        .unwrap_or(false);
+    let sanitizers = get_list_with_profile_and_target(config, "sanitizers", profile, build_target)?;
     let codegen_units: usize =
         get_string_with_profile_and_target(config, "codegen-units", profile, build_target)
             .parse()
@@ -609,15 +695,8 @@ fn build_project_at_inner(
                     .and_then(|v| v.as_integer())
                     .and_then(|n| usize::try_from(n).ok())
             })
+            .or(global_build.jobs)
             .unwrap_or(0);
-
-    if lto {
-        build_cflags.push("-flto".to_string());
-        build_ldflags.push("-flto".to_string());
-    }
-    if strip {
-        build_ldflags.push("-s".to_string());
-    }
 
     let build_expects = get_list_with_profile_and_target(config, "expect", profile, build_target)?;
     let pkg_configs =
@@ -627,16 +706,39 @@ fn build_project_at_inner(
     let build_steps = get_build_steps_with_profile(config, "steps", profile)?;
     let build_post_steps = get_build_steps_with_profile(config, "post_steps", profile)?;
 
-    let resolved_compiler = crate::core::build::resolve::project_compiler(
-        config,
-        &build_language,
-        profile,
-        build_target,
+    let resolved_compiler =
+        resolve_project_compiler(config, global_build, &build_language, profile, build_target);
+    let builder_id = crate::core::build::builder::builder_for(&resolved_compiler).id();
+    apply_lto_flags(
+        &mut build_cflags,
+        &mut build_ldflags,
+        &lto_mode,
+        &resolved_compiler,
+        builder_id,
     );
+    if strip && builder_id == "cc" {
+        build_ldflags.push("-s".to_string());
+    }
+    apply_sanitizer_flags(
+        &mut build_cflags,
+        &mut build_ldflags,
+        &sanitizers,
+        builder_id,
+    );
+    if split_dwarf
+        && builder_id == "cc"
+        && !build_target_owned.contains("apple")
+        && !build_target_owned.contains("darwin")
+        && !build_target_owned.contains("windows")
+        && !build_cflags.iter().any(|f| f == "-gsplit-dwarf")
+    {
+        build_cflags.push("-gsplit-dwarf".to_string());
+    }
+
     let resolved_linker = resolve_tool("DCR_LD", tc_ld.as_deref());
     if !use_linker.is_empty()
         && resolved_linker.is_none()
-        && crate::core::build::builder::builder_for(&resolved_compiler).id() == "cc"
+        && builder_id == "cc"
         && !build_ldflags.iter().any(|f| f.starts_with("-fuse-ld="))
         && let Some(flavor) = resolve_linker_flavor(&use_linker)
     {
@@ -768,6 +870,41 @@ fn build_project_at_inner(
     resolved.lib_dirs.extend(ws_lib_dirs);
     resolved.libs.extend(ws_libs);
 
+    // Fast pipelined path for a plain `cc` package with simple local DCR library
+    // dependencies: compile dependency and consumer `.o` files in a single parallel
+    // worker pool, then archive/package dependencies and link the consumer.
+    if workspace_ctx.is_none()
+        && !resolved.package_roots.is_empty()
+        && !resolved.has_cmake
+        && builder_id == "cc"
+        && !build_qt
+        && build_steps.is_empty()
+        && build_post_steps.is_empty()
+        && build_expects.is_empty()
+        && config.typed().archive.is_none()
+        && pch_path.is_none()
+        && !unity
+        && !crate::utils::build::is_compile_only(normalize_kind(&build_kind))
+        && !crate::utils::build::is_flat_bin(normalize_kind(&build_kind))
+        && try_build_with_local_deps_pipelined(
+            project_root,
+            config,
+            global_build,
+            profile,
+            build_target,
+            has_explicit_target,
+            exclude_dirs,
+            force,
+            verbose,
+            &resolved,
+            cancel,
+            rep,
+            dependency_stack,
+        )?
+    {
+        return Ok(());
+    }
+
     let mut built_roots = std::collections::HashSet::new();
     let mut transitive_roots = std::collections::HashSet::new();
     let direct_package_roots = resolved.package_roots.clone();
@@ -796,6 +933,7 @@ fn build_project_at_inner(
         build_project_at_with_stack(
             dep_root,
             Some(&dep_config),
+            global_build,
             profile,
             build_target,
             has_explicit_target,
@@ -962,6 +1100,10 @@ fn build_project_at_inner(
         freestanding,
         panic_abort,
         pipe,
+        compiler_cache: compiler_cache.as_deref(),
+        pch: pch_path.as_deref(),
+        unity,
+        unity_batch_size,
         codegen_units,
         source_roots: &source_roots,
         exclude_dirs: &combined_excludes,
@@ -1583,6 +1725,1068 @@ fn is_on_path(cmd: &str) -> bool {
     }
     std::env::var_os("PATH")
         .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(cmd).is_file()))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LtoMode {
+    Off,
+    Thin,
+    Full,
+}
+
+fn resolve_lto_mode(config: &Config, profile: &str, target: Option<&str>) -> LtoMode {
+    if let Some(raw) = get_config_value_raw(config, "build", "lto", profile, target) {
+        if let Some(b) = raw.as_bool() {
+            return if b { LtoMode::Full } else { LtoMode::Off };
+        }
+        if let Some(s) = raw.as_str() {
+            return match s.trim().to_ascii_lowercase().as_str() {
+                "thin" => LtoMode::Thin,
+                "full" | "fat" | "true" => LtoMode::Full,
+                _ => LtoMode::Off,
+            };
+        }
+    }
+    if get_bool_with_profile(config, "lto", profile, false) {
+        LtoMode::Full
+    } else {
+        LtoMode::Off
+    }
+}
+
+fn apply_lto_flags(
+    cflags: &mut Vec<String>,
+    ldflags: &mut Vec<String>,
+    mode: &LtoMode,
+    compiler: &str,
+    builder_id: &str,
+) {
+    if builder_id != "cc" {
+        return;
+    }
+    let flag = match mode {
+        LtoMode::Off => return,
+        LtoMode::Full => "-flto",
+        LtoMode::Thin => {
+            let base = compiler
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or(compiler)
+                .to_ascii_lowercase();
+            if base.contains("clang") {
+                "-flto=thin"
+            } else {
+                "-flto=auto"
+            }
+        }
+    };
+    if !cflags.iter().any(|f| f.starts_with("-flto")) {
+        cflags.push(flag.to_string());
+    }
+    if !ldflags.iter().any(|f| f.starts_with("-flto")) {
+        ldflags.push(flag.to_string());
+    }
+}
+
+fn apply_sanitizer_flags(
+    cflags: &mut Vec<String>,
+    ldflags: &mut Vec<String>,
+    sanitizers: &[String],
+    builder_id: &str,
+) {
+    if sanitizers.is_empty() {
+        return;
+    }
+    let normalized: Vec<&str> = sanitizers
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if normalized.is_empty() {
+        return;
+    }
+    if builder_id == "cc" {
+        let joined = normalized.join(",");
+        let flag = format!("-fsanitize={joined}");
+        if !cflags.iter().any(|f| f == &flag) {
+            cflags.push(flag.clone());
+        }
+        if !cflags.iter().any(|f| f == "-fno-omit-frame-pointer") {
+            cflags.push("-fno-omit-frame-pointer".to_string());
+        }
+        if !ldflags.iter().any(|f| f == &flag) {
+            ldflags.push(flag);
+        }
+    } else if builder_id == "msvc"
+        && normalized
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case("address") || s.eq_ignore_ascii_case("asan"))
+        && !cflags
+            .iter()
+            .any(|f| f.eq_ignore_ascii_case("/fsanitize=address"))
+    {
+        cflags.push("/fsanitize=address".to_string());
+    }
+}
+
+fn resolve_project_compiler(
+    config: &Config,
+    global_build: &GlobalBuildConfig,
+    language: &str,
+    profile: &str,
+    target: Option<&str>,
+) -> String {
+    let lang_key = primary_language(language);
+    let explicit_in_toml = get_lang_string(config, &lang_key, "compiler", profile, target)
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            let s = get_string_with_profile_and_target(config, "compiler", profile, target);
+            (!s.trim().is_empty()).then_some(s)
+        });
+    if explicit_in_toml.is_some() {
+        return crate::core::build::resolve::project_compiler(config, language, profile, target);
+    }
+    let tool = |key| get_config_value(config, "toolchain", key, profile, target);
+    let global_compiler = global_build.compiler.as_deref().unwrap_or("");
+    crate::utils::build::resolve_compiler(
+        language,
+        global_compiler,
+        tool("cc").as_deref(),
+        tool("cxx").as_deref(),
+        tool("as").as_deref(),
+    )
+}
+
+fn resolve_compiler_cache(
+    config: &Config,
+    global_build: &GlobalBuildConfig,
+    profile: &str,
+    target: Option<&str>,
+) -> Option<String> {
+    let env_override = std::env::var("DCR_COMPILER_CACHE")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let project_val = {
+        let s = get_string_with_profile_and_target(config, "compiler_cache", profile, target);
+        let t = s.trim();
+        (!t.is_empty()).then(|| t.to_string())
+    };
+    let setting = env_override
+        .or(project_val)
+        .or_else(|| global_build.compiler_cache.clone())?;
+    let trimmed = setting.trim();
+    if trimmed.is_empty()
+        || matches!(
+            trimmed.to_ascii_lowercase().as_str(),
+            "none" | "off" | "false"
+        )
+    {
+        return None;
+    }
+    if trimmed.eq_ignore_ascii_case("auto") {
+        let sccache_disabled = std::env::var("SCCACHE_DISABLE")
+            .ok()
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        let ccache_disabled = std::env::var("CCACHE_DISABLE")
+            .ok()
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        if !sccache_disabled && is_on_path("sccache") {
+            return Some("sccache".to_string());
+        }
+        if !ccache_disabled && is_on_path("ccache") {
+            return Some("ccache".to_string());
+        }
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+/// Owned snapshot of a `cc` package eligible for shared parallel object compilation.
+struct PipelinedMember {
+    root: PathBuf,
+    config: Config,
+    name: String,
+    version: String,
+    compiler: String,
+    language: String,
+    standard: String,
+    cxx_standard: String,
+    target_owned: String,
+    target_dir: Option<String>,
+    kind: String,
+    platform: String,
+    linker: Option<String>,
+    archiver: Option<String>,
+    package_type: Option<String>,
+    freestanding: bool,
+    panic_abort: bool,
+    pipe: bool,
+    compiler_cache: Option<String>,
+    codegen_units: usize,
+    source_roots: Vec<PathBuf>,
+    exclude_dirs: Vec<PathBuf>,
+    include_paths: Vec<String>,
+    include_dirs: Vec<String>,
+    lib_dirs: Vec<String>,
+    libs: Vec<String>,
+    cflags: Vec<String>,
+    ldflags: Vec<String>,
+    output_filename: Option<String>,
+    output_extension: Option<String>,
+    sources: Vec<String>,
+    headers: super::cache::Headers,
+    is_library: bool,
+    package_root: PathBuf,
+    workspace_member: bool,
+    skip: bool,
+    force_relink: bool,
+    objects: Vec<String>,
+    fingerprint: String,
+    /// Workspace member name (for dependency dirty propagation).
+    ws_name: String,
+}
+
+impl PipelinedMember {
+    fn as_context<'a>(&'a self, profile: &'a str, verbose: bool) -> BuildContext<'a> {
+        BuildContext {
+            force_relink: self.force_relink,
+            profile,
+            project_name: &self.name,
+            compiler: &self.compiler,
+            language: &self.language,
+            standard: &self.standard,
+            cxx_standard: &self.cxx_standard,
+            target: Some(self.target_owned.as_str()),
+            target_dir: self.target_dir.as_deref(),
+            kind: normalize_kind(&self.kind),
+            platform: normalize_platform(&self.platform),
+            linker: self.linker.as_deref(),
+            archiver: self.archiver.as_deref(),
+            moc: None,
+            uic: None,
+            rcc: None,
+            package_type: self.package_type.as_deref(),
+            freestanding: self.freestanding,
+            panic_abort: self.panic_abort,
+            pipe: self.pipe,
+            compiler_cache: self.compiler_cache.as_deref(),
+            pch: None,
+            unity: false,
+            unity_batch_size: 8,
+            codegen_units: self.codegen_units,
+            source_roots: &self.source_roots,
+            exclude_dirs: &self.exclude_dirs,
+            include_paths: &self.include_paths,
+            include_dirs: &self.include_dirs,
+            lib_dirs: &self.lib_dirs,
+            libs: &self.libs,
+            cflags: &self.cflags,
+            ldflags: &self.ldflags,
+            output_filename: self.output_filename.as_deref(),
+            output_extension: self.output_extension.as_deref(),
+            verbose,
+            qt: false,
+            precollected_sources: Some(&self.sources),
+            precollected_libs: None,
+        }
+    }
+}
+
+/// Attempts to build a plain `cc` package with eligibility checks for pipelining.
+/// Returns `Ok(None)` if the package uses features that require the full sequential path.
+#[allow(clippy::too_many_arguments)]
+fn prepare_pipelined_member(
+    project_root: &Path,
+    config: Config,
+    ws_name: String,
+    workspace_root: Option<&Path>,
+    global_build: &GlobalBuildConfig,
+    profile: &str,
+    target: Option<&str>,
+    explicit_target: bool,
+    exclude_dirs: &[PathBuf],
+    extra_include_dirs: Vec<String>,
+    extra_lib_dirs: Vec<String>,
+    extra_libs: Vec<String>,
+    extra_cflags: Vec<String>,
+    extra_ldflags: Vec<String>,
+    allow_external_deps: bool,
+) -> Result<Option<PipelinedMember>, String> {
+    if !allow_external_deps
+        && config
+            .get("dependencies")
+            .and_then(|v| v.as_table())
+            .is_some_and(|t| !t.is_empty())
+    {
+        return Ok(None);
+    }
+    if config.typed().archive.is_some() {
+        return Ok(None);
+    }
+    let host_target = default_target_triple();
+    let build_target_config = get_build_string_with_profile(&config, "target", profile);
+    let has_explicit_target = explicit_target || !build_target_config.is_empty();
+    let build_target_owned = explicit_target
+        .then_some(target)
+        .flatten()
+        .filter(|t| !t.trim().is_empty())
+        .map(|t| {
+            let n = normalize_target_os(t);
+            if n.is_empty() {
+                host_target.clone()
+            } else {
+                n.to_string()
+            }
+        })
+        .or_else(|| {
+            (!build_target_config.is_empty()).then(|| {
+                let n = normalize_target_os(&build_target_config);
+                if n.is_empty() {
+                    host_target.clone()
+                } else {
+                    n.to_string()
+                }
+            })
+        })
+        .or_else(|| {
+            target
+                .filter(|t| !t.trim().is_empty())
+                .map(|t| normalize_target_os(t).to_string())
+        })
+        .unwrap_or(host_target);
+    let build_target = Some(build_target_owned.as_str());
+
+    if get_bool_with_profile(&config, "qt", profile, false) {
+        return Ok(None);
+    }
+    if !get_build_steps_with_profile(&config, "steps", profile)?.is_empty()
+        || !get_build_steps_with_profile(&config, "post_steps", profile)?.is_empty()
+        || !get_list_with_profile_and_target(&config, "expect", profile, build_target)?.is_empty()
+        || !get_list_with_profile_and_target(&config, "pkg_config", profile, build_target)?
+            .is_empty()
+    {
+        return Ok(None);
+    }
+    if !get_string_with_profile_and_target(&config, "pch", profile, build_target)
+        .trim()
+        .is_empty()
+        || get_bool_with_profile_and_target(&config, "unity", profile, build_target, false)
+    {
+        return Ok(None);
+    }
+
+    let build_language = get_language_with_profile(&config, profile)?;
+    let lang_key = primary_language(&build_language);
+    let resolved_compiler = resolve_project_compiler(
+        &config,
+        global_build,
+        &build_language,
+        profile,
+        build_target,
+    );
+    if crate::core::build::builder::builder_for(&resolved_compiler).id() != "cc" {
+        return Ok(None);
+    }
+    let build_kind = get_string_with_profile_and_target(&config, "kind", profile, build_target);
+    let norm_kind = normalize_kind(&build_kind);
+    if crate::utils::build::is_compile_only(norm_kind)
+        || crate::utils::build::is_flat_bin(norm_kind)
+    {
+        return Ok(None);
+    }
+
+    let project_name = get_config_str(&config, "package.name");
+    let project_version = get_config_str(&config, "package.version");
+    let build_standard = get_lang_string(&config, &lang_key, "standard", profile, build_target)
+        .unwrap_or_else(|| {
+            get_string_with_profile_and_target(&config, "standard", profile, build_target)
+        });
+    let build_cxx_standard =
+        get_lang_string(&config, &lang_key, "cxx_standard", profile, build_target).unwrap_or_else(
+            || get_string_with_profile_and_target(&config, "cxx_standard", profile, build_target),
+        );
+    let build_platform =
+        get_string_with_profile_and_target(&config, "platform", profile, build_target);
+    let mut build_type = get_string_with_profile_and_target(&config, "type", profile, build_target);
+    if build_type.is_empty() {
+        build_type = get_config_str(&config, "package.type");
+    }
+    let tc_ar = get_config_value(&config, "toolchain", "ar", profile, build_target)
+        .or_else(|| get_config_opt(&config, "toolchain.ar"));
+    let tc_ld = get_config_value(&config, "toolchain", "ld", profile, build_target)
+        .or_else(|| get_config_opt(&config, "toolchain.ld"));
+    let mut build_cflags = resolve_cflags(&config, &lang_key, profile, build_target)?;
+    let mut build_ldflags =
+        get_list_with_profile_and_target(&config, "ldflags", profile, build_target)?;
+    let build_ldscript =
+        get_string_with_profile_and_target(&config, "ldscript", profile, build_target);
+    if !build_ldscript.is_empty() {
+        build_ldflags.push(format!("-T{build_ldscript}"));
+    }
+    let output_filename =
+        get_string_with_profile_and_target(&config, "filename", profile, build_target);
+    let output_extension =
+        get_string_with_profile_and_target(&config, "extension", profile, build_target);
+    let build_excludes =
+        get_list_with_profile_and_target(&config, "exclude", profile, build_target)?;
+    let build_includes =
+        get_list_with_profile_and_target(&config, "include", profile, build_target)?;
+    let build_roots = get_list_with_profile_and_target(&config, "roots", profile, build_target)?;
+    let src_disable = get_bool_with_profile(&config, "src_disable", profile, false);
+    let freestanding = get_bool_with_profile(&config, "freestanding", profile, false);
+    let lto_mode = resolve_lto_mode(&config, profile, build_target);
+    let strip = get_bool_with_profile(&config, "strip", profile, false);
+    let panic_abort =
+        get_string_with_profile_and_target(&config, "panic", profile, build_target) == "abort";
+    let pipe = get_config_value_raw(&config, "build", "pipe", profile, build_target)
+        .and_then(|v| v.as_bool())
+        .or(global_build.pipe)
+        .unwrap_or(false);
+    let use_linker = {
+        let project =
+            get_string_with_profile_and_target(&config, "use_linker", profile, build_target);
+        if !project.is_empty() {
+            project
+        } else {
+            global_build.use_linker.clone().unwrap_or_default()
+        }
+    };
+    let compiler_cache = resolve_compiler_cache(&config, global_build, profile, build_target);
+    let split_dwarf = get_config_value_raw(&config, "build", "split_dwarf", profile, build_target)
+        .and_then(|v| v.as_bool())
+        .or(global_build.split_dwarf)
+        .unwrap_or(false);
+    let sanitizers =
+        get_list_with_profile_and_target(&config, "sanitizers", profile, build_target)?;
+    let codegen_units: usize =
+        get_string_with_profile_and_target(&config, "codegen-units", profile, build_target)
+            .parse()
+            .ok()
+            .or_else(|| {
+                get_config_value_raw(&config, "build", "jobs", profile, build_target)
+                    .and_then(|v| v.as_integer())
+                    .and_then(|n| usize::try_from(n).ok())
+            })
+            .or(global_build.jobs)
+            .unwrap_or(0);
+
+    apply_lto_flags(
+        &mut build_cflags,
+        &mut build_ldflags,
+        &lto_mode,
+        &resolved_compiler,
+        "cc",
+    );
+    if strip {
+        build_ldflags.push("-s".to_string());
+    }
+    apply_sanitizer_flags(&mut build_cflags, &mut build_ldflags, &sanitizers, "cc");
+    if split_dwarf
+        && !build_target_owned.contains("apple")
+        && !build_target_owned.contains("darwin")
+        && !build_target_owned.contains("windows")
+        && !build_cflags.iter().any(|f| f == "-gsplit-dwarf")
+    {
+        build_cflags.push("-gsplit-dwarf".to_string());
+    }
+    let resolved_linker = resolve_tool("DCR_LD", tc_ld.as_deref());
+    if !use_linker.is_empty()
+        && resolved_linker.is_none()
+        && !build_ldflags.iter().any(|f| f.starts_with("-fuse-ld="))
+        && let Some(flavor) = resolve_linker_flavor(&use_linker)
+    {
+        build_ldflags.push(format!("-fuse-ld={flavor}"));
+    }
+    let compiler_target = if explicit_target { build_target } else { None };
+    prepend_clang_target_flag(&mut build_cflags, compiler_target, &resolved_compiler);
+    prepend_clang_target_flag(
+        &mut build_ldflags,
+        compiler_target,
+        resolved_linker.as_deref().unwrap_or(&resolved_compiler),
+    );
+    build_cflags.extend(extra_cflags);
+    build_ldflags.extend(extra_ldflags);
+
+    let resolved_archiver = resolve_tool("DCR_AR", tc_ar.as_deref());
+    let out_dir_config = get_build_string_with_profile(&config, "out_dir", profile);
+    let target_dir_binding = resolve_artifact_target_dir(
+        project_root,
+        workspace_root,
+        profile,
+        &build_target_owned,
+        &out_dir_config,
+        has_explicit_target,
+    );
+    let target_dir = (!target_dir_binding.is_empty()).then_some(target_dir_binding);
+    let items = check_dir(project_root.to_str()).unwrap_or_default();
+    ensure_target_dirs(
+        project_root,
+        &items,
+        profile,
+        target_dir.clone(),
+        workspace_root.is_some(),
+    );
+
+    let mut combined_excludes: Vec<PathBuf> = exclude_dirs.to_vec();
+    let mut exclude_patterns = Vec::new();
+    for raw in build_excludes {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let normalized = trimmed.replace('\\', "/");
+        if common::has_glob_magic(&normalized) {
+            exclude_patterns.push(normalized);
+            continue;
+        }
+        let p = Path::new(trimmed);
+        if p.is_absolute() {
+            combined_excludes.push(p.to_path_buf());
+        } else {
+            combined_excludes.push(project_root.join(p));
+        }
+        exclude_patterns.push(normalized);
+    }
+    let mut combined_includes: Vec<String> =
+        exclude_patterns.iter().map(|v| format!("!{v}")).collect();
+    combined_includes.extend(build_includes.iter().map(|v| v.replace('\\', "/")));
+
+    let mut source_roots: Vec<PathBuf> = Vec::new();
+    for raw in &build_roots {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let p = Path::new(trimmed);
+        source_roots.push(if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            project_root.join(p)
+        });
+    }
+    if !src_disable && source_roots.is_empty() {
+        source_roots.push(project_root.join("src"));
+    }
+
+    let mut merged_include_dirs = extra_include_dirs;
+    for raw in &build_includes {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || common::has_glob_magic(&trimmed.replace('\\', "/")) {
+            continue;
+        }
+        let p = Path::new(trimmed);
+        let dir = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            project_root.join(p)
+        };
+        if dir.is_dir() {
+            merged_include_dirs.push(dir.to_string_lossy().into_owned());
+        }
+    }
+
+    let version_info = parse_version_info(&project_version);
+    let cflags: Vec<String> = build_cflags
+        .iter()
+        .map(|f| substitute_vars(f, &version_info, profile, &project_name))
+        .map(|f| absolutize_flag_path(&f, project_root, &["-isystem", "-idirafter", "-I", "-i"]))
+        .collect();
+    let ldflags: Vec<String> = build_ldflags
+        .iter()
+        .map(|f| substitute_vars(f, &version_info, profile, &project_name))
+        .map(|f| absolutize_flag_path(&f, project_root, &["-L", "-T"]))
+        .collect();
+    let include_dirs: Vec<String> = merged_include_dirs
+        .iter()
+        .map(|f| substitute_vars(f, &version_info, profile, &project_name))
+        .collect();
+
+    let is_library = build_type == "lib" || matches!(norm_kind, "staticlib" | "sharedlib");
+    let package_root = target_dir
+        .as_deref()
+        .map(|dir| find_target_root(dir, &project_root.join("target")))
+        .unwrap_or_else(|| project_root.join("target"));
+
+    let mut member = PipelinedMember {
+        root: project_root.to_path_buf(),
+        config,
+        name: project_name,
+        version: project_version,
+        compiler: resolved_compiler,
+        language: build_language,
+        standard: build_standard,
+        cxx_standard: build_cxx_standard,
+        target_owned: build_target_owned,
+        target_dir,
+        kind: build_kind,
+        platform: build_platform,
+        linker: resolved_linker,
+        archiver: resolved_archiver,
+        package_type: (!build_type.is_empty()).then_some(build_type),
+        freestanding,
+        panic_abort,
+        pipe,
+        compiler_cache,
+        codegen_units,
+        source_roots,
+        exclude_dirs: combined_excludes,
+        include_paths: combined_includes,
+        include_dirs,
+        lib_dirs: extra_lib_dirs,
+        libs: extra_libs,
+        cflags,
+        ldflags,
+        output_filename: (!output_filename.is_empty()).then_some(output_filename),
+        output_extension: (!output_extension.is_empty()).then_some(output_extension),
+        sources: Vec::new(),
+        headers: super::cache::Headers::new(),
+        is_library,
+        package_root,
+        workspace_member: workspace_root.is_some(),
+        skip: false,
+        force_relink: false,
+        objects: Vec::new(),
+        fingerprint: String::new(),
+        ws_name,
+    };
+
+    let (sources, headers) = {
+        let ctx = member.as_context(profile, false);
+        (
+            collect_sources(&ctx)?,
+            collect_header_files(&ctx, project_root)?,
+        )
+    };
+    member.sources = sources;
+    member.headers = headers;
+    Ok(Some(member))
+}
+
+/// Pipelined build for pure `cc` workspaces: compiles dirty objects across all
+/// members in a single thread pool, then archives/links/packages in topological order.
+/// Returns `Ok(false)` to fall back to the sequential builder if any member is ineligible.
+#[allow(clippy::too_many_arguments)]
+fn try_build_workspace_pipelined(
+    ws_ctx: &WorkspaceBuildContext<'_>,
+    global_build: &GlobalBuildConfig,
+    profile: &str,
+    target: Option<&str>,
+    explicit_target: bool,
+    force: bool,
+    verbose: bool,
+    cancel: &Arc<AtomicBool>,
+    rep: &mut dyn BuildReporter,
+) -> Result<bool, String> {
+    if cancel.load(Ordering::SeqCst) {
+        return Err("Build interrupted".to_string());
+    }
+    let wroot = ws_ctx.root;
+    let ws = ws_ctx.workspace;
+    let host_target = default_target_triple();
+    let target_owned = target
+        .filter(|t| !t.trim().is_empty())
+        .map(|t| {
+            let n = normalize_target_os(t);
+            if n.is_empty() {
+                host_target.clone()
+            } else {
+                n.to_string()
+            }
+        })
+        .unwrap_or(host_target);
+    let build_target = Some(target_owned.as_str());
+
+    // Pre-load every member's config once and check workspace-wide eligibility.
+    let mut member_configs: Vec<Config> = Vec::with_capacity(ws.members.len());
+    let mut member_is_lib: std::collections::HashMap<&str, bool> =
+        std::collections::HashMap::with_capacity(ws.members.len());
+    for m in &ws.members {
+        let toml_path = m.path.join("dcr.toml");
+        if !toml_path.is_file() {
+            return Ok(false);
+        }
+        let mut cfg = Config::open(&toml_path.to_string_lossy()).map_err(|e| e.to_string())?;
+        if cfg
+            .get("build.inherit")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            cfg.merge_parent(ws_ctx.root_config);
+        }
+        let kind = get_string_with_profile_and_target(&cfg, "kind", profile, build_target);
+        member_is_lib.insert(m.name.as_str(), kind == "staticlib" || kind == "sharedlib");
+        member_configs.push(cfg);
+    }
+
+    // Ensure shared workspace target/lib and target/include exist upfront so
+    // downstream members see them during lib-dir resolution.
+    let _ = fs::create_dir_all(wroot.join("target").join("lib"));
+    let _ = fs::create_dir_all(wroot.join("target").join("include"));
+
+    let mut prepared: Vec<PipelinedMember> = Vec::with_capacity(ws.members.len());
+    for (idx, m) in ws.members.iter().enumerate() {
+        let cfg = member_configs[idx].clone_for_pipeline()?;
+        let ws_include_dirs = ws.include_dirs(m, wroot);
+        let mut ws_lib_dirs = Vec::new();
+        let mut ws_libs = Vec::new();
+        for dep_name in &m.deps {
+            if let Some((dep_idx, dep_member)) = ws
+                .members
+                .iter()
+                .enumerate()
+                .find(|(_, cand)| &cand.name == dep_name)
+            {
+                let dep_cfg = &member_configs[dep_idx];
+                let dep_out_dir = get_build_string_with_profile(dep_cfg, "out_dir", profile);
+                let dep_target_dir = resolve_artifact_target_dir(
+                    &dep_member.path,
+                    Some(wroot),
+                    profile,
+                    &target_owned,
+                    &dep_out_dir,
+                    explicit_target,
+                );
+                let dep_lib_root =
+                    find_target_root(&dep_target_dir, &dep_member.path.join("target")).join("lib");
+                let _ = fs::create_dir_all(&dep_lib_root);
+                let mut push_lib_dir = |p: PathBuf| {
+                    let s = p.to_string_lossy().into_owned();
+                    if !ws_lib_dirs.contains(&s) {
+                        ws_lib_dirs.push(s);
+                    }
+                };
+                push_lib_dir(dep_lib_root.clone());
+                let dep_member_lib = dep_member.path.join("target").join("lib");
+                if dep_member_lib.is_dir() {
+                    push_lib_dir(dep_member_lib);
+                }
+                let rel = match build_target
+                    .map(normalize_target_os)
+                    .filter(|t| !t.is_empty())
+                {
+                    Some(t) => Path::new("target").join(t).join(profile),
+                    None => crate::utils::build::native_host_target_rel(profile),
+                };
+                let dep_build_lib1 = dep_member.path.join(&rel);
+                let dep_build_lib2 = wroot.join(&rel);
+                if dep_build_lib1.is_dir() {
+                    push_lib_dir(dep_build_lib1);
+                }
+                if dep_build_lib2.is_dir() {
+                    push_lib_dir(dep_build_lib2);
+                }
+                if *member_is_lib.get(dep_name.as_str()).unwrap_or(&false) {
+                    ws_libs.push(crate::core::deps::package_link_name(
+                        &dep_member.path,
+                        &dep_member.name,
+                        profile,
+                        build_target,
+                        Some(&dep_lib_root),
+                    ));
+                }
+            }
+        }
+
+        let Some(member) = prepare_pipelined_member(
+            &m.path,
+            cfg,
+            m.name.clone(),
+            Some(wroot),
+            global_build,
+            profile,
+            target,
+            explicit_target,
+            &[],
+            ws_include_dirs,
+            ws_lib_dirs,
+            ws_libs,
+            Vec::new(),
+            Vec::new(),
+            false,
+        )?
+        else {
+            return Ok(false);
+        };
+        prepared.push(member);
+    }
+
+    run_pipelined_plan(
+        &mut prepared,
+        &ws.members,
+        profile,
+        force,
+        verbose,
+        cancel,
+        rep,
+    )?;
+    Ok(true)
+}
+
+/// Pipelined build for a standalone `cc` project with simple local DCR path dependencies.
+#[allow(clippy::too_many_arguments)]
+fn try_build_with_local_deps_pipelined(
+    project_root: &Path,
+    config: &Config,
+    global_build: &GlobalBuildConfig,
+    profile: &str,
+    build_target: Option<&str>,
+    has_explicit_target: bool,
+    exclude_dirs: &[PathBuf],
+    force: bool,
+    verbose: bool,
+    resolved: &crate::core::deps::common::ResolvedDeps,
+    cancel: &Arc<AtomicBool>,
+    rep: &mut dyn BuildReporter,
+    dependency_stack: &[PathBuf],
+) -> Result<bool, String> {
+    if cancel.load(Ordering::SeqCst) {
+        return Err("Build interrupted".to_string());
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut prepared: Vec<PipelinedMember> = Vec::with_capacity(resolved.package_roots.len() + 1);
+    let mut dep_names = Vec::new();
+
+    for dep_root_str in &resolved.package_roots {
+        if !seen.insert(dep_root_str.clone()) {
+            continue;
+        }
+        let dep_root = Path::new(dep_root_str);
+        let canon = dep_root
+            .canonicalize()
+            .unwrap_or_else(|_| dep_root.to_path_buf());
+        if dependency_stack.iter().any(|item| item == &canon) {
+            return Ok(false);
+        }
+        let dep_toml = dep_root.join("dcr.toml");
+        if !dep_toml.is_file() {
+            return Ok(false);
+        }
+        let dep_config = Config::open(&dep_toml.to_string_lossy()).map_err(|e| e.to_string())?;
+        let Some(member) = prepare_pipelined_member(
+            dep_root,
+            dep_config,
+            dep_root_str.clone(),
+            None,
+            global_build,
+            profile,
+            build_target,
+            has_explicit_target,
+            &[],
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            false,
+        )?
+        else {
+            return Ok(false);
+        };
+        if !member.is_library {
+            return Ok(false);
+        }
+        // Sync dependency headers upfront so the consumer can compile against them
+        // in the same parallel wave as the dependency's own object files.
+        let include_dir = member.package_root.join("include");
+        let _ = fs::create_dir_all(&include_dir);
+        let _ = fs::create_dir_all(member.package_root.join("lib"));
+        sync_standalone_headers(&include_dir, &member.headers)?;
+        dep_names.push(member.ws_name.clone());
+        prepared.push(member);
+    }
+
+    if prepared.is_empty() {
+        return Ok(false);
+    }
+
+    let consumer_cfg = config.clone_for_pipeline()?;
+    let Some(consumer) = prepare_pipelined_member(
+        project_root,
+        consumer_cfg,
+        "__consumer__".to_string(),
+        None,
+        global_build,
+        profile,
+        build_target,
+        has_explicit_target,
+        exclude_dirs,
+        resolved.include_dirs.clone(),
+        resolved.lib_dirs.clone(),
+        resolved.libs.clone(),
+        resolved.cflags.clone(),
+        resolved.ldflags.clone(),
+        true,
+    )?
+    else {
+        return Ok(false);
+    };
+    prepared.push(consumer);
+
+    // Build synthetic dependency graph: every dep has no deps; consumer depends on all deps.
+    let mut graph_members: Vec<crate::core::workspace::WorkspaceMember> = prepared
+        .iter()
+        .enumerate()
+        .map(|(idx, m)| crate::core::workspace::WorkspaceMember {
+            name: m.ws_name.clone(),
+            path: m.root.clone(),
+            deps: if idx + 1 == prepared.len() {
+                dep_names.clone()
+            } else {
+                Vec::new()
+            },
+            main: idx + 1 == prepared.len(),
+        })
+        .collect();
+    // Keep member names aligned 1:1 with `prepared`.
+    let _ = &mut graph_members;
+
+    run_pipelined_plan(
+        &mut prepared,
+        &graph_members,
+        profile,
+        force,
+        verbose,
+        cancel,
+        rep,
+    )?;
+    resolved.validate_built_dirs()?;
+    Ok(true)
+}
+
+/// Executes a prepared pipelined build plan:
+/// 1. Checks per-package fingerprints (propagating dirtiness along `deps`).
+/// 2. Syncs workspace library headers upfront and collects all dirty compile jobs.
+/// 3. Compiles ALL dirty objects across ALL packages in ONE shared parallel pool.
+/// 4. Archives/links, packages libraries, and writes fingerprints in topological order.
+fn run_pipelined_plan(
+    prepared: &mut [PipelinedMember],
+    graph: &[crate::core::workspace::WorkspaceMember],
+    profile: &str,
+    force: bool,
+    verbose: bool,
+    cancel: &Arc<AtomicBool>,
+    rep: &mut dyn BuildReporter,
+) -> Result<(), String> {
+    let debug_enabled = std::env::var("DCR_DEBUG").is_ok();
+    let mut dirty_members = std::collections::HashSet::new();
+    let mut all_jobs: Vec<cc_common::CompileJob> = Vec::new();
+    let mut max_jobs: usize = 0;
+
+    for (idx, member) in prepared.iter_mut().enumerate() {
+        let dep_dirty = graph[idx]
+            .deps
+            .iter()
+            .any(|d| dirty_members.contains(d.as_str()));
+        let ctx = member.as_context(profile, verbose);
+        let lib_files = collect_lib_files(&ctx);
+        let lock_path = member.root.join("dcr.lock");
+        let fingerprint = compute_build_fingerprint(
+            &ctx,
+            member.config.raw_text(),
+            &lock_path,
+            &member.sources,
+            &member.headers,
+            &[],
+            &lib_files,
+        )?;
+        let mut skip =
+            !force && !dep_dirty && !debug_enabled && should_skip_build(&ctx, &fingerprint);
+        if skip && member.is_library {
+            let include = member.package_root.join("include");
+            skip = member
+                .headers
+                .values()
+                .all(|rel| include.join(rel).is_file());
+        }
+        member.skip = skip;
+        member.force_relink = force || dep_dirty || !skip;
+        member.fingerprint = fingerprint;
+
+        if !skip {
+            dirty_members.insert(member.ws_name.clone());
+            // Ensure library headers are fresh on disk before downstream members
+            // inspect `.d` mtimes and compile in the shared wave.
+            if member.is_library {
+                let include_dir = member.package_root.join("include");
+                let _ = fs::create_dir_all(&include_dir);
+                if member.workspace_member {
+                    package_workspace_headers(&member.package_root, &member.root, &member.headers)?;
+                } else {
+                    sync_standalone_headers(&include_dir, &member.headers)?;
+                }
+            }
+            if member.codegen_units > 0 {
+                max_jobs = if max_jobs == 0 {
+                    member.codegen_units
+                } else {
+                    max_jobs.min(member.codegen_units)
+                };
+            }
+            let ctx = member.as_context(profile, verbose);
+            let plan = cc_common::prepare_package_compile(&ctx)?;
+            member.objects = plan.objects;
+            all_jobs.extend(plan.jobs);
+        }
+    }
+
+    if !all_jobs.is_empty() {
+        if let Some(last) = prepared.iter().rev().find(|m| !m.skip) {
+            rep.on_event(BuildEvent::Compiling {
+                name: &last.name,
+                version: &last.version,
+            });
+        }
+        cc_common::execute_compile_jobs(all_jobs, max_jobs)?;
+        common::finish_progress_line();
+        if cancel.load(Ordering::SeqCst) {
+            return Err("Build interrupted".to_string());
+        }
+    }
+
+    // Phase 3: archive / link / package / persist fingerprints in topological order.
+    for (idx, member) in prepared.iter_mut().enumerate() {
+        if member.skip {
+            continue;
+        }
+        let start = Instant::now();
+        let compiler = if member.compiler.is_empty() {
+            "cc"
+        } else {
+            member.compiler.as_str()
+        };
+        let dep_dirty = graph[idx]
+            .deps
+            .iter()
+            .any(|d| dirty_members.contains(d.as_str()));
+        member.force_relink = force || dep_dirty || member.force_relink;
+        let ctx = member.as_context(profile, verbose);
+        cc_common::finish_package_build(&ctx, &member.objects, compiler, start)?;
+        if member.is_library {
+            package_library(
+                &ctx,
+                &member.headers,
+                &member.package_root,
+                member.workspace_member.then_some(member.root.as_path()),
+            )?;
+        }
+        // Recompute fingerprint after upstream libraries have been archived/packaged
+        // so the saved hash matches the exact library mtimes present on the next noop.
+        let lib_files = collect_lib_files(&ctx);
+        let lock_path = member.root.join("dcr.lock");
+        let final_fp = compute_build_fingerprint(
+            &ctx,
+            member.config.raw_text(),
+            &lock_path,
+            &member.sources,
+            &member.headers,
+            &[],
+            &lib_files,
+        )?;
+        write_build_fingerprint(&ctx, &final_fp)?;
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
