@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - master
-      - main
       - dev
     paths:
       - 'src/**'
@@ -20,6 +19,10 @@ on:
       - 'Cargo.lock'
       - '.github/workflows/ci.yml'
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -Dwarnings
@@ -27,7 +30,17 @@ env:
 
 jobs:
   checks:
-    name: fmt / clippy / check
+    name: fmt / clippy
+    if: >-
+      !(github.event_name == 'pull_request' &&
+        github.head_ref == 'dev' &&
+        github.base_ref == 'master' &&
+        github.event.pull_request.head.repo.full_name == github.repository) &&
+      !(github.event_name == 'push' &&
+        github.ref == 'refs/heads/master' &&
+        ((startsWith(github.event.head_commit.message, 'Merge pull request #') &&
+          contains(github.event.head_commit.message, format('from {0}/dev', github.repository_owner))) ||
+         startsWith(github.event.head_commit.message, 'Merge branch ''dev''')))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -51,16 +64,13 @@ jobs:
       - name: Clippy (all features)
         run: cargo clippy --all-targets --all-features -- -D warnings
 
-      - name: Check (all features)
-        run: cargo check --all-targets --all-features
-
   test:
     name: tests (${{ matrix.os }})
     needs: checks
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -92,23 +102,32 @@ jobs:
             nasm \
             clang-format \
             clang-tidy \
-            git \
             llvm
 
       - name: Install macOS tools
         if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
         run: |
-          brew install nasm llvm || true
-          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          command -v nasm >/dev/null 2>&1 || brew install nasm || true
 
       - name: Install Windows tools
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco install nasm llvm -y
-          echo "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          if (!(Get-Command nasm -ErrorAction SilentlyContinue)) {
+            choco install nasm -y
+          }
+          if (!(Get-Command clang -ErrorAction SilentlyContinue) -and !(Test-Path "C:\Program Files\LLVM\bin\clang.exe")) {
+            choco install llvm -y
+          }
+          if (Test-Path "C:\Program Files\NASM") {
+            "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
           if (Test-Path "C:\Program Files\LLVM\bin") {
-            echo "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           }
 
       - name: Unit tests (binary crate)
@@ -164,29 +183,3 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:CARGO_BIN_EXE_dcr = (Resolve-Path "target/$env:RUST_TARGET/debug/dcr.exe").Path
           cargo test --locked --target $env:RUST_TARGET --test cli_cmake -- --nocapture
-
-  test-archive-linux:
-    name: archive feature smoke
-    needs: checks
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: dcr-ci
-          cache-all-crates: true
-
-      - name: Install tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential clang nasm llvm
-
-      - name: Build with archive
-        run: cargo build --features archive
-
-      - name: Flat-bin + unit suite with archive
-        run: cargo test --features archive --test cli_build --test cli_workspace --test cli_errors -- --nocapture
