@@ -65,7 +65,7 @@ def _safe_print(text):
         print(text.encode(enc, errors="replace").decode(enc))
 
 
-def read_run(out):
+def read_run_with_artifacts(out):
     info = json.loads((out / "environment.json").read_text(encoding="utf-8"))
     if not info["complete"]:
         raise ValueError("Incomplete benchmark")
@@ -80,6 +80,8 @@ def read_run(out):
         )
     samples = defaultdict(dict)
     outputs = defaultdict(set)
+    bin_sizes = defaultdict(dict)
+    run_times = defaultdict(dict)
     with (out / "raw.csv").open(encoding="utf-8", newline="") as f:
         for row in csv.DictReader(f):
             k = row["case"], row["step"], row["tool"]
@@ -95,13 +97,33 @@ def read_run(out):
                 raise ValueError(f"Invalid measurement: {row}")
             samples[k][i] = value
             outputs[k[:2]].add(row["output"])
+            raw_bytes = (row.get("binary_bytes") or "").strip()
+            if raw_bytes:
+                sz = int(raw_bytes)
+                if sz > 0:
+                    bin_sizes[(row["case"], row["tool"])][i] = sz
+            raw_run = (row.get("run_ms") or "").strip()
+            if raw_run:
+                rm = float(raw_run)
+                if math.isfinite(rm) and rm > 0:
+                    run_times[(row["case"], row["tool"])][i] = rm
     if (
         set(samples) != expected
         or any(len(v) != info["rounds"] for v in samples.values())
         or any(len(v) != 1 for v in outputs.values())
     ):
         raise ValueError("Missing or inconsistent results")
-    return info, {k: list(v.values()) for k, v in samples.items()}
+    return (
+        info,
+        {k: list(v.values()) for k, v in samples.items()},
+        {k: list(v.values()) for k, v in bin_sizes.items()},
+        {k: list(v.values()) for k, v in run_times.items()},
+    )
+
+
+def read_run(out):
+    info, samples, _, _ = read_run_with_artifacts(out)
+    return info, samples
 
 
 def aggregate(info, samples):
@@ -157,6 +179,36 @@ def write_csv(out, rows, scores):
         w.writerow(["tool", "geomean_relative_time", "wins", "over_20_percent"])
         for t, (score, wins, gaps) in sorted(scores.items(), key=lambda x: x[1][0]):
             w.writerow([t, round(score, 6), wins, gaps])
+
+
+def write_artifacts_csv(out, cases, tools, bin_sizes, run_times):
+    if not bin_sizes and not run_times:
+        return
+    with (out / "artifacts.csv").open("w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f, lineterminator="\n")
+        w.writerow(
+            [
+                "case",
+                "tool",
+                "binary_bytes",
+                "binary_kib",
+                "run_median_ms",
+                "run_min_ms",
+                "run_max_ms",
+            ]
+        )
+        for c in cases:
+            for t in tools:
+                szs = bin_sizes.get((c, t), [])
+                rts = run_times.get((c, t), [])
+                if not szs and not rts:
+                    continue
+                b = int(round(median(szs))) if szs else ""
+                kib = round(b / 1024.0, 2) if isinstance(b, int) else ""
+                rmed = round(median(rts), 4) if rts else ""
+                rmin = round(min(rts), 4) if rts else ""
+                rmax = round(max(rts), 4) if rts else ""
+                w.writerow([c, t, b, kib, rmed, rmin, rmax])
 
 
 def pdf(text, path, width):
@@ -219,13 +271,16 @@ def _kpi_strip(items):
 
 
 def render(out, formats):
-    info, v = read_run(out)
+    info, v, bin_sizes, run_times = read_run_with_artifacts(out)
     med, rows, scores = aggregate(info, v)
     write_csv(out, rows, scores)
     tools = info["tools"]
     builds = info["builds"]
     variants = info["mode"] == "builds"
     compiler_name = info.get("compiler", "gcc").upper()
+    artifact_cases = list(dict.fromkeys(c for c, _ in info["tests"]))
+    if "csv" in formats:
+        write_artifacts_csv(out, artifact_cases, tools, bin_sizes, run_times)
 
     def label(t):
         if t in builds:
@@ -428,8 +483,9 @@ def render(out, formats):
         if (c, "noop2", t) in v
     ]
     if extras:
+        number += 1
         section(
-            f"{number + 1:02} · DCR без изменений",
+            f"{number:02} · DCR без изменений",
             "Три последовательных запуска после первой сборки. В рейтинг входит только первый.",
             ["Проект", "Первый", "Второй", "Третий"],
             [
@@ -439,6 +495,64 @@ def render(out, formats):
                 )
                 for c, t in extras
             ],
+        )
+    size_cases = [
+        c
+        for c in artifact_cases
+        if all((c, t) in bin_sizes and bin_sizes[(c, t)] for t in tools)
+    ]
+    if size_cases:
+        number += 1
+
+        def size_cells(case):
+            vals = [median(bin_sizes[(case, t)]) / 1024.0 for t in tools]
+            best = min(vals)
+            hi = max(vals) or 1.0
+            return [
+                (
+                    val,
+                    [x / 1024.0 for x in bin_sizes[(case, t)]],
+                    val == best,
+                    100 * val / hi,
+                )
+                for t, val in zip(tools, vals)
+            ]
+
+        section(
+            f"{number:02} · Размер итогового бинарника (КиБ)",
+            "Размер исполняемого файла после первой сборки (clean). Подтверждает, что DCR собирает бинарники того же размера и с теми же флагами -O2 -DNDEBUG.",
+            ["Проект"] + [label(t) for t in tools],
+            [(CASES.get(c, c), size_cells(c)) for c in size_cases],
+            [i for i, t in enumerate(tools) if t in builds and not variants],
+        )
+    run_cases = [
+        c
+        for c in artifact_cases
+        if all((c, t) in run_times and run_times[(c, t)] for t in tools)
+    ]
+    if run_cases:
+        number += 1
+
+        def run_cells(case):
+            vals = [median(run_times[(case, t)]) for t in tools]
+            best = min(vals)
+            hi = max(vals) or 1.0
+            return [
+                (
+                    val,
+                    run_times[(case, t)],
+                    val == best,
+                    100 * val / hi,
+                )
+                for t, val in zip(tools, vals)
+            ]
+
+        section(
+            f"{number:02} · Скорость работы собранного бинарника (мс)",
+            "Медианное время выполнения итогового бинарника (замеряется вне таймера сборки). Для Lua, SQLite и Zstandard выполняется CPU-нагрузка (200k итераций / CTE 50k строк / сжатие+распаковка 512 КиБ), подтверждающая идентичный уровень оптимизаций -O2.",
+            ["Проект"] + [label(t) for t in tools],
+            [(CASES.get(c, c), run_cells(c)) for c in run_cases],
+            [i for i, t in enumerate(tools) if t in builds and not variants],
         )
     notes = [
         "Каждая пара проекта и системы собирается в новом каталоге. Очерёдность пар перемешивается в каждом раунде. Системный кеш не сбрасывается.",

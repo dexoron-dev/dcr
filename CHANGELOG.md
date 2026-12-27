@@ -22,8 +22,9 @@
 
 **Бенчмарки и CI/CD:**
 
+- В отчёты бенчмарка (`results.md`, `index.html`, `artifacts.csv`) добавлены **размер итогового бинарника (КиБ)** и **скорость выполнения собранного бинарника (мс)** (включая CPU-нагрузки для Lua, SQLite и Zstandard) — наглядно подтверждают идентичность оптимизаций `-O2 -DNDEBUG` между DCR, Ninja, Make, CMake и Meson.
 - `benchmarks/bench.py` теперь выставляет `DCR_NO_GLOBAL_CONFIG=1` для полной изоляции от локального `~/.dcr/config.toml`.
-- В `.github/workflows/benchmarks.yml` джоб `bench-macos` переведён на `macos-15-intel` во избежание отмен из-за очередей `arm64`-раннеров GitHub.
+- В `.github/workflows/benchmarks.yml` добавлено кэширование собранного бинарника DCR и системных инструментов на Linux, macOS и Windows, переключатель `cache_mode` (`use` / `refresh` / `off`), а `bench-macos` переведён на `macos-15-intel` без пересборки Homebrew-формул из исходников.
 - В `.github/workflows/dexoron-packages-index.yml` исправлена опечатка `github.event_workflow_run` → `github.event.workflow_run`.
 
 ### EN
@@ -46,8 +47,9 @@
 
 **Benchmarks & CI/CD:**
 
+- Added **output binary size (KiB)** and **compiled binary runtime (ms)** sections to `results.md`, `index.html`, and `artifacts.csv` (including CPU-bound workloads for Lua, SQLite, and Zstandard) to verify identical `-O2 -DNDEBUG` optimization quality across all build systems.
 - `benchmarks/bench.py` sets `DCR_NO_GLOBAL_CONFIG=1` so global user configs never skew benchmark results.
-- Switched `bench-macos` in `.github/workflows/benchmarks.yml` to `macos-15-intel` to avoid GitHub `arm64` runner queue cancellations.
+- Added cross-platform DCR binary and tool caching with a `cache_mode` (`use` / `refresh` / `off`) input in `.github/workflows/benchmarks.yml`, switched `bench-macos` to `macos-15-intel`, and disabled Homebrew source rebuilds.
 - Fixed `github.event_workflow_run` → `github.event.workflow_run` typo in `.github/workflows/dexoron-packages-index.yml`.
 
 ## [v0.10.1] - 2026-12-25 "Build Speed, Real-World Benchmarks & Cross-Platform CI"

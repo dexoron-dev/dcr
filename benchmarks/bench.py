@@ -886,6 +886,64 @@ def _verify_exe(exe, case, p, run_env):
     return run([str(exe)], p, run_env)
 
 
+_ZSTD_WORKLOAD = bytes(
+    ((i * 31 + (i >> 4)) & 0xFF) if (i & 7) == 0 else ord("DCR-ZSTD-BENCH-0123456789abcdef\n"[i & 31])
+    for i in range(512 * 1024)
+)
+
+
+def _bench_runtime(exe, case, p, run_env):
+    """Measure compiled binary runtime (ms) outside the build timer."""
+    if case == "lua":
+        script = "local s=0; for i=1,200000 do s=(s+i*3)%1000000007 end; print(s)"
+        start = time.perf_counter_ns()
+        out = run([str(exe), "-e", script], p, run_env)
+        elapsed_ms = (time.perf_counter_ns() - start) / 1e6
+        if out != "299580":
+            raise RuntimeError(f"lua runtime workload mismatch: got {out!r}")
+        return elapsed_ms
+    if case == "sqlite":
+        sql = (
+            "WITH RECURSIVE cnt(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM cnt WHERE x<50000) "
+            "SELECT sum(x) FROM cnt;"
+        )
+        start = time.perf_counter_ns()
+        out = run([str(exe), ":memory:", sql], p, run_env)
+        elapsed_ms = (time.perf_counter_ns() - start) / 1e6
+        if out != "1250025000":
+            raise RuntimeError(f"sqlite runtime workload mismatch: got {out!r}")
+        return elapsed_ms
+    if case == "zstd":
+        start = time.perf_counter_ns()
+        comp = subprocess.run(
+            [str(exe), "-c", "-q"],
+            input=_ZSTD_WORKLOAD,
+            cwd=p,
+            env=run_env,
+            capture_output=True,
+            check=False,
+        )
+        if comp.returncode != 0:
+            raise RuntimeError(
+                f"zstd runtime compress failed: {comp.stderr.decode(errors='replace')}"
+            )
+        decomp = subprocess.run(
+            [str(exe), "-dc", "-q"],
+            input=comp.stdout,
+            cwd=p,
+            env=run_env,
+            capture_output=True,
+            check=False,
+        )
+        elapsed_ms = (time.perf_counter_ns() - start) / 1e6
+        if decomp.returncode != 0 or decomp.stdout != _ZSTD_WORKLOAD:
+            raise RuntimeError("zstd runtime workload verification failed")
+        return elapsed_ms
+    start = time.perf_counter_ns()
+    run([str(exe)], p, run_env)
+    return (time.perf_counter_ns() - start) / 1e6
+
+
 def _run_env_with_lib(p, env):
     run_env = dict(env)
     lib_dir = str(p / "lib")
@@ -1031,8 +1089,12 @@ def measure(
             raise RuntimeError(
                 f"{case}:{step} {tool}: expected {expected}, got {actual}"
             )
+        bin_bytes, run_ms = "", ""
+        if step == "clean":
+            bin_bytes = exe.stat().st_size
+            run_ms = round(_bench_runtime(exe, case, p, run_env), 4)
         if step in steps:
-            yield step, round(duration, 4), actual
+            yield step, round(duration, 4), actual, bin_bytes, run_ms
         if steady and step == "noop" and tool == "dcr":
             for extra in ("noop2", "noop3"):
                 start = time.perf_counter_ns()
@@ -1042,7 +1104,7 @@ def measure(
                 value = _verify_exe(exe, case, p, run_env)
                 if value != actual:
                     raise RuntimeError(f"Unexpected output for {case}:{extra}")
-                yield extra, round(elapsed, 4), value
+                yield extra, round(elapsed, 4), value, "", ""
 
 
 def sha(path):
@@ -1161,7 +1223,9 @@ def execute(args, out):
     rng = random.Random(args.seed)
     with (out / "raw.csv").open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream, lineterminator="\n")
-        writer.writerow(["round", "case", "tool", "step", "ms", "output"])
+        writer.writerow(
+            ["round", "case", "tool", "step", "ms", "output", "binary_bytes", "run_ms"]
+        )
         for r in range(1, args.rounds + 1):
             pairs = [(c, t) for c in cases for t in tools]
             rng.shuffle(pairs)

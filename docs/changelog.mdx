@@ -10,7 +10,7 @@ sidebar_label: Changelog
 - **CMake `noop` fast-skip** — skip spawning `ninja` on unchanged CMake dependencies by validating a source-tree, `build.ninja`, and output-artifact digest in `usage-cache.json`.
 - **Global `[build]` config** — configure default `compiler_cache`, `use_linker`, `pipe`, `jobs`, `compiler`, and `split_dwarf` in `~/.dcr/config.toml` (`$DCR_HOME/config.toml`), inspected via `dcr setup` and bypassed with `DCR_NO_GLOBAL_CONFIG=1`.
 - **New `dcr.toml` build options** — added `compiler_cache` (`auto`/`sccache`/`ccache`/`none`), `pch` (precompiled headers for Clang/GCC), `unity` & `unity_batch_size` (unity builds), `lto = "thin" | "full" | "off"`, `sanitizers`, and `split_dwarf`.
-- **CI & benchmark polish** — isolated benchmarks from global config (`DCR_NO_GLOBAL_CONFIG=1`), switched macOS benchmark runner to `macos-15-intel`, and fixed the `workflow_run` condition in `dexoron-packages-index.yml`.
+- **CI & benchmark polish** — added output binary size (KiB) and compiled binary runtime (ms) tables (`artifacts.csv`, `results.md`, `index.html`), isolated benchmarks from global config (`DCR_NO_GLOBAL_CONFIG=1`), added cross-platform DCR binary/tool caching with `cache_mode` (`use`/`refresh`/`off`), switched macOS benchmark runner to `macos-15-intel`, and fixed the `workflow_run` condition in `dexoron-packages-index.yml`.
 
 ## 0.10.1 (2026-12-25)
 

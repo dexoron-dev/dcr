@@ -229,6 +229,53 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(badge["color"], "22c55e")
         self.assertIn("1.020x vs Ninja 1.070x", badge["message"])
 
+    def test_artifact_size_and_runtime_sections(self):
+        meta = {
+            "mode": "systems",
+            "suite": "synthetic",
+            "compiler": "clang",
+            "cc": "clang",
+            "cxx": "clang++",
+            "date": "2026-12-27T00:00:00Z",
+            "platform": "Linux x86_64",
+            "cpu": "test",
+            "cpus": [0, 1],
+            "flags": "-O2 -DNDEBUG",
+            "tools": ["release", "ninja"],
+            "versions": {"clang": "21.0", "ninja": "1.13"},
+            "builds": {
+                "release": {
+                    "path": "target/release/dcr",
+                    "version": "dcr 0.10.2",
+                    "sha256": "0",
+                    "bytes": 1,
+                }
+            },
+            "tests": [["tiny", "clean"]],
+            "cargo_overrides": {},
+            "rounds": 2,
+            "seed": 1,
+            "steady": False,
+            "complete": True,
+        }
+        (self.root / "environment.json").write_text(json.dumps(meta), encoding="utf-8")
+        (self.root / "raw.csv").write_text(
+            "round,case,tool,step,ms,output,binary_bytes,run_ms\n"
+            "1,tiny,release,clean,10,1,16384,1.5\n"
+            "2,tiny,release,clean,11,1,16384,1.4\n"
+            "1,tiny,ninja,clean,12,1,16384,1.6\n"
+            "2,tiny,ninja,clean,13,1,16384,1.5\n",
+            encoding="utf-8",
+        )
+        report.render(self.root, ["csv", "md", "html"])
+        self.assertTrue((self.root / "artifacts.csv").is_file())
+        md = (self.root / "results.md").read_text(encoding="utf-8")
+        self.assertIn("Размер итогового бинарника", md)
+        self.assertIn("Скорость работы собранного бинарника", md)
+        html = (self.root / "index.html").read_text(encoding="utf-8")
+        self.assertIn("Размер итогового бинарника", html)
+        self.assertIn("Скорость работы собранного бинарника", html)
+
 
 if __name__ == "__main__":
     unittest.main()
