@@ -248,6 +248,7 @@ jobs:
       - name: Run benchmarks
         if: steps.gate.outputs.enabled == 'true'
         run: |
+          rm -rf bench-out
           python3 benchmarks/bench.py \
             --compiler "${{ matrix.compiler }}" \
             --suite "${{ needs.config.outputs.suite }}" \
@@ -255,19 +256,19 @@ jobs:
             --rounds "${{ needs.config.outputs.rounds }}" \
             --steady \
             --formats csv md html \
-            --out target/bench-out
+            --out bench-out
 
       - name: Publish Job Summary
         if: steps.gate.outputs.enabled == 'true'
         run: |
-          cat target/bench-out/results.md >> "$GITHUB_STEP_SUMMARY"
+          cat bench-out/results.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload benchmark report artifact
         if: steps.gate.outputs.enabled == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: benchmark-linux-${{ matrix.compiler }}
-          path: target/bench-out
+          path: bench-out
 
   bench-macos:
     name: macOS · clang
@@ -341,6 +342,7 @@ jobs:
 
       - name: Run benchmarks
         run: |
+          rm -rf bench-out
           CASES=()
           if [[ "${{ needs.config.outputs.suite }}" != "real" ]]; then
             CASES+=(tiny c cpp scale native workspace cmake static shared)
@@ -355,17 +357,17 @@ jobs:
             --rounds "${{ needs.config.outputs.rounds }}" \
             --steady \
             --formats csv md html \
-            --out target/bench-out
+            --out bench-out
 
       - name: Publish Job Summary
         run: |
-          cat target/bench-out/results.md >> "$GITHUB_STEP_SUMMARY"
+          cat bench-out/results.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload benchmark report artifact
         uses: actions/upload-artifact@v4
         with:
           name: benchmark-macos-clang
-          path: target/bench-out
+          path: bench-out
 
   bench-windows:
     name: Windows · clang
@@ -450,6 +452,7 @@ jobs:
       - name: Run benchmarks
         shell: pwsh
         run: |
+          Remove-Item -Recurse -Force bench-out -ErrorAction SilentlyContinue
           $cases = @()
           if ("${{ needs.config.outputs.suite }}" -ne "real") {
             $cases += @("tiny", "c", "cpp", "scale", "native", "workspace", "cmake")
@@ -464,17 +467,17 @@ jobs:
             --rounds "${{ needs.config.outputs.rounds }}" `
             --steady `
             --formats csv md html `
-            --out target/bench-out
+            --out bench-out
 
       - name: Publish Job Summary
         shell: pwsh
-        run: Get-Content -Encoding utf8 target/bench-out/results.md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        run: Get-Content -Encoding utf8 bench-out/results.md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
 
       - name: Upload benchmark report artifact
         uses: actions/upload-artifact@v4
         with:
           name: benchmark-windows-clang
-          path: target/bench-out
+          path: bench-out
 
   summary-and-badge:
     name: Combined Summary & README Badge
