@@ -276,6 +276,43 @@ class BenchmarkTests(unittest.TestCase):
         self.assertIn("Размер итогового бинарника", html)
         self.assertIn("Скорость работы собранного бинарника", html)
 
+    def test_materialize_msvc_projects(self):
+        env = bench.environment(1, "msvc")
+        for case in ("tiny", "cpp", "native", "cmake", "scale", "workspace"):
+            d = self.root / f"msvc-{case}"
+            bench.materialize(d, case, env, compiler="msvc")
+            toml_text = (d / ("app/dcr.toml" if case == "workspace" else "dcr.toml")).read_text()
+            self.assertIn('compiler = "cl"', toml_text)
+            self.assertIn('"/O2"', toml_text)
+            ninja_text = (d / "build.ninja").read_text()
+            self.assertIn("msvc_deps_prefix = Note: including file:", ninja_text)
+            self.assertIn("deps = msvc", ninja_text)
+            self.assertIn("/showIncludes", ninja_text)
+            self.assertIn("/Fo$out", ninja_text)
+            self.assertIn("/Fe$out", ninja_text)
+            if case == "cpp":
+                self.assertIn("/EHsc", toml_text)
+                self.assertIn("/TP", ninja_text)
+            if case in ("native", "workspace"):
+                self.assertIn("lib /nologo /OUT:$out $in", ninja_text)
+
+        fake_lua = self.root / "fake-lua-msvc"
+        (fake_lua / "src").mkdir(parents=True)
+        (fake_lua / "src/lua.c").write_text("int main(void){return 0;}\n")
+        (fake_lua / "src/lua.h").write_text("#define LUA_OK 0\n")
+        lua_dir = self.root / "msvc-lua"
+        bench.materialize(lua_dir, "lua", env, compiler="msvc", real_sources={"lua": fake_lua})
+        self.assertIn('standard = "c11"', (lua_dir / "dcr.toml").read_text())
+        self.assertIn("/std:c11", (lua_dir / "build.ninja").read_text())
+
+        fake_fmt = self.root / "fake-fmt-msvc"
+        (fake_fmt / "include").mkdir(parents=True)
+        (fake_fmt / "CMakeLists.txt").write_text("cmake_minimum_required(VERSION 3.15)\n")
+        fmt_dir = self.root / "msvc-fmt"
+        bench.materialize(fmt_dir, "fmt", env, compiler="msvc", real_sources={"fmt": fake_fmt})
+        self.assertIn("/utf-8", (fmt_dir / "dcr.toml").read_text())
+        self.assertIn("dep/fmt.lib", (fmt_dir / "build.ninja").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

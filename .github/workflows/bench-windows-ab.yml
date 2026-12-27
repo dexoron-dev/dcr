@@ -1,0 +1,355 @@
+name: Windows A/B Benchmark Diagnostics
+
+on:
+  workflow_dispatch:
+    inputs:
+      refs:
+        description: "Comma-separated label=ref pairs to compare (e.g. v0.10.1=v0.10.1,pr1=866cd58,pr2=HEAD)"
+        type: string
+        default: "v0.10.1=v0.10.1,pr1=866cd58,pr2=HEAD"
+      rounds:
+        description: "Number of interleaved rounds (15-20 recommended)"
+        type: string
+        default: "20"
+      cases:
+        description: "Space-separated cases or 'all' (default focuses on fast synthetic + CMake cases)"
+        type: string
+        default: "tiny c cpp native workspace cmake"
+      compiler:
+        description: "Windows compiler toolchain to benchmark (clang or msvc)"
+        type: choice
+        default: "clang"
+        options:
+          - "clang"
+          - "msvc"
+      ci_mode:
+        description: "Toolchain setup to test: both (new-ci + old-ci), new-ci (VS native Ninja), or old-ci (Chocolatey Ninja)"
+        type: choice
+        default: "both"
+        options:
+          - "both"
+          - "new-ci"
+          - "old-ci"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  ab-windows:
+    name: Windows A/B · ${{ matrix.mode }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [new-ci, old-ci]
+    if: ${{ inputs.ci_mode == 'both' || inputs.ci_mode == matrix.mode }}
+    steps:
+      - name: Checkout repository (full history, no cache)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Setup Rust (uncached)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Initialize Windows SDK / MSVC environment (${{ matrix.mode }})
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw "Visual C++ tools not found" }
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          foreach ($key in 'INCLUDE','LIB','LIBPATH') {
+            "$key=$([Environment]::GetEnvironmentVariable($key))" >> $env:GITHUB_ENV
+          }
+          Split-Path (Get-Command cl.exe).Source >> $env:GITHUB_PATH
+
+          if ("${{ matrix.mode }}" -eq "new-ci") {
+            if (Test-Path "$vs\VC\Tools\Llvm\x64\bin") {
+              "$vs\VC\Tools\Llvm\x64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            } elseif (Test-Path "C:\Program Files\LLVM\bin") {
+              "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            }
+            if (Test-Path "$vs\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja") {
+              "$vs\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            }
+          }
+
+      - name: Install build tools (${{ matrix.mode }})
+        shell: pwsh
+        run: |
+          if ("${{ matrix.mode }}" -eq "old-ci") {
+            choco install ninja llvm -y
+            $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -property installationPath
+            if ($vs -and (Test-Path "$vs\VC\Tools\Llvm\x64\bin")) {
+              "$vs\VC\Tools\Llvm\x64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            } elseif (Test-Path "C:\Program Files\LLVM\bin") {
+              "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            }
+          } else {
+            $toInstall = @()
+            if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { $toInstall += "ninja" }
+            if (-not (Get-Command clang -ErrorAction SilentlyContinue)) { $toInstall += "llvm" }
+            if ($toInstall.Count -gt 0) {
+              choco install $toInstall -y
+              if (Test-Path "C:\Program Files\LLVM\bin") {
+                "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+              }
+            } else {
+              Write-Host "ninja and clang already available; skipping choco install."
+            }
+          }
+
+      - name: Build DCR variants cleanly (uncached, isolated worktrees)
+        id: build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Remove-Item -Recurse -Force target/ab -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path target/ab | Out-Null
+
+          $workRoot = Join-Path $env:RUNNER_TEMP "dcr-ab-worktrees"
+          Remove-Item -Recurse -Force $workRoot -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $workRoot | Out-Null
+
+          $rawEntries = "${{ inputs.refs }}".Split(",", [System.StringSplitOptions]::RemoveEmptyEntries)
+          $specs = @()
+          $metaRows = @()
+
+          foreach ($raw in $rawEntries) {
+            $entry = $raw.Trim()
+            if ($entry -match "^([^=]+)=(.+)$") {
+              $label = $Matches[1].Trim()
+              $ref = $Matches[2].Trim()
+            } else {
+              $label = ($entry -replace "[^a-zA-Z0-9_.-]", "_")
+              $ref = $entry
+            }
+            $commit = (git rev-parse --verify "${ref}^{commit}").Trim()
+            $short = $commit.Substring(0, 7)
+            Write-Host "=== Building $label ($ref -> $commit) ==="
+
+            $wt = Join-Path $workRoot $label
+            $targetDir = Join-Path $env:RUNNER_TEMP "dcr-ab-target-$label"
+            Remove-Item -Recurse -Force $targetDir -ErrorAction SilentlyContinue
+
+            git worktree add --detach $wt $commit
+            try {
+              Push-Location $wt
+              $env:CARGO_TARGET_DIR = $targetDir
+              cargo build --release --locked
+              if ($LASTEXITCODE -ne 0) { throw "cargo build failed for $label ($ref)" }
+            } finally {
+              Pop-Location
+              Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
+              git worktree remove --force $wt
+            }
+
+            $destDir = "target/ab/$label"
+            New-Item -ItemType Directory -Force -Path $destDir | Out-Null
+            $destExe = "$destDir/dcr.exe"
+            Copy-Item (Join-Path $targetDir "release/dcr.exe") $destExe -Force
+            Remove-Item -Recurse -Force $targetDir -ErrorAction SilentlyContinue
+
+            $hash = (Get-FileHash -Algorithm SHA256 $destExe).Hash.ToLowerInvariant()
+            $size = (Get-Item $destExe).Length
+            $ver = (& $destExe --version | Select-Object -First 1).Trim()
+            $specs += "$label=$destExe"
+            $metaRows += "| ``$label`` | ``$ref`` (``$short``) | ``$ver`` | $size B | ``$hash`` |"
+          }
+
+          "dcr_specs=$($specs -join ' ')" >> $env:GITHUB_OUTPUT
+          $metaRows -join "`n" | Out-File -FilePath (Join-Path $env:RUNNER_TEMP "dcr-variants.md") -Encoding utf8
+
+      - name: Record runner & toolchain audit (paths, versions, SHA256)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+          $os = Get-CimInstance Win32_OperatingSystem | Select-Object -First 1
+
+          $lines = @(
+            "# Windows A/B Benchmark Diagnostics (${{ matrix.mode }})",
+            "",
+            "## Runner & Hardware",
+            "",
+            "- **Mode**: ``${{ matrix.mode }}`` (CI cache: **disabled**)",
+            "- **CPU**: $($cpu.Name.Trim()) ($($cpu.NumberOfCores) cores / $($cpu.NumberOfLogicalProcessors) logical)",
+            "- **OS**: $($os.Caption) ($($os.Version))",
+            "- **Runner Image**: ``$env:ImageOS`` ``$env:ImageVersion``",
+            "- **Rounds**: ``${{ inputs.rounds }}`` (interleaved shuffled pairs on one runner)",
+            "",
+            '## Toolchain Audit (`where.exe`, version, size, SHA256)',
+            "",
+            "| Tool | Resolved Path | Size | SHA256 | Version |",
+            "|---|---|---:|---|---|"
+          )
+
+          foreach ($tool in @("ninja", "clang", "clang++", "cmake", "cl", "llvm-ar", "rustc")) {
+            $cmd = Get-Command $tool -ErrorAction SilentlyContinue
+            if ($null -eq $cmd) {
+              $lines += "| ``$tool`` | *not found* | - | - | - |"
+              continue
+            }
+            $src = $cmd.Source
+            $size = (Get-Item $src).Length
+            $sha = (Get-FileHash -Algorithm SHA256 $src).Hash.ToLowerInvariant()
+            $ver = ""
+            try {
+              if ($tool -eq "cl") {
+                $ver = (& $src 2>&1 | Select-Object -First 1).ToString().Trim()
+              } else {
+                $ver = (& $src --version 2>&1 | Select-Object -First 1).ToString().Trim()
+              }
+            } catch {
+              $ver = "error"
+            }
+            $note = ""
+            if ($tool -eq "ninja" -and ($src -like "*chocolatey\bin\*" -or $size -lt 150000)) {
+              $note = " **(Chocolatey shim!)**"
+            }
+            $lines += "| ``$tool`` | ``$src``$note | $size B | ``$sha`` | ``$ver`` |"
+          }
+
+          $lines += ""
+          $lines += '### `where.exe` lookup order'
+          $lines += '```text'
+          foreach ($tool in @("ninja", "clang", "cmake")) {
+            $lines += "=== where.exe $tool ==="
+            $found = & where.exe $tool 2>&1
+            foreach ($f in $found) { $lines += $f.ToString() }
+          }
+          $lines += '```'
+          $lines += ""
+          $lines += "## Built DCR Binaries"
+          $lines += ""
+          $lines += '| Label | Git Ref | `--version` | Size | SHA256 |'
+          $lines += "|---|---|---|---:|---|"
+          $lines += (Get-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP "dcr-variants.md"))
+          $lines += ""
+
+          $auditPath = Join-Path $env:RUNNER_TEMP "toolchain-audit.md"
+          $lines -join "`n" | Out-File -FilePath $auditPath -Encoding utf8
+          Get-Content -Encoding utf8 $auditPath
+          Get-Content -Encoding utf8 $auditPath | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+
+      - name: Run interleaved A/B benchmark
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Remove-Item -Recurse -Force bench-ab-out -ErrorAction SilentlyContinue
+
+          $caseInput = "${{ inputs.cases }}".Trim()
+          if ($caseInput -eq "all") {
+            $caseList = @("tiny", "c", "cpp", "scale", "native", "workspace", "cmake", "lua", "sqlite", "zstd", "fmt")
+          } else {
+            $caseList = $caseInput.Split(" ", [System.StringSplitOptions]::RemoveEmptyEntries)
+          }
+
+          $dcrSpecs = "${{ steps.build.outputs.dcr_specs }}".Split(" ", [System.StringSplitOptions]::RemoveEmptyEntries)
+
+          python benchmarks/bench.py `
+            --mode systems `
+            --compiler "${{ inputs.compiler }}" `
+            --systems dcr ninja cmake `
+            --dcr $dcrSpecs `
+            --cases $caseList `
+            --rounds "${{ inputs.rounds }}" `
+            --steady `
+            --formats csv md html `
+            --out bench-ab-out
+
+          Copy-Item (Join-Path $env:RUNNER_TEMP "toolchain-audit.md") bench-ab-out/toolchain-audit.md -Force
+
+      - name: Compute per-category A/B delta summary
+        shell: pwsh
+        run: |
+          @'
+          import csv, json, math, pathlib
+          from collections import defaultdict
+
+          out = pathlib.Path("bench-ab-out")
+          env = json.loads((out / "environment.json").read_text(encoding="utf-8"))
+          dcr_labels = list(env["builds"].keys())
+
+          rows = list(csv.DictReader((out / "summary.csv").open(encoding="utf-8")))
+          # Map (case, step) -> {tool: median_ms}
+          by_test = defaultdict(dict)
+          for row in rows:
+              by_test[(row["case"], row["step"])][row["tool"]] = float(row["median_ms"])
+
+          def gmean(vals):
+              vals = [v for v in vals if v > 0]
+              return math.exp(sum(math.log(v) for v in vals) / len(vals)) if vals else float("nan")
+
+          lines = ["", "## Direct Same-Runner A/B Analysis", ""]
+          if len(dcr_labels) >= 2:
+              base = dcr_labels[0]
+              latest = dcr_labels[-1]
+              pairs = [(base, latest)]
+              if len(dcr_labels) >= 3:
+                  pairs.append((dcr_labels[-2], latest))
+
+              for a, b in pairs:
+                  all_ratios = []
+                  compile_ratios = []
+                  by_step = defaultdict(list)
+                  for (case, step), tools in by_test.items():
+                      if a in tools and b in tools and tools[a] > 0:
+                          r = tools[b] / tools[a]
+                          all_ratios.append(r)
+                          if not step.startswith("noop"):
+                              compile_ratios.append(r)
+                          by_step[step].append(r)
+                  lines.append(f"### `{b}` vs `{a}` (same runner, negative % = `{b}` is faster)")
+                  lines.append("")
+                  lines.append("| Category | Geometric Mean Ratio | Delta % | Scenarios |")
+                  lines.append("|---|---:|---:|---:|")
+                  for label, vals in [
+                      ("All scenarios", all_ratios),
+                      ("Compile/link (excl. noop)", compile_ratios),
+                  ] + [(f"step: `{s}`", by_step[s]) for s in sorted(by_step)]:
+                      gm = gmean(vals)
+                      pct = (gm - 1.0) * 100.0
+                      lines.append(f"| {label} | {gm:.4f}× | {pct:+.2f}% | {len(vals)} |")
+                  lines.append("")
+
+          # Show Ninja noop vs latest DCR noop directly
+          latest = dcr_labels[-1]
+          noop_rows = [
+              (case, tools.get(latest), tools.get("ninja"))
+              for (case, step), tools in sorted(by_test.items())
+              if step == "noop" and latest in tools and "ninja" in tools
+          ]
+          if noop_rows:
+              lines.append(f"### `noop` Head-to-Head (`{latest}` vs `ninja`)")
+              lines.append("")
+              lines.append(f"| Case | `{latest}` (ms) | `ninja` (ms) | Ratio (`{latest}` / `ninja`) |")
+              lines.append("|---|---:|---:|---:|")
+              ratios = []
+              for case, d_ms, n_ms in noop_rows:
+                  r = d_ms / n_ms
+                  ratios.append(r)
+                  lines.append(f"| `{case}` | {d_ms:.2f} | {n_ms:.2f} | {r:.3f}× |")
+              lines.append(f"| **Geometric mean** | — | — | **{gmean(ratios):.3f}×** |")
+              lines.append("")
+
+          summary_text = "\n".join(lines) + "\n"
+          (out / "ab-delta.md").write_text(summary_text, encoding="utf-8")
+          print(summary_text)
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content -Encoding utf8 bench-ab-out/ab-delta.md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          Get-Content -Encoding utf8 bench-ab-out/results.md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+
+      - name: Upload Windows A/B diagnostics artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-ab-diagnostics-${{ matrix.mode }}
+          path: bench-ab-out

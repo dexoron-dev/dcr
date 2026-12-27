@@ -34,14 +34,18 @@ on:
         description: "Benchmark with GCC (Linux)"
         type: boolean
         default: true
+      run_msvc:
+        description: "Benchmark with MSVC cl.exe (Windows)"
+        type: boolean
+        default: true
       publish_badge:
         description: "Update README benchmark badge (benchmarks-data branch)"
         type: boolean
         default: true
       rounds:
-        description: "Number of benchmark rounds"
+        description: "Number of benchmark rounds (3 recommended for dev, 5 for release)"
         type: string
-        default: "5"
+        default: "3"
       cache_mode:
         description: "CI cache: use (default), refresh (clear & rebuild), or off (disable)"
         type: choice
@@ -73,6 +77,7 @@ jobs:
       run_windows: ${{ steps.resolve.outputs.run_windows }}
       run_clang: ${{ steps.resolve.outputs.run_clang }}
       run_gcc: ${{ steps.resolve.outputs.run_gcc }}
+      run_msvc: ${{ steps.resolve.outputs.run_msvc }}
       publish_badge: ${{ steps.resolve.outputs.publish_badge }}
       use_cache: ${{ steps.resolve.outputs.use_cache }}
     steps:
@@ -90,6 +95,7 @@ jobs:
             RUN_REAL="${{ github.event.inputs.run_real_projects }}"
             RUN_CLANG="${{ github.event.inputs.run_clang }}"
             RUN_GCC="${{ github.event.inputs.run_gcc }}"
+            RUN_MSVC="${{ github.event.inputs.run_msvc }}"
             PUBLISH_BADGE="${{ github.event.inputs.publish_badge }}"
             ROUNDS="${{ github.event.inputs.rounds }}"
             CACHE_MODE="${{ github.event.inputs.cache_mode }}"
@@ -101,6 +107,7 @@ jobs:
             RUN_REAL="true"
             RUN_CLANG="true"
             RUN_GCC="true"
+            RUN_MSVC="true"
             PUBLISH_BADGE="true"
             ROUNDS="5"
             CACHE_MODE="use"
@@ -146,6 +153,7 @@ jobs:
             echo "run_windows=$RUN_WINDOWS"
             echo "run_clang=$RUN_CLANG"
             echo "run_gcc=$RUN_GCC"
+            echo "run_msvc=$RUN_MSVC"
             echo "publish_badge=$PUBLISH_BADGE"
             echo "use_cache=$USE_CACHE"
           } >> "$GITHUB_OUTPUT"
@@ -370,32 +378,49 @@ jobs:
           path: bench-out
 
   bench-windows:
-    name: Windows · clang
+    name: Windows · ${{ matrix.compiler }}
     needs: config
-    if: ${{ needs.config.outputs.run_windows == 'true' && needs.config.outputs.run_clang == 'true' }}
+    if: ${{ needs.config.outputs.run_windows == 'true' }}
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [clang, msvc]
     steps:
+      - name: Check compiler selection
+        id: gate
+        shell: pwsh
+        run: |
+          if (("${{ matrix.compiler }}" -eq "clang" -and "${{ needs.config.outputs.run_clang }}" -eq "true") -or
+              ("${{ matrix.compiler }}" -eq "msvc" -and "${{ needs.config.outputs.run_msvc }}" -eq "true")) {
+            "enabled=true" >> $env:GITHUB_OUTPUT
+          } else {
+            "enabled=false" >> $env:GITHUB_OUTPUT
+          }
+
       - uses: actions/checkout@v4
+        if: steps.gate.outputs.enabled == 'true'
 
       - name: Cache built DCR binary
         id: dcr-bin
-        if: needs.config.outputs.use_cache == 'true'
+        if: steps.gate.outputs.enabled == 'true' && needs.config.outputs.use_cache == 'true'
         uses: actions/cache@v4
         with:
           path: target/release/dcr.exe
           key: bench-dcr-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'build.rs', 'src/**') }}
 
       - name: Setup Rust
-        if: steps.dcr-bin.outputs.cache-hit != 'true'
+        if: steps.gate.outputs.enabled == 'true' && steps.dcr-bin.outputs.cache-hit != 'true'
         uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
-        if: needs.config.outputs.use_cache == 'true' && steps.dcr-bin.outputs.cache-hit != 'true'
+        if: steps.gate.outputs.enabled == 'true' && needs.config.outputs.use_cache == 'true' && steps.dcr-bin.outputs.cache-hit != 'true'
         with:
           shared-key: dcr-bench-windows
           cache-all-crates: true
 
-      - name: Initialize Windows SDK / MSVC environment (for clang)
+      - name: Initialize Windows SDK / MSVC environment (${{ matrix.compiler }})
+        if: steps.gate.outputs.enabled == 'true'
         shell: pwsh
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -405,17 +430,19 @@ jobs:
             "$key=$([Environment]::GetEnvironmentVariable($key))" >> $env:GITHUB_ENV
           }
           Split-Path (Get-Command cl.exe).Source >> $env:GITHUB_PATH
-          if (Test-Path "$vs\VC\Tools\Llvm\x64\bin") {
-            "$vs\VC\Tools\Llvm\x64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          } elseif (Test-Path "C:\Program Files\LLVM\bin") {
-            "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          if ("${{ matrix.compiler }}" -eq "clang") {
+            if (Test-Path "$vs\VC\Tools\Llvm\x64\bin") {
+              "$vs\VC\Tools\Llvm\x64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            } elseif (Test-Path "C:\Program Files\LLVM\bin") {
+              "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            }
           }
           if (Test-Path "$vs\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja") {
             "$vs\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           }
 
       - name: Cache Chocolatey packages
-        if: needs.config.outputs.use_cache == 'true'
+        if: steps.gate.outputs.enabled == 'true' && needs.config.outputs.use_cache == 'true'
         uses: actions/cache@v4
         with:
           path: C:\ProgramData\chocolatey\cache
@@ -423,33 +450,35 @@ jobs:
           restore-keys: bench-choco-${{ runner.os }}-
 
       - name: Install missing build tools
+        if: steps.gate.outputs.enabled == 'true'
         shell: pwsh
         run: |
           $toInstall = @()
           if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { $toInstall += "ninja" }
-          if (-not (Get-Command clang -ErrorAction SilentlyContinue)) { $toInstall += "llvm" }
+          if ("${{ matrix.compiler }}" -eq "clang" -and -not (Get-Command clang -ErrorAction SilentlyContinue)) { $toInstall += "llvm" }
           if ($toInstall.Count -gt 0) {
-            choco install @toInstall -y
+            choco install $toInstall -y
             if (Test-Path "C:\Program Files\LLVM\bin") {
               "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
             }
           } else {
-            Write-Host "ninja and clang already available; skipping choco install."
+            Write-Host "Required Windows build tools already available; skipping choco install."
           }
 
       - name: Cache real-project upstream sources
-        if: needs.config.outputs.use_cache == 'true' && needs.config.outputs.suite != 'synthetic'
+        if: steps.gate.outputs.enabled == 'true' && needs.config.outputs.use_cache == 'true' && needs.config.outputs.suite != 'synthetic'
         uses: actions/cache@v4
         with:
           path: target/benchmarks-cache
           key: bench-real-sources-${{ hashFiles('benchmarks/fetch_real.py') }}
 
       - name: Build DCR (release)
-        if: steps.dcr-bin.outputs.cache-hit != 'true'
+        if: steps.gate.outputs.enabled == 'true' && steps.dcr-bin.outputs.cache-hit != 'true'
         shell: pwsh
         run: cargo build --release --locked
 
       - name: Run benchmarks
+        if: steps.gate.outputs.enabled == 'true'
         shell: pwsh
         run: |
           Remove-Item -Recurse -Force bench-out -ErrorAction SilentlyContinue
@@ -461,7 +490,7 @@ jobs:
             $cases += @("lua", "sqlite", "zstd", "fmt")
           }
           python benchmarks/bench.py `
-            --compiler clang `
+            --compiler "${{ matrix.compiler }}" `
             --systems dcr ninja cmake `
             --cases $cases `
             --rounds "${{ needs.config.outputs.rounds }}" `
@@ -470,13 +499,15 @@ jobs:
             --out bench-out
 
       - name: Publish Job Summary
+        if: steps.gate.outputs.enabled == 'true'
         shell: pwsh
         run: Get-Content -Encoding utf8 bench-out/results.md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
 
       - name: Upload benchmark report artifact
+        if: steps.gate.outputs.enabled == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: benchmark-windows-clang
+          name: benchmark-windows-${{ matrix.compiler }}
           path: bench-out
 
   summary-and-badge:

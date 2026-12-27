@@ -53,6 +53,7 @@ TOOLS = ("dcr", "make", "ninja", "cmake", "meson")
 COMPILERS = {
     "clang": ("clang", "clang++"),
     "gcc": ("gcc", "g++"),
+    "msvc": ("cl", "cl"),
 }
 PRESETS = {
     "release": f"target/release/dcr{EXE_SUFFIX}",
@@ -63,6 +64,10 @@ PRESETS = {
 FLAGS = "-O2 -DNDEBUG"
 WIN_CXX_EXTRA = "-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" if IS_WINDOWS else ""
 CXX_FLAGS = f"{FLAGS} {WIN_CXX_EXTRA}".strip()
+MSVC_C_FLAGS = "/O2 /DNDEBUG /MT"
+MSVC_CXX_FLAGS = "/O2 /DNDEBUG /EHsc /MT /utf-8"
+MSVC_CMAKE_C_FLAGS = "/O2 /DNDEBUG"
+MSVC_CMAKE_CXX_FLAGS = "/O2 /DNDEBUG /EHsc /utf-8"
 LIBRARIES = {"native", "cmake", "static", "shared"}
 LIB_EDIT_CASES = {"native", "cmake", "workspace"}
 CMAKE_PROVIDER_CASES = {"cmake", "fmt"}
@@ -104,7 +109,9 @@ def detect_cpu_name():
     )
 
 
-def find_archiver():
+def find_archiver(compiler="clang"):
+    if compiler == "msvc":
+        return "lib"
     candidates = ("llvm-ar", "ar") if IS_WINDOWS else ("ar", "llvm-ar")
     for candidate in candidates:
         if shutil.which(candidate):
@@ -113,6 +120,23 @@ def find_archiver():
 
 
 def tool_version(tool, env):
+    if tool in ("cl", "lib"):
+        cmd = ["cl"] if tool == "cl" else ["lib", "/?"]
+        res = subprocess.run(
+            cmd,
+            cwd=ROOT,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+            check=False,
+        )
+        for line in res.stdout.splitlines():
+            line = line.strip()
+            if line:
+                return line
+        return "MSVC cl" if tool == "cl" else "MSVC lib"
     try:
         out = run([tool, "--version"], ROOT, env)
         return out.splitlines()[0] if out else tool
@@ -268,12 +292,64 @@ def run(cmd, p, env):
     return result.stdout.strip()
 
 
-def _rewrite_compilers(p, cc, cxx):
-    ar_tool = find_archiver()
+def _rewrite_compilers(p, cc, cxx, compiler="clang"):
+    ar_tool = find_archiver(compiler)
     for name in ("dcr.toml", "Makefile", "build.ninja", "CMakeLists.txt", "meson.build"):
         for path in p.rglob(name):
             text = path.read_text(encoding="utf-8")
             updated = text
+            if compiler == "msvc":
+                if name == "dcr.toml":
+                    is_cpp = 'language = "cpp"' in updated or 'language = "c++"' in updated
+                    updated = re.sub(r'compiler = "(?:gcc|g\+\+)"', 'compiler = "cl"', updated)
+                    if is_cpp:
+                        updated = updated.replace(
+                            'cflags = ["-O2","-DNDEBUG"]',
+                            'cflags = ["/O2","/DNDEBUG","/EHsc","/MT","/utf-8"]',
+                        )
+                    else:
+                        updated = updated.replace(
+                            'cflags = ["-O2","-DNDEBUG"]',
+                            'cflags = ["/O2","/DNDEBUG","/MT"]',
+                        )
+                    updated = updated.replace(
+                        'options={CMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG"}',
+                        f'options={{CMAKE_C_FLAGS_RELEASE="{MSVC_CMAKE_C_FLAGS}", CMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded"}}',
+                    )
+                elif name == "build.ninja":
+                    is_cpp = "g++" in updated
+                    lang_flag = "/TP" if is_cpp else "/TC"
+                    flags = MSVC_CXX_FLAGS if is_cpp else MSVC_C_FLAGS
+                    inc_match = re.search(r"-I(\S+)", updated)
+                    inc_flag = f"/I{inc_match.group(1)} " if inc_match else ""
+                    lines = ["msvc_deps_prefix = Note: including file:"]
+                    skip_depfile = False
+                    for line in updated.splitlines():
+                        if line.startswith("  command = ") and "-MMD -MF" in line:
+                            lines.append(
+                                f"  command = cl /nologo {lang_flag} {flags} {inc_flag}/showIncludes /c $in /Fo$out"
+                            )
+                            skip_depfile = True
+                        elif skip_depfile and line.strip().startswith("depfile ="):
+                            continue
+                        elif skip_depfile and line.strip() == "deps = gcc":
+                            lines.append("  deps = msvc")
+                            skip_depfile = False
+                        elif line.startswith("  command = ") and " -o $out" in line:
+                            lines.append("  command = cl /nologo $in /Fe$out")
+                        elif line.startswith("  command = ar rcs"):
+                            lines.append("  command = lib /nologo /OUT:$out $in")
+                        else:
+                            l = line.replace("dep/libcore.a", "dep/core.lib")
+                            l = l.replace("libcore.a", "core.lib")
+                            l = re.sub(r"\b([ab]\d+)\.o\b", r"\1.obj", l)
+                            l = re.sub(r"^build bench:", "build bench.exe:", l)
+                            l = re.sub(r"^default bench$", "default bench.exe", l)
+                            lines.append(l)
+                    updated = "\n".join(lines) + "\n"
+                if updated != text:
+                    path.write_text(updated, encoding="utf-8")
+                continue
             if name in ("dcr.toml", "Makefile", "build.ninja"):
                 if cc != "gcc" or cxx != "g++":
                     updated = re.sub(r"\bg\+\+", cxx, updated)
@@ -313,7 +389,7 @@ def _rewrite_compilers(p, cc, cxx):
                 path.write_text(updated, encoding="utf-8")
 
 
-def _materialize_scale(p, cc):
+def _materialize_scale(p, cc, compiler="clang"):
     src = p / "src"
     src.mkdir(parents=True)
     (src / "common.h").write_text("#define OFFSET 1\n")
@@ -330,13 +406,15 @@ def _materialize_scale(p, cc):
         f'int main(void){{int v=OFFSET+0+{calls};printf("%d\\n",v);return 0;}}\n'
     )
     all_srcs = ["src/main.c", *units]
-    objs = [f"a{i}.o" for i in range(len(all_srcs))]
+    obj_ext = "obj" if compiler == "msvc" else "o"
+    objs = [f"a{i}.{obj_ext}" for i in range(len(all_srcs))]
     exe = f"bench{EXE_SUFFIX}"
 
+    cflags_toml = '["/O2","/DNDEBUG","/MT"]' if compiler == "msvc" else '["-O2","-DNDEBUG"]'
     (p / "dcr.toml").write_text(
         '[package]\nname = "bench"\nversion = "1.0.0"\ndcr-version = "0.10.2"\n'
         f'[build]\nkind = "bin"\nlanguage = "c"\ncompiler = "{cc}"\n'
-        'cflags = ["-O2","-DNDEBUG"]\n'
+        f"cflags = {cflags_toml}\n"
     )
     make_lines = [f"{exe}: {' '.join(objs)}", f"\t{cc} $^ -o $@"]
     for obj, s in zip(objs, all_srcs):
@@ -344,15 +422,26 @@ def _materialize_scale(p, cc):
     make_lines.append("-include $(wildcard *.d)\n")
     (p / "Makefile").write_text("\n".join(make_lines))
 
-    ninja_lines = [
-        "rule cc",
-        f"  command = {cc} {FLAGS} -MMD -MF $out.d -c $in -o $out",
-        "  depfile = $out.d",
-        "  deps = gcc",
-        "rule link",
-        f"  command = {cc} $in -o $out",
-        f"build {exe}: link {' '.join(objs)}",
-    ]
+    if compiler == "msvc":
+        ninja_lines = [
+            "msvc_deps_prefix = Note: including file:",
+            "rule cc",
+            f"  command = cl /nologo /TC {MSVC_C_FLAGS} /showIncludes /c $in /Fo$out",
+            "  deps = msvc",
+            "rule link",
+            "  command = cl /nologo $in /Fe$out",
+            f"build {exe}: link {' '.join(objs)}",
+        ]
+    else:
+        ninja_lines = [
+            "rule cc",
+            f"  command = {cc} {FLAGS} -MMD -MF $out.d -c $in -o $out",
+            "  depfile = $out.d",
+            "  deps = gcc",
+            "rule link",
+            f"  command = {cc} $in -o $out",
+            f"build {exe}: link {' '.join(objs)}",
+        ]
     for obj, s in zip(objs, all_srcs):
         ninja_lines.append(f"build {obj}: cc {s}")
     ninja_lines.append(f"default {exe}\n")
@@ -371,10 +460,11 @@ def _materialize_scale(p, cc):
     )
 
 
-def _materialize_workspace(p, cc):
+def _materialize_workspace(p, cc, compiler="clang"):
     """Two static libraries (math -> core) + bench binary in one workspace."""
-    ar_tool = find_archiver()
+    ar_tool = find_archiver(compiler)
     exe = f"bench{EXE_SUFFIX}"
+    cflags_toml = '["/O2","/DNDEBUG","/MT"]' if compiler == "msvc" else '["-O2","-DNDEBUG"]'
     for sub in ("math/src", "core/src", "app/src"):
         (p / sub).mkdir(parents=True)
 
@@ -389,7 +479,7 @@ def _materialize_workspace(p, cc):
     (p / "math/dcr.toml").write_text(
         '[package]\nname = "math"\nversion = "1.0.0"\ndcr-version = "0.10.2"\n'
         f'[build]\nkind = "staticlib"\nlanguage = "c"\ncompiler = "{cc}"\n'
-        'cflags = ["-O2","-DNDEBUG"]\n'
+        f"cflags = {cflags_toml}\n"
     )
 
     (p / "core/src/core_api.h").write_text("int core_val(void);\n")
@@ -402,7 +492,7 @@ def _materialize_workspace(p, cc):
     (p / "core/dcr.toml").write_text(
         '[package]\nname = "core"\nversion = "1.0.0"\ndcr-version = "0.10.2"\n'
         f'[build]\nkind = "staticlib"\nlanguage = "c"\ncompiler = "{cc}"\n'
-        'cflags = ["-O2","-DNDEBUG"]\n'
+        f"cflags = {cflags_toml}\n"
     )
 
     (p / "app/src/common.h").write_text("#define OFFSET 1\n")
@@ -422,7 +512,7 @@ def _materialize_workspace(p, cc):
     (p / "app/dcr.toml").write_text(
         '[package]\nname = "bench"\nversion = "1.0.0"\ndcr-version = "0.10.2"\n'
         f'[build]\nkind = "bin"\nlanguage = "c"\ncompiler = "{cc}"\n'
-        'cflags = ["-O2","-DNDEBUG"]\n'
+        f"cflags = {cflags_toml}\n"
     )
 
     (p / "dcr.toml").write_text(
@@ -435,9 +525,10 @@ def _materialize_workspace(p, cc):
     math_srcs = [f"math/src/m{k}.c" for k in range(4)]
     core_srcs = [f"core/src/c{k}.c" for k in range(4)]
     app_srcs = ["app/src/main.c", *app_units]
-    math_objs = [f"m{k}.o" for k in range(4)]
-    core_objs = [f"c{k}.o" for k in range(4)]
-    app_objs = [f"a{i}.o" for i in range(len(app_srcs))]
+    obj_ext = "obj" if compiler == "msvc" else "o"
+    math_objs = [f"m{k}.{obj_ext}" for k in range(4)]
+    core_objs = [f"c{k}.{obj_ext}" for k in range(4)]
+    app_objs = [f"a{i}.{obj_ext}" for i in range(len(app_srcs))]
 
     mk = [
         f"{exe}: {' '.join(app_objs)} libcore.a libmath.a",
@@ -458,25 +549,47 @@ def _materialize_workspace(p, cc):
     mk.append("-include $(wildcard *.d)\n")
     (p / "Makefile").write_text("\n".join(mk))
 
-    nj = [
-        "rule cc",
-        f"  command = {cc} {FLAGS} $inc -MMD -MF $out.d -c $in -o $out",
-        "  depfile = $out.d",
-        "  deps = gcc",
-        "rule ar",
-        f"  command = {ar_tool} rcs $out $in",
-        "rule link",
-        f"  command = {cc} $in -o $out",
-        f"build libmath.a: ar {' '.join(math_objs)}",
-        f"build libcore.a: ar {' '.join(core_objs)}",
-        f"build {exe}: link {' '.join(app_objs)} libcore.a libmath.a",
-    ]
-    for obj, s in zip(math_objs, math_srcs):
-        nj.append(f"build {obj}: cc {s}\n  inc =")
-    for obj, s in zip(core_objs, core_srcs):
-        nj.append(f"build {obj}: cc {s}\n  inc = -Imath/src")
-    for obj, s in zip(app_objs, app_srcs):
-        nj.append(f"build {obj}: cc {s}\n  inc = -Imath/src -Icore/src")
+    if compiler == "msvc":
+        math_lib, core_lib = "math.lib", "core.lib"
+        nj = [
+            "msvc_deps_prefix = Note: including file:",
+            "rule cc",
+            f"  command = cl /nologo /TC {MSVC_C_FLAGS} $inc /showIncludes /c $in /Fo$out",
+            "  deps = msvc",
+            "rule ar",
+            "  command = lib /nologo /OUT:$out $in",
+            "rule link",
+            "  command = cl /nologo $in /Fe$out",
+            f"build {math_lib}: ar {' '.join(math_objs)}",
+            f"build {core_lib}: ar {' '.join(core_objs)}",
+            f"build {exe}: link {' '.join(app_objs)} {core_lib} {math_lib}",
+        ]
+        for obj, s in zip(math_objs, math_srcs):
+            nj.append(f"build {obj}: cc {s}\n  inc =")
+        for obj, s in zip(core_objs, core_srcs):
+            nj.append(f"build {obj}: cc {s}\n  inc = /Imath/src")
+        for obj, s in zip(app_objs, app_srcs):
+            nj.append(f"build {obj}: cc {s}\n  inc = /Imath/src /Icore/src")
+    else:
+        nj = [
+            "rule cc",
+            f"  command = {cc} {FLAGS} $inc -MMD -MF $out.d -c $in -o $out",
+            "  depfile = $out.d",
+            "  deps = gcc",
+            "rule ar",
+            f"  command = {ar_tool} rcs $out $in",
+            "rule link",
+            f"  command = {cc} $in -o $out",
+            f"build libmath.a: ar {' '.join(math_objs)}",
+            f"build libcore.a: ar {' '.join(core_objs)}",
+            f"build {exe}: link {' '.join(app_objs)} libcore.a libmath.a",
+        ]
+        for obj, s in zip(math_objs, math_srcs):
+            nj.append(f"build {obj}: cc {s}\n  inc =")
+        for obj, s in zip(core_objs, core_srcs):
+            nj.append(f"build {obj}: cc {s}\n  inc = -Imath/src")
+        for obj, s in zip(app_objs, app_srcs):
+            nj.append(f"build {obj}: cc {s}\n  inc = -Imath/src -Icore/src")
     nj.append(f"default {exe}\n")
     (p / "build.ninja").write_text("\n".join(nj))
 
@@ -503,7 +616,7 @@ def _materialize_workspace(p, cc):
     )
 
 
-def _materialize_real_c(p, case, cc, cached_upstream):
+def _materialize_real_c(p, case, cc, cached_upstream, compiler="clang"):
     """Materialize full upstream C CLI projects (Lua, SQLite, zstd) with zero custom wrappers."""
     shutil.copytree(cached_upstream, p / "upstream")
     exe = f"bench{EXE_SUFFIX}"
@@ -518,7 +631,7 @@ def _materialize_real_c(p, case, cc, cached_upstream):
         inc_dirs = ["upstream/src"]
         roots = ["upstream/src"]
         excludes = ["upstream/src/luac.c", "upstream/src/onelua.c"]
-        std = "c99"
+        std = "c11" if compiler == "msvc" else "c99"
         extra_cflags = (
             ["-DLUA_USE_LINUX"]
             if IS_LINUX
@@ -557,7 +670,7 @@ def _materialize_real_c(p, case, cc, cached_upstream):
                 all_srcs.append(f"{r}/{f.name}")
         inc_dirs = ["upstream/lib", *roots]
         excludes = []
-        std = "c99"
+        std = "c11" if compiler == "msvc" else "c99"
         extra_cflags = [
             "-DZSTD_DISABLE_ASM=1",
             "-DXXH_NAMESPACE=ZSTD_",
@@ -565,10 +678,16 @@ def _materialize_real_c(p, case, cc, cached_upstream):
         ]
         ldflags = ["-pthread", "-lm"] if (IS_LINUX or IS_MACOS) else []
 
-    objs = [f"o{i}.o" for i in range(len(all_srcs))]
-    cflags_list = ["-O2", "-DNDEBUG", *extra_cflags]
+    obj_ext = "obj" if compiler == "msvc" else "o"
+    objs = [f"o{i}.{obj_ext}" for i in range(len(all_srcs))]
+    if compiler == "msvc":
+        msvc_defs = [f"/D{d[2:]}" for d in extra_cflags]
+        cflags_list = ["/O2", "/DNDEBUG", "/MT", *msvc_defs]
+        inc_flags = " ".join(f"/I{d}" for d in inc_dirs)
+    else:
+        cflags_list = ["-O2", "-DNDEBUG", *extra_cflags]
+        inc_flags = " ".join(f"-I{d}" for d in inc_dirs)
     cflags_str = " ".join(cflags_list)
-    inc_flags = " ".join(f"-I{d}" for d in inc_dirs)
     ldflags_str = " ".join(ldflags)
 
     roots_toml = ", ".join(f'"{r}"' for r in roots)
@@ -591,15 +710,26 @@ def _materialize_real_c(p, case, cc, cached_upstream):
     mk.append("-include $(wildcard *.d)\n")
     (p / "Makefile").write_text("\n".join(mk))
 
-    nj = [
-        "rule cc",
-        f"  command = {cc} -std={std} {cflags_str} {inc_flags} -MMD -MF $out.d -c $in -o $out",
-        "  depfile = $out.d",
-        "  deps = gcc",
-        "rule link",
-        f"  command = {cc} $in {ldflags_str} -o $out",
-        f"build {exe}: link {' '.join(objs)}",
-    ]
+    if compiler == "msvc":
+        nj = [
+            "msvc_deps_prefix = Note: including file:",
+            "rule cc",
+            f"  command = cl /nologo /TC /std:{std} {cflags_str} {inc_flags} /showIncludes /c $in /Fo$out",
+            "  deps = msvc",
+            "rule link",
+            "  command = cl /nologo $in /Fe$out",
+            f"build {exe}: link {' '.join(objs)}",
+        ]
+    else:
+        nj = [
+            "rule cc",
+            f"  command = {cc} -std={std} {cflags_str} {inc_flags} -MMD -MF $out.d -c $in -o $out",
+            "  depfile = $out.d",
+            "  deps = gcc",
+            "rule link",
+            f"  command = {cc} $in {ldflags_str} -o $out",
+            f"build {exe}: link {' '.join(objs)}",
+        ]
     for obj, s in zip(objs, all_srcs):
         nj.append(f"build {obj}: cc {s}")
     nj.append(f"default {exe}\n")
@@ -639,14 +769,25 @@ def _materialize_real_c(p, case, cc, cached_upstream):
     )
 
 
-def _materialize_fmt(p, cxx, cached_upstream):
+def _materialize_fmt(p, cxx, cached_upstream, compiler="clang"):
     """Materialize examples/fmt with local cached fmt upstream (no network inside timer)."""
     shutil.copytree(EXAMPLES / "fmt/src", p / "src")
     shutil.copytree(cached_upstream, p / "lib")
     exe = f"bench{EXE_SUFFIX}"
 
-    win_crt_opt = ', CMAKE_MSVC_RUNTIME_LIBRARY = "MultiThreaded"' if IS_WINDOWS else ""
-    cxx_cflags = ["-O2", "-DNDEBUG", *([WIN_CXX_EXTRA] if WIN_CXX_EXTRA else [])]
+    win_crt_opt = (
+        ', CMAKE_MSVC_RUNTIME_LIBRARY = "MultiThreaded"'
+        if (IS_WINDOWS or compiler == "msvc")
+        else ""
+    )
+    if compiler == "msvc":
+        cxx_cflags = ["/O2", "/DNDEBUG", "/EHsc", "/MT", "/utf-8"]
+        cmake_cxx_flags = MSVC_CMAKE_CXX_FLAGS
+        fmt_lib = "dep/fmt.lib"
+    else:
+        cxx_cflags = ["-O2", "-DNDEBUG", *([WIN_CXX_EXTRA] if WIN_CXX_EXTRA else [])]
+        cmake_cxx_flags = CXX_FLAGS
+        fmt_lib = "dep/fmt.lib" if IS_WINDOWS else "dep/libfmt.a"
     cxx_cflags_toml = ", ".join(f'"{f}"' for f in cxx_cflags)
     cxx_cflags_meson = ", ".join(f"'{f}'" for f in cxx_cflags)
     (p / "dcr.toml").write_text(
@@ -655,10 +796,9 @@ def _materialize_fmt(p, cxx, cached_upstream):
         f"cflags = [{cxx_cflags_toml}]\n"
         '[dependencies.fmt]\npath = "lib"\nprovider = "cmake"\ntarget = "fmt::fmt"\n'
         '[dependencies.fmt.cmake]\ngenerator = "Ninja"\n'
-        f'options = {{ FMT_TEST = false, FMT_DOC = false, CMAKE_CXX_FLAGS_RELEASE = "{CXX_FLAGS}"{win_crt_opt} }}\n'
+        f'options = {{ FMT_TEST = false, FMT_DOC = false, CMAKE_CXX_FLAGS_RELEASE = "{cmake_cxx_flags}"{win_crt_opt} }}\n'
     )
 
-    fmt_lib = "dep/fmt.lib" if IS_WINDOWS else "dep/libfmt.a"
     (p / "Makefile").write_text(
         f"{exe}: a0.o {fmt_lib}\n"
         f"\t{cxx} $^ -o $@\n"
@@ -666,17 +806,30 @@ def _materialize_fmt(p, cxx, cached_upstream):
         f"\t{cxx} -std=c++17 {CXX_FLAGS} -Ilib/include -MMD -MF $@.d -c $< -o $@\n"
         "-include $(wildcard *.d)\n"
     )
-    (p / "build.ninja").write_text(
-        "rule cc\n"
-        f"  command = {cxx} -std=c++17 {CXX_FLAGS} -Ilib/include -MMD -MF $out.d -c $in -o $out\n"
-        "  depfile = $out.d\n"
-        "  deps = gcc\n"
-        "rule link\n"
-        f"  command = {cxx} $in -o $out\n"
-        f"build {exe}: link a0.o {fmt_lib}\n"
-        "build a0.o: cc src/main.cpp\n"
-        f"default {exe}\n"
-    )
+    if compiler == "msvc":
+        (p / "build.ninja").write_text(
+            "msvc_deps_prefix = Note: including file:\n"
+            "rule cc\n"
+            f"  command = cl /nologo /TP /std:c++17 {MSVC_CXX_FLAGS} /Ilib/include /showIncludes /c $in /Fo$out\n"
+            "  deps = msvc\n"
+            "rule link\n"
+            "  command = cl /nologo $in /Fe$out\n"
+            f"build {exe}: link a0.obj {fmt_lib}\n"
+            "build a0.obj: cc src/main.cpp\n"
+            f"default {exe}\n"
+        )
+    else:
+        (p / "build.ninja").write_text(
+            "rule cc\n"
+            f"  command = {cxx} -std=c++17 {CXX_FLAGS} -Ilib/include -MMD -MF $out.d -c $in -o $out\n"
+            "  depfile = $out.d\n"
+            "  deps = gcc\n"
+            "rule link\n"
+            f"  command = {cxx} $in -o $out\n"
+            f"build {exe}: link a0.o {fmt_lib}\n"
+            "build a0.o: cc src/main.cpp\n"
+            f"default {exe}\n"
+        )
     (p / "CMakeLists.txt").write_text(
         "cmake_minimum_required(VERSION 3.15)\n"
         "project(bench LANGUAGES CXX)\n"
@@ -700,10 +853,10 @@ def materialize(p, case, env, compiler="clang", real_sources=None):
     if any(p.iterdir()):
         raise ValueError(f"Destination is not empty: {p}")
     if case == "scale":
-        _materialize_scale(p, cc)
+        _materialize_scale(p, cc, compiler=compiler)
         return
     if case == "workspace":
-        _materialize_workspace(p, cc)
+        _materialize_workspace(p, cc, compiler=compiler)
         return
     if case in REAL_CASES:
         cached = (real_sources or {}).get(case)
@@ -712,9 +865,9 @@ def materialize(p, case, env, compiler="clang", real_sources=None):
 
             cached = ensure_source(case)
         if case == "fmt":
-            _materialize_fmt(p, cxx, cached)
+            _materialize_fmt(p, cxx, cached, compiler=compiler)
         else:
-            _materialize_real_c(p, case, cc, cached)
+            _materialize_real_c(p, case, cc, cached, compiler=compiler)
         return
 
     shutil.copytree(PROJECTS / case, p, dirs_exist_ok=True)
@@ -726,10 +879,10 @@ def materialize(p, case, env, compiler="clang", real_sources=None):
         )
     if case in LIBRARIES:
         shutil.copytree(PROJECTS / "common/lib", p / "lib/src")
-    _rewrite_compilers(p, cc, cxx)
+    _rewrite_compilers(p, cc, cxx, compiler=compiler)
     if case in ("static", "shared"):
         objects = []
-        ar_tool = find_archiver()
+        ar_tool = find_archiver(compiler)
         for f in sorted((p / "lib/src").glob("*.c")):
             obj = f"lib/{f.stem}.o"
             cmd = [cc, *FLAGS.split()]
@@ -751,7 +904,13 @@ def commands(case, tool, binary, jobs, compiler="clang"):
     cc, cxx = COMPILERS[compiler]
     j = f"-j{jobs}"
     setup, pre = [], []
-    win_crt = ["-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"] if IS_WINDOWS else []
+    win_crt = (
+        ["-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"]
+        if (IS_WINDOWS or compiler == "msvc")
+        else []
+    )
+    cmake_c_flags = MSVC_CMAKE_C_FLAGS if compiler == "msvc" else FLAGS
+    cmake_cxx_flags = MSVC_CMAKE_CXX_FLAGS if compiler == "msvc" else CXX_FLAGS
     if case in CMAKE_PROVIDER_CASES and tool not in ("dcr", "cmake"):
         if case == "fmt":
             setup.append(
@@ -765,7 +924,7 @@ def commands(case, tool, binary, jobs, compiler="clang"):
                     "Ninja",
                     "-DCMAKE_BUILD_TYPE=Release",
                     f"-DCMAKE_CXX_COMPILER={cxx}",
-                    "-DCMAKE_CXX_FLAGS_RELEASE=" + CXX_FLAGS,
+                    "-DCMAKE_CXX_FLAGS_RELEASE=" + cmake_cxx_flags,
                     "-DFMT_TEST=OFF",
                     "-DFMT_DOC=OFF",
                     *win_crt,
@@ -783,7 +942,7 @@ def commands(case, tool, binary, jobs, compiler="clang"):
                     "Ninja",
                     "-DCMAKE_BUILD_TYPE=Release",
                     f"-DCMAKE_C_COMPILER={cc}",
-                    "-DCMAKE_C_FLAGS_RELEASE=" + FLAGS,
+                    "-DCMAKE_C_FLAGS_RELEASE=" + cmake_c_flags,
                     *win_crt,
                 ]
             )
@@ -791,7 +950,7 @@ def commands(case, tool, binary, jobs, compiler="clang"):
     if tool == "cmake":
         lang = "CXX" if case in ("cpp", "fmt") else "C"
         comp = cxx if lang == "CXX" else cc
-        lang_flags = CXX_FLAGS if lang == "CXX" else FLAGS
+        lang_flags = cmake_cxx_flags if lang == "CXX" else cmake_c_flags
         setup.append(
             [
                 "cmake",
@@ -1170,7 +1329,7 @@ def execute(args, out):
     if "pkg" in cases:
         needs.add("pkg-config")
     if {"static", "native", "cmake", "workspace"}.intersection(cases):
-        needs.add(find_archiver())
+        needs.add(find_archiver(args.compiler))
     needs.update(set(systems) - {"dcr"})
     if CMAKE_PROVIDER_CASES.intersection(cases):
         needs.add("cmake")
@@ -1201,7 +1360,7 @@ def execute(args, out):
         "platform": platform.system() + " " + platform.machine(),
         "cpu": detect_cpu_name(),
         "cpus": available[: args.jobs],
-        "flags": FLAGS,
+        "flags": MSVC_C_FLAGS if args.compiler == "msvc" else FLAGS,
         "tools": tools,
         "versions": versions,
         "builds": binaries,
