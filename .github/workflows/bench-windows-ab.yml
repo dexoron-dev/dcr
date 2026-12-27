@@ -47,8 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [new-ci, old-ci]
-    if: ${{ inputs.ci_mode == 'both' || inputs.ci_mode == matrix.mode }}
+        mode: ${{ fromJSON(inputs.ci_mode == 'both' && '["new-ci", "old-ci"]' || format('["{0}"]', inputs.ci_mode)) }}
     steps:
       - name: Checkout repository (full history, no cache)
         uses: actions/checkout@v4
