@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "label": "benchmarks",
-  "message": "DCR 1.062x vs Ninja 1.067x (30/76 wins \u00b7 clang)",
+  "message": "DCR 1.010x vs Ninja 1.148x (46/76 wins \u00b7 clang)",
   "color": "22c55e"
 }

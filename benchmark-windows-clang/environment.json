@@ -1,0 +1,288 @@
+{
+  "mode": "systems",
+  "suite": "synthetic",
+  "compiler": "clang",
+  "cc": "clang",
+  "cxx": "clang++",
+  "date": "2026-12-27T15:39:09.727166+00:00",
+  "platform": "Windows AMD64",
+  "cpu": "AMD64 Family 25 Model 1 Stepping 1, AuthenticAMD",
+  "cpus": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "flags": "-O2 -DNDEBUG",
+  "tools": [
+    "release",
+    "ninja",
+    "cmake"
+  ],
+  "versions": {
+    "clang": "clang version 22.1.3 (https://github.com/llvm/llvm-project e9846648fd6183ee6d8cbdb4502213fcf902a211)",
+    "clang++": "clang version 22.1.3 (https://github.com/llvm/llvm-project e9846648fd6183ee6d8cbdb4502213fcf902a211)",
+    "cmake": "cmake version 4.5.0",
+    "llvm-ar": "LLVM (http://llvm.org/):",
+    "ninja": "1.13.2"
+  },
+  "builds": {
+    "release": {
+      "path": "target\\release\\dcr.exe",
+      "version": "dcr 0.10.2 (git f17db64) (x86_64-pc-windows-msvc)",
+      "sha256": "dc219eb4183fb201bef3de64314d7bddf5653cb08f7d8cdde599857737f604b9",
+      "bytes": 2880000
+    }
+  },
+  "tests": [
+    [
+      "tiny",
+      "clean"
+    ],
+    [
+      "tiny",
+      "noop"
+    ],
+    [
+      "tiny",
+      "source"
+    ],
+    [
+      "tiny",
+      "header"
+    ],
+    [
+      "tiny",
+      "rebuild"
+    ],
+    [
+      "c",
+      "clean"
+    ],
+    [
+      "c",
+      "noop"
+    ],
+    [
+      "c",
+      "source"
+    ],
+    [
+      "c",
+      "header"
+    ],
+    [
+      "c",
+      "rebuild"
+    ],
+    [
+      "cpp",
+      "clean"
+    ],
+    [
+      "cpp",
+      "noop"
+    ],
+    [
+      "cpp",
+      "source"
+    ],
+    [
+      "cpp",
+      "header"
+    ],
+    [
+      "cpp",
+      "rebuild"
+    ],
+    [
+      "scale",
+      "clean"
+    ],
+    [
+      "scale",
+      "noop"
+    ],
+    [
+      "scale",
+      "source"
+    ],
+    [
+      "scale",
+      "header"
+    ],
+    [
+      "scale",
+      "rebuild"
+    ],
+    [
+      "native",
+      "clean"
+    ],
+    [
+      "native",
+      "noop"
+    ],
+    [
+      "native",
+      "source"
+    ],
+    [
+      "native",
+      "header"
+    ],
+    [
+      "native",
+      "library"
+    ],
+    [
+      "native",
+      "dep_header"
+    ],
+    [
+      "native",
+      "rebuild"
+    ],
+    [
+      "workspace",
+      "clean"
+    ],
+    [
+      "workspace",
+      "noop"
+    ],
+    [
+      "workspace",
+      "source"
+    ],
+    [
+      "workspace",
+      "header"
+    ],
+    [
+      "workspace",
+      "library"
+    ],
+    [
+      "workspace",
+      "dep_header"
+    ],
+    [
+      "workspace",
+      "rebuild"
+    ],
+    [
+      "cmake",
+      "clean"
+    ],
+    [
+      "cmake",
+      "noop"
+    ],
+    [
+      "cmake",
+      "source"
+    ],
+    [
+      "cmake",
+      "header"
+    ],
+    [
+      "cmake",
+      "library"
+    ],
+    [
+      "cmake",
+      "dep_header"
+    ],
+    [
+      "cmake",
+      "rebuild"
+    ],
+    [
+      "lua",
+      "clean"
+    ],
+    [
+      "lua",
+      "noop"
+    ],
+    [
+      "lua",
+      "source"
+    ],
+    [
+      "lua",
+      "header"
+    ],
+    [
+      "lua",
+      "rebuild"
+    ],
+    [
+      "sqlite",
+      "clean"
+    ],
+    [
+      "sqlite",
+      "noop"
+    ],
+    [
+      "sqlite",
+      "source"
+    ],
+    [
+      "sqlite",
+      "header"
+    ],
+    [
+      "sqlite",
+      "rebuild"
+    ],
+    [
+      "zstd",
+      "clean"
+    ],
+    [
+      "zstd",
+      "noop"
+    ],
+    [
+      "zstd",
+      "source"
+    ],
+    [
+      "zstd",
+      "header"
+    ],
+    [
+      "zstd",
+      "rebuild"
+    ],
+    [
+      "fmt",
+      "clean"
+    ],
+    [
+      "fmt",
+      "noop"
+    ],
+    [
+      "fmt",
+      "source"
+    ],
+    [
+      "fmt",
+      "header"
+    ],
+    [
+      "fmt",
+      "rebuild"
+    ]
+  ],
+  "cargo_overrides": {},
+  "rounds": 5,
+  "seed": 12345,
+  "steady": true,
+  "complete": true
+}

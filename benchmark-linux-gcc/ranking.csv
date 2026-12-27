@@ -1,6 +1,6 @@
 tool,geomean_relative_time,wins,over_20_percent
-release,1.09295,21,8
-ninja,1.097397,10,8
-make,1.151248,26,16
-cmake,1.307205,10,26
-meson,1.30954,9,22
+release,1.011718,50,0
+ninja,1.131643,9,18
+make,1.211473,11,19
+cmake,1.34735,6,28
+meson,1.363482,0,27

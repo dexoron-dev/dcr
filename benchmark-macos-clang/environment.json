@@ -1,0 +1,330 @@
+{
+  "mode": "systems",
+  "suite": "synthetic",
+  "compiler": "clang",
+  "cc": "clang",
+  "cxx": "clang++",
+  "date": "2026-12-27T15:39:58.924546+00:00",
+  "platform": "Darwin x86_64",
+  "cpu": "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz",
+  "cpus": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "flags": "-O2 -DNDEBUG",
+  "tools": [
+    "release",
+    "make",
+    "ninja",
+    "cmake"
+  ],
+  "versions": {
+    "ar": "BSD ar",
+    "clang": "Apple clang version 17.0.0 (clang-1700.0.13.5)",
+    "clang++": "Apple clang version 17.0.0 (clang-1700.0.13.5)",
+    "cmake": "cmake version 4.4.3",
+    "make": "GNU Make 4.4.1",
+    "ninja": "1.13.2"
+  },
+  "builds": {
+    "release": {
+      "path": "target/release/dcr",
+      "version": "dcr 0.10.2 (git f17db64) (x86_64-apple-darwin)",
+      "sha256": "d5cc615a7247765ee05e5d0a42a42947d2a6252266aa9cd92831f2607ed15c76",
+      "bytes": 2864792
+    }
+  },
+  "tests": [
+    [
+      "tiny",
+      "clean"
+    ],
+    [
+      "tiny",
+      "noop"
+    ],
+    [
+      "tiny",
+      "source"
+    ],
+    [
+      "tiny",
+      "header"
+    ],
+    [
+      "tiny",
+      "rebuild"
+    ],
+    [
+      "c",
+      "clean"
+    ],
+    [
+      "c",
+      "noop"
+    ],
+    [
+      "c",
+      "source"
+    ],
+    [
+      "c",
+      "header"
+    ],
+    [
+      "c",
+      "rebuild"
+    ],
+    [
+      "cpp",
+      "clean"
+    ],
+    [
+      "cpp",
+      "noop"
+    ],
+    [
+      "cpp",
+      "source"
+    ],
+    [
+      "cpp",
+      "header"
+    ],
+    [
+      "cpp",
+      "rebuild"
+    ],
+    [
+      "scale",
+      "clean"
+    ],
+    [
+      "scale",
+      "noop"
+    ],
+    [
+      "scale",
+      "source"
+    ],
+    [
+      "scale",
+      "header"
+    ],
+    [
+      "scale",
+      "rebuild"
+    ],
+    [
+      "native",
+      "clean"
+    ],
+    [
+      "native",
+      "noop"
+    ],
+    [
+      "native",
+      "source"
+    ],
+    [
+      "native",
+      "header"
+    ],
+    [
+      "native",
+      "library"
+    ],
+    [
+      "native",
+      "dep_header"
+    ],
+    [
+      "native",
+      "rebuild"
+    ],
+    [
+      "workspace",
+      "clean"
+    ],
+    [
+      "workspace",
+      "noop"
+    ],
+    [
+      "workspace",
+      "source"
+    ],
+    [
+      "workspace",
+      "header"
+    ],
+    [
+      "workspace",
+      "library"
+    ],
+    [
+      "workspace",
+      "dep_header"
+    ],
+    [
+      "workspace",
+      "rebuild"
+    ],
+    [
+      "cmake",
+      "clean"
+    ],
+    [
+      "cmake",
+      "noop"
+    ],
+    [
+      "cmake",
+      "source"
+    ],
+    [
+      "cmake",
+      "header"
+    ],
+    [
+      "cmake",
+      "library"
+    ],
+    [
+      "cmake",
+      "dep_header"
+    ],
+    [
+      "cmake",
+      "rebuild"
+    ],
+    [
+      "static",
+      "clean"
+    ],
+    [
+      "static",
+      "noop"
+    ],
+    [
+      "static",
+      "source"
+    ],
+    [
+      "static",
+      "header"
+    ],
+    [
+      "static",
+      "rebuild"
+    ],
+    [
+      "shared",
+      "clean"
+    ],
+    [
+      "shared",
+      "noop"
+    ],
+    [
+      "shared",
+      "source"
+    ],
+    [
+      "shared",
+      "header"
+    ],
+    [
+      "shared",
+      "rebuild"
+    ],
+    [
+      "lua",
+      "clean"
+    ],
+    [
+      "lua",
+      "noop"
+    ],
+    [
+      "lua",
+      "source"
+    ],
+    [
+      "lua",
+      "header"
+    ],
+    [
+      "lua",
+      "rebuild"
+    ],
+    [
+      "sqlite",
+      "clean"
+    ],
+    [
+      "sqlite",
+      "noop"
+    ],
+    [
+      "sqlite",
+      "source"
+    ],
+    [
+      "sqlite",
+      "header"
+    ],
+    [
+      "sqlite",
+      "rebuild"
+    ],
+    [
+      "zstd",
+      "clean"
+    ],
+    [
+      "zstd",
+      "noop"
+    ],
+    [
+      "zstd",
+      "source"
+    ],
+    [
+      "zstd",
+      "header"
+    ],
+    [
+      "zstd",
+      "rebuild"
+    ],
+    [
+      "fmt",
+      "clean"
+    ],
+    [
+      "fmt",
+      "noop"
+    ],
+    [
+      "fmt",
+      "source"
+    ],
+    [
+      "fmt",
+      "header"
+    ],
+    [
+      "fmt",
+      "rebuild"
+    ]
+  ],
+  "cargo_overrides": {},
+  "rounds": 5,
+  "seed": 12345,
+  "steady": true,
+  "complete": true
+}

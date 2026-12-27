@@ -1,31 +1,21 @@
-<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Сколько времени занимает сборка · DCR 0.10.1  /  CLANG  /  Windows AMD64  /  2026-12-25</title><style>/* DCR Benchmarks — aligned with the DCR website design system (../Site) */
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Бенчмарки DCR · DCR 0.10.2  /  CLANG  /  Windows AMD64  /  2026-12-27</title><style>/* DCR Benchmarks — aligned with the dcr-tool.ru Benchmarks design system */
 :root {
   --bg: #1a1a1f;
-  --bg-deep: #121217;
-  --surface: #212126;
+  --surface: rgba(33, 33, 38, 0.78);
+  --surface-solid: #212126;
   --surface-elevated: #27272e;
-  --surface-head: #1c1d24;
-  --border: #2e2e37;
-  --hairline: rgba(255, 255, 255, 0.08);
+  --surface-head: rgba(28, 29, 36, 0.94);
+  --border: rgba(63, 63, 75, 0.72);
+  --hairline: rgba(255, 255, 255, 0.09);
   --grid-line: rgba(255, 255, 255, 0.045);
   --text: #e4e4e7;
   --muted: #93939d;
   --amber: #eab308;
   --blue: #4a5fd9;
-  --blue-soft: rgba(74, 95, 217, 0.16);
-  --blue-text: #9db0ff;
   --cyan: #22d3ee;
   --green: #22c55e;
-  --green-soft: rgba(34, 197, 94, 0.14);
-  --green-text: #4ade80;
-  --red: #ef4444;
-  --red-soft: rgba(239, 68, 68, 0.14);
-  --red-text: #f87171;
   --yellow: #facc15;
-  --bar-bg: rgba(148, 163, 184, 0.35);
-  --bar-focus: rgba(74, 95, 217, 0.85);
-  --bar-best: #22c55e;
-  --bar-worse: #ef4444;
+  --red: #ef4444;
   --radius-sm: 6px;
   --radius-md: 12px;
   --font-sans: "Onest", "DejaVu Sans", "Liberation Sans", system-ui, -apple-system, sans-serif;
@@ -35,51 +25,45 @@
 
 body.light {
   --bg: #f3f5fa;
-  --bg-deep: #e8edf6;
-  --surface: #ffffff;
+  --surface: rgba(255, 255, 255, 0.96);
+  --surface-solid: #ffffff;
   --surface-elevated: #f6f8fc;
   --surface-head: #eef2fa;
   --border: #d8e0ee;
-  --hairline: rgba(15, 23, 42, 0.08);
+  --hairline: rgba(15, 23, 42, 0.09);
   --grid-line: rgba(15, 23, 42, 0.045);
   --text: #182235;
   --muted: #56657c;
   --amber: #b45309;
   --blue: #3b4ec7;
-  --blue-soft: #edf2ff;
-  --blue-text: #2741b2;
   --cyan: #0891b2;
   --green: #16a34a;
-  --green-soft: #dcfce7;
-  --green-text: #15803d;
   --red: #dc2626;
-  --red-soft: #fee2e2;
-  --red-text: #b91c1c;
-  --bar-bg: #cbd5e1;
-  --bar-focus: #4a5fd9;
-  --bar-best: #16a34a;
-  --bar-worse: #dc2626;
 }
 
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
 html {
+  scroll-behavior: smooth;
   background: var(--bg);
   color: var(--text);
-  font: 16px/1.45 var(--font-sans);
+  font: 15px/1.45 var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
 
 body {
   margin: 0 auto;
-  max-width: 1400px;
-  padding: 28px 28px 40px;
+  max-width: 1360px;
+  padding: 28px 24px 56px;
   background-color: var(--bg);
   background-image:
-    linear-gradient(128deg, rgba(30, 58, 138, 0.24) 0%, rgba(15, 23, 42, 0.12) 48%, transparent 80%),
-    linear-gradient(235deg, rgba(30, 58, 138, 0.18) 0%, transparent 55%);
+    linear-gradient(127deg, rgba(30, 58, 138, 0.34) 0%, rgba(15, 23, 42, 0.24) 48%, transparent 82%),
+    linear-gradient(222deg, rgba(30, 58, 138, 0.24) 0%, rgba(15, 23, 42, 0.14) 50%, transparent 78%),
+    linear-gradient(41deg, rgba(30, 58, 138, 0.16) 0%, transparent 55%);
   background-attachment: fixed;
 }
 
@@ -87,341 +71,1036 @@ body.light {
   background-image: none;
 }
 
-/* Hero header styled after DCR site landing */
-header.hero {
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* ── Hero ─────────────────────────────────────────────────────────────────── */
+.bench-hero {
   position: relative;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 26px 28px 24px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background-color: var(--surface);
+  background-color: var(--surface-solid);
   background-image:
     repeating-linear-gradient(to right, var(--grid-line) 0 1px, transparent 1px 65px),
     repeating-linear-gradient(to bottom, var(--grid-line) 0 1px, transparent 1px 65px),
-    linear-gradient(132deg, rgba(30, 58, 138, 0.42) 0%, rgba(15, 23, 42, 0.55) 60%, rgba(2, 6, 23, 0.65) 100%);
-  padding: 28px 32px 26px;
+    linear-gradient(132deg, rgba(30, 58, 138, 0.42) 0%, rgba(15, 23, 42, 0.56) 58%, rgba(2, 6, 23, 0.65) 100%);
 }
 
-body.light header.hero {
+body.light .bench-hero {
   background-image:
     repeating-linear-gradient(to right, var(--grid-line) 0 1px, transparent 1px 65px),
     repeating-linear-gradient(to bottom, var(--grid-line) 0 1px, transparent 1px 65px),
     linear-gradient(132deg, rgba(74, 95, 217, 0.1) 0%, rgba(234, 179, 8, 0.06) 100%);
 }
 
-.hero-top {
+.bench-hero__meta {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
   flex-wrap: wrap;
-}
-
-.hero-badge {
-  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 5px 12px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: rgba(26, 26, 31, 0.72);
-  color: var(--cyan);
-  font-family: var(--font-mono);
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.4px;
-}
-
-body.light .hero-badge {
-  background: rgba(255, 255, 255, 0.85);
-}
-
-.dots {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  display: inline-block;
-}
-
-.dot.red { background: var(--red); }
-.dot.yellow { background: var(--yellow); }
-.dot.green { background: var(--green); }
-
-h1 {
-  margin: 14px 0 10px;
-  color: var(--amber);
-  font-family: var(--font-display);
-  font-size: 36px;
-  font-weight: 700;
-  line-height: 1.18;
-  letter-spacing: -0.6px;
-}
-
-.hero-sub {
-  margin: 0;
-  color: var(--text);
-  font-size: 16px;
-}
-
-.hero-env {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 13.5px;
-}
-
-/* KPI summary strip */
-.kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
-  margin-top: 18px;
-}
-
-.kpi {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  padding: 16px 18px;
-}
-
-.kpi-label {
-  color: var(--muted);
-  font-size: 12.5px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.6px;
-}
-
-.kpi-value {
-  margin-top: 6px;
-  font-family: var(--font-mono);
-  font-size: 24px;
-  font-weight: 700;
-  color: var(--text);
-}
-
-.kpi-value.accent { color: var(--amber); }
-.kpi-value.good { color: var(--green-text); }
-.kpi-value.bad { color: var(--red-text); }
-.kpi-value.brand { color: var(--blue-text); }
-
-.kpi-sub {
-  margin-top: 4px;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-/* Terminal-framed sections */
-section {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  margin-top: 18px;
-  overflow: hidden;
-}
-
-.sec-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 18px;
-  background: var(--surface-head);
-  border-bottom: 1px solid var(--border);
-}
-
-.sec-title-wrap {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-h2 {
-  margin: 0;
-  font-family: var(--font-sans);
-  font-size: 19px;
-  font-weight: 700;
-  color: var(--text);
-}
-
-.sec-note {
-  margin: 0;
-  padding: 12px 18px 4px;
-  color: var(--muted);
-  font-size: 14.5px;
-}
-
-.sec-body {
-  padding: 8px 18px 18px;
-}
-
-/* Legend toolbar */
-.legend {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin: 18px 2px 0;
-  color: var(--muted);
-  font-size: 14.5px;
-}
-
-.legend-actions {
-  display: flex;
   gap: 8px;
 }
 
-button {
-  color: var(--text);
+.bench-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  padding: 3px 11px;
   border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgba(26, 26, 31, 0.72);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+body.light .bench-pill {
+  background: rgba(255, 255, 255, 0.88);
+}
+
+.bench-pill--live {
+  border-color: rgba(34, 197, 94, 0.42);
+  background: rgba(34, 197, 94, 0.12);
+  color: #86efac;
+  font-weight: 600;
+}
+
+body.light .bench-pill--live {
+  color: #15803d;
+  background: #dcfce7;
+}
+
+.bench-pill__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.75);
+}
+
+.bench-hero__title {
+  margin: 0;
+  color: var(--amber);
+  font-family: var(--font-display);
+  font-size: clamp(26px, 3.2vw, 40px);
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -0.4px;
+}
+
+.bench-hero__lead {
+  margin: 0;
+  color: var(--text);
+  font-size: 15.5px;
+  line-height: 1.45;
+}
+
+.bench-hero__env {
+  margin: 0;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+/* ── Executive KPI strip ──────────────────────────────────────────────────── */
+.bench-overall__kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 20px;
+}
+
+.overall-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
   background: var(--surface);
-  padding: 6px 13px;
-  border-radius: var(--radius-sm);
+}
+
+.overall-kpi--dcr {
+  border-color: rgba(96, 165, 250, 0.48);
+  background: linear-gradient(135deg, rgba(74, 95, 217, 0.24) 0%, rgba(33, 33, 38, 0.76) 72%);
+}
+
+.overall-kpi--green {
+  border-color: rgba(34, 197, 94, 0.44);
+  background: linear-gradient(135deg, rgba(34, 197, 94, 0.16) 0%, rgba(33, 33, 38, 0.76) 72%);
+}
+
+.overall-kpi--amber {
+  border-color: rgba(234, 179, 8, 0.42);
+  background: linear-gradient(135deg, rgba(234, 179, 8, 0.14) 0%, rgba(33, 33, 38, 0.76) 72%);
+}
+
+.overall-kpi--bad {
+  border-color: rgba(239, 68, 68, 0.42);
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.15) 0%, rgba(33, 33, 38, 0.76) 72%);
+}
+
+body.light .overall-kpi--dcr { background: #edf2ff; border-color: #93c5fd; }
+body.light .overall-kpi--green { background: #ecfdf5; border-color: #86efac; }
+body.light .overall-kpi--amber { background: #fffbeb; border-color: #fcd34d; }
+body.light .overall-kpi--bad { background: #fef2f2; border-color: #fca5a5; }
+
+.overall-kpi__label {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.overall-kpi__value {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: clamp(20px, 2vw, 26px);
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.overall-kpi--dcr .overall-kpi__value { color: #93c5fd; }
+.overall-kpi--green .overall-kpi__value { color: #4ade80; }
+.overall-kpi--amber .overall-kpi__value { color: var(--amber); }
+.overall-kpi--bad .overall-kpi__value { color: #f87171; }
+body.light .overall-kpi--dcr .overall-kpi__value { color: #1d4ed8; }
+body.light .overall-kpi--green .overall-kpi__value { color: #15803d; }
+body.light .overall-kpi--bad .overall-kpi__value { color: #b91c1c; }
+
+.overall-kpi__sub {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+/* ── Cards & Executive Grid ───────────────────────────────────────────────── */
+.bench-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  padding: 20px 22px;
+}
+
+.bench-card--cmake {
+  border-color: rgba(74, 95, 217, 0.42);
+  background: linear-gradient(135deg, rgba(74, 95, 217, 0.16) 0%, rgba(33, 33, 38, 0.78) 58%);
+}
+
+body.light .bench-card--cmake {
+  background: linear-gradient(135deg, #eef2ff 0%, #ffffff 65%);
+}
+
+.bench-card--best { border-color: rgba(34, 197, 94, 0.35); }
+.bench-card--worst { border-color: rgba(239, 68, 68, 0.32); }
+
+.bench-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 14px;
+  margin-bottom: 14px;
+}
+
+.bench-card__title {
+  margin: 0;
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.bench-card__title--amber { color: var(--amber); }
+
+.bench-card__subtitle {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.bench-exec-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  gap: 18px;
+  margin-top: 18px;
+}
+
+.bench-highlights-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  margin-top: 18px;
+}
+
+/* ── Ranking List ─────────────────────────────────────────────────────────── */
+.ranking-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.ranking-row {
+  display: grid;
+  grid-template-columns: 28px minmax(115px, 155px) minmax(70px, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: rgba(26, 26, 31, 0.56);
+}
+
+body.light .ranking-row { background: #f8fafc; }
+
+.ranking-row--dcr {
+  border-color: rgba(96, 165, 250, 0.45);
+  background: rgba(74, 95, 217, 0.18);
+}
+
+.ranking-row--top {
+  box-shadow: inset 3px 0 0 var(--green);
+}
+
+.ranking-row--dcr.ranking-row--top {
+  border-color: rgba(34, 197, 94, 0.52);
+  background: linear-gradient(90deg, rgba(34, 197, 94, 0.16) 0%, rgba(74, 95, 217, 0.2) 45%, rgba(74, 95, 217, 0.12) 100%);
+}
+
+.ranking-row--worst {
+  border-color: rgba(185, 28, 28, 0.5);
+  background: rgba(127, 29, 29, 0.22);
+  box-shadow: inset 3px 0 0 #b91c1c;
+}
+
+body.light .ranking-row--dcr { background: #eef2ff; }
+body.light .ranking-row--dcr.ranking-row--top { background: linear-gradient(90deg, #dcfce7 0%, #eef2ff 55%); }
+body.light .ranking-row--worst { background: #fef2f2; border-color: #fca5a5; }
+
+.ranking-row__pos {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+body.light .ranking-row__pos { background: rgba(15, 23, 42, 0.07); }
+.ranking-row--top .ranking-row__pos { background: rgba(34, 197, 94, 0.22); color: #4ade80; }
+.ranking-row--worst .ranking-row__pos { background: rgba(153, 27, 27, 0.65); color: #fecaca; }
+body.light .ranking-row--top .ranking-row__pos { color: #15803d; }
+
+.ranking-row__name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ranking-row--dcr .ranking-row__name { color: #bfdbfe; }
+body.light .ranking-row--dcr .ranking-row__name { color: #1e40af; }
+
+.ranking-bar-track {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+body.light .ranking-bar-track { background: rgba(15, 23, 42, 0.08); }
+
+.ranking-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.6);
+}
+
+.ranking-row--dcr .ranking-bar-fill { background: linear-gradient(90deg, #4a5fd9, #60a5fa); }
+.ranking-row--top .ranking-bar-fill { background: linear-gradient(90deg, #16a34a, #4ade80); }
+.ranking-row--worst .ranking-bar-fill { background: linear-gradient(90deg, #991b1b, #dc2626); }
+
+.ranking-row__metrics {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.ranking-row__index { font-weight: 700; color: var(--text); }
+.ranking-row--top .ranking-row__index { color: #4ade80; }
+.ranking-row--worst .ranking-row__index { color: #fca5a5; }
+body.light .ranking-row--top .ranking-row__index { color: #15803d; }
+body.light .ranking-row--worst .ranking-row__index { color: #b91c1c; }
+.ranking-row__wins, .ranking-row__lag { color: var(--muted); font-size: 11.5px; }
+
+/* ── CMake Spotlight & Pairwise Bars ──────────────────────────────────────── */
+.cmake-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.cmake-kpi {
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: rgba(26, 26, 31, 0.58);
+}
+
+body.light .cmake-kpi { background: #f8fafc; }
+
+.cmake-kpi__value {
+  color: #4ade80;
+  font-family: var(--font-mono);
+  font-size: 19px;
+  font-weight: 700;
+}
+
+body.light .cmake-kpi__value { color: #15803d; }
+.cmake-kpi__value--neutral { color: #93c5fd; }
+body.light .cmake-kpi__value--neutral { color: #1d4ed8; }
+
+.cmake-kpi__label {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+
+.pairwise-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pairwise-block__title {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.pairwise-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pairwise-row__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.pairwise-row__name { color: var(--text); font-weight: 600; }
+.pairwise-row__counts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.count--faster { color: #4ade80; }
+.count--similar { color: var(--muted); }
+.count--slower { color: #f87171; }
+body.light .count--faster { color: #15803d; }
+body.light .count--slower { color: #b91c1c; }
+
+.pairwise-bar {
+  display: flex;
+  height: 7px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+body.light .pairwise-bar { background: rgba(15, 23, 42, 0.08); }
+.pairwise-bar__faster { background: var(--green); }
+.pairwise-bar__similar { background: rgba(148, 163, 184, 0.45); }
+.pairwise-bar__slower { background: var(--red); }
+
+/* ── Best & Worst Highlights ──────────────────────────────────────────────── */
+.highlight-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.highlight-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: rgba(26, 26, 31, 0.55);
+}
+
+body.light .highlight-item { background: #f8fafc; }
+
+.highlight-item__main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.highlight-item__title { color: var(--text); font-size: 13.5px; font-weight: 600; }
+.highlight-item__step { color: var(--muted); font-size: 12px; font-weight: 400; }
+.highlight-item__times { color: var(--muted); font-family: var(--font-mono); font-size: 12px; }
+.highlight-item__times strong { color: var(--text); }
+
+.highlight-badge {
+  flex: none;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  font-family: var(--font-mono);
+}
+
+.highlight-badge__pill {
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.highlight-badge__pill--best {
+  background: rgba(34, 197, 94, 0.18);
+  border: 1px solid rgba(34, 197, 94, 0.4);
+  color: #4ade80;
+}
+
+.highlight-badge__pill--worst {
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #fca5a5;
+}
+
+body.light .highlight-badge__pill--best { background: #dcfce7; color: #15803d; }
+body.light .highlight-badge__pill--worst { background: #fee2e2; color: #b91c1c; }
+.highlight-badge__sub { color: var(--muted); font-size: 11px; white-space: nowrap; }
+
+/* ── Tables Toolbar, Filters, Legend & Jump Nav ───────────────────────────── */
+.tables-toolbar {
+  margin-top: 24px;
+  padding: 16px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.tables-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.suite-filters {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(26, 26, 31, 0.65);
+}
+
+body.light .suite-filters { background: #eef2fa; }
+
+.suite-filter {
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
   font-family: var(--font-sans);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
 
-button:hover {
-  border-color: var(--blue);
-  background: var(--surface-elevated);
+.suite-filter:hover { color: var(--text); }
+.suite-filter[aria-pressed="true"] {
+  background: var(--blue);
+  color: #fff;
 }
 
-/* Tables */
-.scroll {
-  overflow-x: auto;
+.legend-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
-table {
-  width: 100%;
-  border-collapse: collapse;
-  table-layout: fixed;
-  min-width: 720px;
-  font-variant-numeric: tabular-nums;
+.tool-btn {
+  color: var(--text);
+  border: 1px solid var(--border);
+  background: rgba(26, 26, 31, 0.7);
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
 }
 
-th, td {
-  text-align: right;
-  font-size: 14.5px;
-  padding: 11px 12px;
-  border-bottom: 1px solid var(--border);
-  overflow-wrap: anywhere;
+body.light .tool-btn { background: #ffffff; }
+.tool-btn:hover { border-color: var(--blue); background: var(--surface-elevated); }
+
+.table-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin-top: 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: rgba(26, 26, 31, 0.5);
+  font-size: 12.5px;
+  color: var(--muted);
 }
 
-th:first-child {
-  text-align: left;
-  width: 24%;
+body.light .table-legend { background: #f8fafc; }
+
+.legend-item { display: inline-flex; align-items: center; gap: 7px; }
+.legend-swatch { width: 13px; height: 13px; border-radius: 4px; }
+.legend-swatch--dcr { background: rgba(74, 95, 217, 0.35); border: 1px solid #60a5fa; }
+.legend-swatch--top1 { background: rgba(34, 197, 94, 0.25); border: 1px solid #22c55e; }
+.legend-swatch--worst { background: rgba(127, 29, 29, 0.48); border: 1px solid #b91c1c; }
+
+.legend-rank-sample {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding-inline: 4px;
+  border-radius: 4px;
+  background: #22c55e;
+  color: #052e16;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.step-jump-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.step-jump-label { color: var(--muted); font-size: 12px; font-weight: 600; margin-right: 4px; }
+
+.step-jump-chip {
+  padding: 4px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: rgba(26, 26, 31, 0.55);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+body.light .step-jump-chip { background: #f1f5f9; }
+.step-jump-chip:hover {
+  border-color: rgba(234, 179, 8, 0.45);
+  background: rgba(234, 179, 8, 0.12);
+  color: var(--amber);
+}
+
+/* ── Step Tables & Signature Metric Cells ─────────────────────────────────── */
+.bench-step-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.bench-step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 14px;
+}
+
+.bench-step-title {
+  margin: 0;
+  color: var(--amber);
+  font-family: var(--font-display);
+  font-size: 17px;
   font-weight: 600;
 }
 
-thead th {
-  background: var(--surface-head);
+.bench-step-desc {
+  margin: 0;
   color: var(--muted);
   font-size: 13px;
+}
+
+.bench-table-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(20, 20, 25, 0.72);
+}
+
+body.light .bench-table-scroll { background: #ffffff; }
+
+.bench-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13.5px;
+}
+
+.bench-table th,
+.bench-table td {
+  padding: 0;
+  border-bottom: 1px solid var(--hairline);
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
+  vertical-align: middle;
+}
+
+body.light .bench-table th,
+body.light .bench-table td {
+  border-right-color: rgba(15, 23, 42, 0.06);
+}
+
+.bench-table tbody tr:last-child td,
+.bench-table tbody tr:last-child th { border-bottom: 0; }
+.bench-table th:last-child,
+.bench-table td:last-child { border-right: 0; }
+
+.bench-table thead th {
+  padding: 11px 13px;
+  background: var(--surface-head);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.bench-table thead th.bench-th--dcr {
+  background: rgba(74, 95, 217, 0.34);
+  color: #dbeafe;
+  border-bottom: 2px solid #60a5fa;
+  border-right: 1px solid rgba(96, 165, 250, 0.35);
+}
+
+body.light .bench-table thead th.bench-th--dcr {
+  background: #dbeafe;
+  color: #1e3a8a;
+}
+
+.bench-td--project {
+  padding: 10px 14px !important;
+  min-width: 195px;
+  background: rgba(26, 26, 31, 0.45);
+  text-align: left;
+}
+
+body.light .bench-td--project { background: #f8fafc; }
+
+.project-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.project-badge {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(234, 179, 8, 0.16);
+  border: 1px solid rgba(234, 179, 8, 0.35);
+  color: var(--amber);
+  font-family: var(--font-mono);
+  font-size: 10px;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.4px;
-  border-top: 1px solid var(--border);
+  letter-spacing: 0.04em;
 }
 
-tbody tr:last-child th,
-tbody tr:last-child td {
-  border-bottom: 0;
+.bench-td--metric {
+  min-width: 128px;
+  padding: 4px !important;
 }
 
-td {
+.bench-td--dcr {
+  background: rgba(74, 95, 217, 0.12);
+  border-right: 1px solid rgba(96, 165, 250, 0.28) !important;
+}
+
+body.light .bench-td--dcr { background: #f5f8ff; }
+
+.bench-cell {
   position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 52px;
+  padding: 7px 28px 7px 10px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.02);
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
-td b {
-  font-weight: 700;
+body.light .bench-cell { background: #f8fafc; }
+
+.bench-cell--dcr {
+  background: rgba(74, 95, 217, 0.22);
+  border-color: rgba(96, 165, 250, 0.42);
 }
 
-td.focus {
-  background: var(--blue-soft);
-  color: var(--blue-text);
+.bench-cell--top1 {
+  background: rgba(34, 197, 94, 0.16);
+  border-color: rgba(34, 197, 94, 0.52);
 }
 
-td.best {
-  background: var(--green-soft);
-  color: var(--green-text);
+.bench-cell--worst {
+  background: rgba(127, 29, 29, 0.34);
+  border-color: rgba(185, 28, 28, 0.56);
 }
 
-td.worse {
-  background: var(--red-soft);
-  color: var(--red-text);
+.bench-cell--dcr.bench-cell--top1 {
+  background: linear-gradient(135deg, rgba(74, 95, 217, 0.34) 0%, rgba(34, 197, 94, 0.26) 100%);
+  border-color: rgba(34, 197, 94, 0.78);
+  box-shadow: inset 3px 0 0 #60a5fa;
 }
 
-small {
-  display: block;
-  color: var(--muted);
-  font-size: 11.5px;
+.bench-cell--dcr.bench-cell--worst {
+  background: linear-gradient(135deg, rgba(74, 95, 217, 0.24) 0%, rgba(127, 29, 29, 0.44) 100%);
+  border-color: rgba(185, 28, 28, 0.68);
+  box-shadow: inset 3px 0 0 #60a5fa;
+}
+
+body.light .bench-cell--dcr { background: #e0e7ff; border-color: #93c5fd; }
+body.light .bench-cell--top1 { background: #dcfce7; border-color: #4ade80; }
+body.light .bench-cell--worst { background: #fee2e2; border-color: #f87171; }
+body.light .bench-cell--dcr.bench-cell--top1 {
+  background: linear-gradient(135deg, #dbeafe 0%, #dcfce7 100%);
+  border-color: #22c55e;
+  box-shadow: inset 3px 0 0 #3b82f6;
+}
+
+.bench-cell__ms {
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.bench-cell--dcr .bench-cell__ms { color: #dbeafe; }
+.bench-cell--top1 .bench-cell__ms,
+.bench-cell--dcr.bench-cell--top1 .bench-cell__ms { color: #4ade80; font-weight: 700; }
+.bench-cell--worst .bench-cell__ms,
+.bench-cell--dcr.bench-cell--worst .bench-cell__ms { color: #fca5a5; }
+body.light .bench-cell--dcr .bench-cell__ms { color: #1e3a8a; }
+body.light .bench-cell--top1 .bench-cell__ms,
+body.light .bench-cell--dcr.bench-cell--top1 .bench-cell__ms { color: #15803d; }
+body.light .bench-cell--worst .bench-cell__ms,
+body.light .bench-cell--dcr.bench-cell--worst .bench-cell__ms { color: #b91c1c; }
+
+.bench-cell__ratio {
   margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.2;
 }
 
-td i {
+.bench-cell--dcr .bench-cell__ratio { color: rgba(191, 219, 254, 0.85); }
+.bench-cell--top1 .bench-cell__ratio,
+.bench-cell--dcr.bench-cell--top1 .bench-cell__ratio { color: rgba(134, 239, 172, 0.92); }
+.bench-cell--worst .bench-cell__ratio,
+.bench-cell--dcr.bench-cell--worst .bench-cell__ratio { color: rgba(254, 202, 202, 0.85); }
+body.light .bench-cell--dcr .bench-cell__ratio { color: #1d4ed8; }
+body.light .bench-cell--top1 .bench-cell__ratio,
+body.light .bench-cell--dcr.bench-cell--top1 .bench-cell__ratio { color: #15803d; }
+body.light .bench-cell--worst .bench-cell__ratio,
+body.light .bench-cell--dcr.bench-cell--worst .bench-cell__ratio { color: #b91c1c; }
+
+.bench-cell__spread {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 10.5px;
+  opacity: 0.85;
+}
+
+.compact .bench-cell__spread { display: none; }
+
+.bench-cell__rank {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: inline-grid;
+  place-items: center;
+  min-width: 19px;
+  height: 19px;
+  padding-inline: 4px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+body.light .bench-cell__rank { background: rgba(15, 23, 42, 0.08); }
+.bench-cell--dcr .bench-cell__rank { background: rgba(96, 165, 250, 0.25); color: #bfdbfe; }
+body.light .bench-cell--dcr .bench-cell__rank { background: #bfdbfe; color: #1e3a8a; }
+.bench-cell--top1 .bench-cell__rank,
+.bench-cell--dcr.bench-cell--top1 .bench-cell__rank {
+  background: #22c55e;
+  color: #052e16;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.45);
+}
+.bench-cell--worst .bench-cell__rank,
+.bench-cell--dcr.bench-cell--worst .bench-cell__rank {
+  background: #7f1d1d;
+  color: #fecaca;
+  border: 1px solid rgba(220, 38, 38, 0.55);
+}
+body.light .bench-cell--worst .bench-cell__rank,
+body.light .bench-cell--dcr.bench-cell--worst .bench-cell__rank {
+  background: #dc2626;
+  color: #fff;
+}
+
+/* Plain compare cells */
+.bench-table td.plain-cell {
+  padding: 10px 13px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  text-align: right;
+  position: relative;
+}
+
+.bench-table td.plain-cell.best { color: #4ade80; background: rgba(34, 197, 94, 0.14); }
+.bench-table td.plain-cell.worse { color: #fca5a5; background: rgba(127, 29, 29, 0.3); }
+body.light .bench-table td.plain-cell.best { color: #15803d; background: #dcfce7; }
+body.light .bench-table td.plain-cell.worse { color: #b91c1c; background: #fee2e2; }
+.bench-table td.plain-cell i {
   display: block;
   position: absolute;
   bottom: 0;
   left: 0;
   height: 3px;
-  background: var(--bar-bg);
+  background: var(--blue);
+}
+.bench-table td.plain-cell.best i { background: var(--green); }
+.bench-table td.plain-cell.worse i { background: var(--red); }
+
+/* ── Environment & Tool Versions ──────────────────────────────────────────── */
+.env-card { margin-top: 26px; }
+
+.env-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
 }
 
-td.focus i { background: var(--bar-focus); }
-td.best i { background: var(--bar-best); }
-td.worse i { background: var(--bar-worse); }
-
-.compact small {
-  display: none;
+.env-item {
+  padding: 11px 13px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: rgba(26, 26, 31, 0.55);
 }
 
-ul {
-  padding-left: 20px;
-  margin: 8px 0 12px;
-}
-
-li {
-  margin: 6px 0;
-  color: var(--text);
-  font-size: 14.5px;
-}
-
-.meta {
-  border-top: 1px solid var(--border);
-  padding-top: 9px;
-  margin: 8px 0 0;
+body.light .env-item { background: #f8fafc; }
+.env-item__label {
   color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.env-item__value {
+  margin-top: 4px;
+  color: var(--text);
   font-family: var(--font-mono);
   font-size: 12.5px;
   overflow-wrap: anywhere;
 }
 
+.tools-versions__label {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.tools-versions__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.tool-ver {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 7px;
+  background: rgba(26, 26, 31, 0.5);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+body.light .tool-ver { background: #f8fafc; }
+
+.tool-ver__name {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(234, 179, 8, 0.14);
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.tool-ver__val { color: var(--text); overflow-wrap: anywhere; }
+
+.methodology-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.methodology-list li::marker { color: var(--amber); }
+
+.tr-hidden { display: none !important; }
+
 @media print {
-  body {
-    max-width: none;
-    padding: 20px 24px 0;
-    background-attachment: scroll;
-  }
-  .legend-actions, button { display: none !important; }
-  .scroll { overflow: visible; }
-  section { break-inside: avoid; }
+  body { max-width: none; padding: 18px 22px 0; background-attachment: scroll; }
+  .legend-actions, .suite-filters, .step-jump-nav, button { display: none !important; }
+  .bench-table-scroll { overflow: visible; }
+  .bench-card, .bench-step-section { break-inside: avoid; }
   * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 }
 
-@media screen and (max-width: 900px) {
-  body { padding: 12px; }
-  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  h1 { font-size: 26px; }
-  th:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; }
+@media screen and (max-width: 960px) {
+  .bench-overall__kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bench-exec-grid, .bench-highlights-grid { grid-template-columns: 1fr; }
 }
-</style><body><header class="hero"><div class="hero-top"><span class="hero-badge">DCR 0.10.1  /  CLANG  /  Windows AMD64  /  2026-12-25</span><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><h1>Сколько времени занимает сборка</h1><p class="hero-sub">Вариантов: 3   ·   Сценариев: 61   ·   Повторов: 5   ·   Замеров: 1025</p><p class="hero-env">AMD64 Family 26 Model 2 Stepping 1, AuthenticAMD  ·  CPU 0, 1, 2, 3  ·  clang -O2 -DNDEBUG</p></header><div class="kpi-grid"><div class="kpi"><div class="kpi-label">Лидер рейтинга</div><div class="kpi-value good">DCR · release</div><div class="kpi-sub">Индекс 1.027× · 44/61 побед</div></div><div class="kpi"><div class="kpi-label">DCR · release</div><div class="kpi-value accent">1.027×</div><div class="kpi-sub">#1 место · 44/61 первых мест</div></div><div class="kpi"><div class="kpi-label">Отставания &gt;20%</div><div class="kpi-value ">4 / 61</div><div class="kpi-sub">сценариев у DCR · release</div></div><div class="kpi"><div class="kpi-label">Компилятор</div><div class="kpi-value ">CLANG</div><div class="kpi-sub">clang · -O2 -DNDEBUG</div></div></div><section><div class="sec-bar"><div class="sec-title-wrap"><h2>Итоги</h2></div><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><p class="sec-note">Индекс — среднее геометрическое отношения времени к лучшему в каждом тесте. Меньше — лучше. Вес сценариев одинаковый.</p><div class="sec-body"><div class="scroll"><table><thead><tr><th>Система</th><th>Индекс</th><th>Первых мест</th><th>Отставание &gt;20%</th></tr></thead><tbody><tr><th>DCR · release</th><td>1.027×</td><td>44 / 61</td><td>4 / 61</td></tr><tr><th>Ninja</th><td>1.257×</td><td>11 / 61</td><td>13 / 61</td></tr><tr><th>CMake + Ninja</th><td>1.485×</td><td>6 / 61</td><td>33 / 61</td></tr></tbody></table></div></div></section><section><div class="sec-bar"><div class="sec-title-wrap"><h2>Сравнение по сценариям</h2></div><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><p class="sec-note">Для каждой пары считаем, где первая сборка быстрее второй, сопоставима с ней или медленнее. Порог — 5%.</p><div class="sec-body"><div class="scroll"><table><thead><tr><th>Пара</th><th>Быстрее</th><th>В пределах ±5%</th><th>Медленнее</th></tr></thead><tbody><tr><th>DCR · release / Ninja</th><td>38</td><td>15</td><td>8</td></tr><tr><th>DCR · release / CMake + Ninja</th><td>40</td><td>17</td><td>4</td></tr></tbody></table></div></div></section><div class="legend"><span>Медианы в миллисекундах. Под каждым значением — минимум и максимум. Зелёным выделен лучший результат в строке.</span><div class="legend-actions"><button onclick="document.body.classList.toggle('compact')">Разброс</button><button onclick="document.body.classList.toggle('light')">Тема</button></div></div><section><div class="sec-bar"><div class="sec-title-wrap"><h2>01 · Первая сборка</h2></div><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><p class="sec-note">Новый каталог. Время конфигурации генераторов включено.</p><div class="sec-body"><div class="scroll"><table><thead><tr><th>Проект</th><th>DCR · release</th><th>Ninja</th><th>CMake + Ninja</th></tr></thead><tbody><tr><th>C · 1 файл</th><td class="best" title="109.506 · 118.588 · 102.067 · 115.906 · 111.221"><b>111.22</b><small>102.07 – 118.59</small><i style="width:13.66%"></i></td><td class="" title="111.495 · 105.603 · 115.624 · 107.218 · 123.984"><b>111.50</b><small>105.60 – 123.98</small><i style="width:13.69%"></i></td><td class="" title="802.976 · 826.779 · 735.481 · 814.217 · 853.395"><b>814.22</b><small>735.48 – 853.40</small><i style="width:100.00%"></i></td></tr><tr><th>C · 13 файлов</th><td class="best" title="176.930 · 156.309 · 317.078 · 200.283 · 159.919"><b>176.93</b><small>156.31 – 317.08</small><i style="width:21.08%"></i></td><td class="" title="4799.824 · 160.565 · 184.229 · 181.539 · 174.232"><b>181.54</b><small>160.57 – 4799.82</small><i style="width:21.63%"></i></td><td class="" title="825.249 · 839.369 · 798.170 · 849.865 · 845.751"><b>839.37</b><small>798.17 – 849.86</small><i style="width:100.00%"></i></td></tr><tr><th>C++ · 7 файлов</th><td class="focus" title="599.265 · 589.183 · 565.874 · 629.554 · 653.973"><b>599.27</b><small>565.87 – 653.97</small><i style="width:31.59%"></i></td><td class="best" title="3501.788 · 578.081 · 570.715 · 564.630 · 592.184"><b>578.08</b><small>564.63 – 3501.79</small><i style="width:30.47%"></i></td><td class="" title="1904.903 · 1833.367 · 1896.928 · 1977.938 · 1894.804"><b>1896.93</b><small>1833.37 – 1977.94</small><i style="width:100.00%"></i></td></tr><tr><th>C · 64 файла</th><td class="focus" title="474.242 · 500.050 · 498.016 · 526.256 · 652.409"><b>500.05</b><small>474.24 – 652.41</small><i style="width:43.99%"></i></td><td class="best" title="493.016 · 755.987 · 433.391 · 518.714 · 485.325"><b>493.02</b><small>433.39 – 755.99</small><i style="width:43.37%"></i></td><td class="" title="1136.639 · 1133.468 · 1083.437 · 1249.475 · 1341.355"><b>1136.64</b><small>1083.44 – 1341.35</small><i style="width:100.00%"></i></td></tr><tr><th>Своя библиотека</th><td class="focus" title="243.560 · 209.275 · 198.669 · 216.744 · 208.712"><b>209.28</b><small>198.67 – 243.56</small><i style="width:23.08%"></i></td><td class="best" title="193.645 · 184.696 · 195.680 · 204.744 · 197.461"><b>195.68</b><small>184.70 – 204.74</small><i style="width:21.58%"></i></td><td class="" title="1107.027 · 835.765 · 845.596 · 906.926 · 1077.603"><b>906.93</b><small>835.77 – 1107.03</small><i style="width:100.00%"></i></td></tr><tr><th>Workspace · 2 либы + bin</th><td class="focus" title="227.921 · 222.617 · 260.933 · 275.690 · 245.751"><b>245.75</b><small>222.62 – 275.69</small><i style="width:28.06%"></i></td><td class="best" title="192.114 · 323.102 · 208.065 · 201.494 · 200.392"><b>201.49</b><small>192.11 – 323.10</small><i style="width:23.01%"></i></td><td class="" title="875.724 · 852.845 · 874.101 · 1001.732 · 1091.761"><b>875.72</b><small>852.85 – 1091.76</small><i style="width:100.00%"></i></td></tr><tr><th>Библиотека CMake</th><td class="best" title="1039.175 · 887.628 · 927.621 · 951.769 · 1044.393"><b>951.77</b><small>887.63 – 1044.39</small><i style="width:97.75%"></i></td><td class="" title="4167.256 · 969.642 · 866.661 · 973.726 · 988.219"><b>973.73</b><small>866.66 – 4167.26</small><i style="width:100.00%"></i></td><td class="" title="918.466 · 840.885 · 984.099 · 1047.914 · 966.135"><b>966.13</b><small>840.88 – 1047.91</small><i style="width:99.22%"></i></td></tr><tr><th>Real · Lua 5.4.7 CLI</th><td class="best" title="1289.364 · 1264.993 · 2608.028 · 1278.317 · 1461.142"><b>1289.36</b><small>1264.99 – 2608.03</small><i style="width:62.13%"></i></td><td class="" title="1310.943 · 1378.907 · 1264.275 · 1444.939 · 1429.750"><b>1378.91</b><small>1264.27 – 1444.94</small><i style="width:66.45%"></i></td><td class="" title="2203.953 · 1891.248 · 1902.162 · 2075.255 · 2132.343"><b>2075.26</b><small>1891.25 – 2203.95</small><i style="width:100.00%"></i></td></tr><tr><th>Real · SQLite 3 CLI</th><td class="best" title="11594.710 · 11309.359 · 11258.660 · 12447.401 · 12364.939"><b>11594.71</b><small>11258.66 – 12447.40</small><i style="width:90.99%"></i></td><td class="" title="11607.066 · 11535.190 · 11582.485 · 12110.403 · 12532.795"><b>11607.07</b><small>11535.19 – 12532.80</small><i style="width:91.09%"></i></td><td class="" title="13078.602 · 12394.864 · 12391.089 · 12742.813 · 13448.908"><b>12742.81</b><small>12391.09 – 13448.91</small><i style="width:100.00%"></i></td></tr><tr><th>Real · Zstandard 1.5.7 CLI</th><td class="best" title="7017.876 · 5096.448 · 5088.592 · 5386.281 · 5218.367"><b>5218.37</b><small>5088.59 – 7017.88</small><i style="width:83.05%"></i></td><td class="" title="5255.831 · 5199.270 · 5239.131 · 5444.688 · 5541.478"><b>5255.83</b><small>5199.27 – 5541.48</small><i style="width:83.65%"></i></td><td class="" title="6711.489 · 6251.225 · 6283.460 · 6136.081 · 6349.926"><b>6283.46</b><small>6136.08 – 6711.49</small><i style="width:100.00%"></i></td></tr><tr><th>Real · fmt 11.1.4 (CMake)</th><td class="focus" title="3491.969 · 3436.651 · 3445.572 · 3906.916 · 3651.923"><b>3491.97</b><small>3436.65 – 3906.92</small><i style="width:96.20%"></i></td><td class="" title="4459.330 · 3369.281 · 3342.797 · 3629.829 · 3912.985"><b>3629.83</b><small>3342.80 – 4459.33</small><i style="width:100.00%"></i></td><td class="best" title="3104.245 · 3128.812 · 3237.566 · 3322.893 · 3366.053"><b>3237.57</b><small>3104.24 – 3366.05</small><i style="width:89.19%"></i></td></tr></tbody></table></div></div></section><section><div class="sec-bar"><div class="sec-title-wrap"><h2>02 · Полная пересборка</h2></div><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><p class="sec-note">Объекты, собранные архивы и приложение удалены. Конфигурация сохранена.</p><div class="sec-body"><div class="scroll"><table><thead><tr><th>Проект</th><th>DCR · release</th><th>Ninja</th><th>CMake + Ninja</th></tr></thead><tbody><tr><th>C · 1 файл</th><td class="best" title="95.364 · 96.289 · 87.538 · 93.887 · 97.590"><b>95.36</b><small>87.54 – 97.59</small><i style="width:78.26%"></i></td><td class="" title="110.750 · 106.951 · 112.083 · 107.234 · 125.897"><b>110.75</b><small>106.95 – 125.90</small><i style="width:90.88%"></i></td><td class="" title="125.148 · 118.150 · 116.770 · 128.795 · 121.858"><b>121.86</b><small>116.77 – 128.79</small><i style="width:100.00%"></i></td></tr><tr><th>C · 13 файлов</th><td class="best" title="169.528 · 141.399 · 142.972 · 167.193 · 140.763"><b>142.97</b><small>140.76 – 169.53</small><i style="width:80.57%"></i></td><td class="" title="168.488 · 157.681 · 163.711 · 174.095 · 175.714"><b>168.49</b><small>157.68 – 175.71</small><i style="width:94.95%"></i></td><td class="" title="179.615 · 170.263 · 177.452 · 182.053 · 171.503"><b>177.45</b><small>170.26 – 182.05</small><i style="width:100.00%"></i></td></tr><tr><th>C++ · 7 файлов</th><td class="best" title="560.102 · 548.821 · 556.387 · 622.968 · 643.882"><b>560.10</b><small>548.82 – 643.88</small><i style="width:93.43%"></i></td><td class="" title="764.061 · 578.507 · 582.084 · 574.196 · 595.537"><b>582.08</b><small>574.20 – 764.06</small><i style="width:97.09%"></i></td><td class="" title="589.151 · 597.524 · 599.517 · 632.518 · 601.061"><b>599.52</b><small>589.15 – 632.52</small><i style="width:100.00%"></i></td></tr><tr><th>C · 64 файла</th><td class="best" title="447.968 · 410.608 · 407.987 · 452.550 · 520.532"><b>447.97</b><small>407.99 – 520.53</small><i style="width:90.37%"></i></td><td class="" title="495.719 · 639.849 · 437.566 · 513.589 · 487.713"><b>495.72</b><small>437.57 – 639.85</small><i style="width:100.00%"></i></td><td class="" title="471.297 · 470.014 · 460.452 · 517.743 · 546.892"><b>471.30</b><small>460.45 – 546.89</small><i style="width:95.07%"></i></td></tr><tr><th>Своя библиотека</th><td class="best" title="193.187 · 194.633 · 176.279 · 195.039 · 194.995"><b>194.63</b><small>176.28 – 195.04</small><i style="width:85.16%"></i></td><td class="" title="192.890 · 181.938 · 204.520 · 215.237 · 219.589"><b>204.52</b><small>181.94 – 219.59</small><i style="width:89.48%"></i></td><td class="" title="245.569 · 215.224 · 222.152 · 239.643 · 228.554"><b>228.55</b><small>215.22 – 245.57</small><i style="width:100.00%"></i></td></tr><tr><th>Workspace · 2 либы + bin</th><td class="focus" title="220.704 · 211.387 · 803.494 · 231.072 · 254.968"><b>231.07</b><small>211.39 – 803.49</small><i style="width:100.00%"></i></td><td class="best" title="194.975 · 227.165 · 186.877 · 207.694 · 204.335"><b>204.34</b><small>186.88 – 227.17</small><i style="width:88.43%"></i></td><td class="" title="228.181 · 218.320 · 228.967 · 244.883 · 250.125"><b>228.97</b><small>218.32 – 250.12</small><i style="width:99.09%"></i></td></tr><tr><th>Библиотека CMake</th><td class="best" title="247.964 · 240.900 · 252.104 · 247.605 · 256.434"><b>247.96</b><small>240.90 – 256.43</small><i style="width:87.62%"></i></td><td class="" title="275.270 · 251.914 · 304.602 · 282.997 · 306.445"><b>283.00</b><small>251.91 – 306.44</small><i style="width:100.00%"></i></td><td class="" title="228.542 · 210.234 · 251.552 · 251.958 · 262.731"><b>251.55</b><small>210.23 – 262.73</small><i style="width:88.89%"></i></td></tr><tr><th>Real · Lua 5.4.7 CLI</th><td class="best" title="1262.474 · 1222.272 · 1614.453 · 1236.241 · 1338.629"><b>1262.47</b><small>1222.27 – 1614.45</small><i style="width:92.22%"></i></td><td class="" title="1369.025 · 1465.093 · 1236.313 · 1328.416 · 1420.739"><b>1369.03</b><small>1236.31 – 1465.09</small><i style="width:100.00%"></i></td><td class="" title="1273.818 · 1420.953 · 1273.176 · 1826.660 · 1360.163"><b>1360.16</b><small>1273.18 – 1826.66</small><i style="width:99.35%"></i></td></tr><tr><th>Real · SQLite 3 CLI</th><td class="focus" title="11636.207 · 11192.558 · 12198.535 · 12430.622 · 12371.780"><b>12198.53</b><small>11192.56 – 12430.62</small><i style="width:100.00%"></i></td><td class="best" title="11530.953 · 11337.778 · 11412.156 · 12101.145 · 12514.971"><b>11530.95</b><small>11337.78 – 12514.97</small><i style="width:94.53%"></i></td><td class="" title="11716.273 · 11586.660 · 12165.290 · 12007.765 · 13232.508"><b>12007.77</b><small>11586.66 – 13232.51</small><i style="width:98.44%"></i></td></tr><tr><th>Real · Zstandard 1.5.7 CLI</th><td class="focus" title="5886.714 · 5036.375 · 5002.386 · 5434.689 · 5735.604"><b>5434.69</b><small>5002.39 – 5886.71</small><i style="width:100.00%"></i></td><td class="best" title="5144.235 · 5108.247 · 5145.988 · 5515.226 · 5512.295"><b>5145.99</b><small>5108.25 – 5515.23</small><i style="width:94.69%"></i></td><td class="" title="5354.166 · 5236.790 · 5235.811 · 5569.512 · 5333.833"><b>5333.83</b><small>5235.81 – 5569.51</small><i style="width:98.14%"></i></td></tr><tr><th>Real · fmt 11.1.4 (CMake)</th><td class="focus" title="1800.896 · 1768.267 · 1769.720 · 2083.928 · 1927.678"><b>1800.90</b><small>1768.27 – 2083.93</small><i style="width:90.44%"></i></td><td class="" title="1991.232 · 1786.599 · 1810.112 · 1999.618 · 2060.482"><b>1991.23</b><small>1786.60 – 2060.48</small><i style="width:100.00%"></i></td><td class="best" title="1567.748 · 1551.310 · 1509.443 · 1617.487 · 1631.425"><b>1567.75</b><small>1509.44 – 1631.42</small><i style="width:78.73%"></i></td></tr></tbody></table></div></div></section><section><div class="sec-bar"><div class="sec-title-wrap"><h2>03 · Без изменений</h2></div><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><p class="sec-note">Первый повтор сразу после успешной сборки.</p><div class="sec-body"><div class="scroll"><table><thead><tr><th>Проект</th><th>DCR · release</th><th>Ninja</th><th>CMake + Ninja</th></tr></thead><tbody><tr><th>C · 1 файл</th><td class="best" title="8.579 · 9.184 · 7.741 · 10.296 · 8.762"><b>8.76</b><small>7.74 – 10.30</small><i style="width:29.38%"></i></td><td class="" title="26.734 · 26.168 · 27.768 · 26.146 · 32.236"><b>26.73</b><small>26.15 – 32.24</small><i style="width:89.65%"></i></td><td class="" title="29.821 · 28.075 · 28.611 · 30.563 · 32.120"><b>29.82</b><small>28.08 – 32.12</small><i style="width:100.00%"></i></td></tr><tr><th>C · 13 файлов</th><td class="best" title="9.666 · 7.985 · 8.183 · 9.509 · 8.859"><b>8.86</b><small>7.98 – 9.67</small><i style="width:30.76%"></i></td><td class="" title="27.977 · 26.609 · 29.396 · 28.763 · 29.042"><b>28.76</b><small>26.61 – 29.40</small><i style="width:99.87%"></i></td><td class="" title="28.800 · 28.654 · 28.210 · 33.559 · 30.545"><b>28.80</b><small>28.21 – 33.56</small><i style="width:100.00%"></i></td></tr><tr><th>C++ · 7 файлов</th><td class="best" title="8.006 · 7.875 · 9.255 · 9.351 · 9.246"><b>9.25</b><small>7.88 – 9.35</small><i style="width:31.48%"></i></td><td class="" title="29.518 · 26.172 · 26.428 · 27.352 · 26.456"><b>26.46</b><small>26.17 – 29.52</small><i style="width:90.08%"></i></td><td class="" title="31.496 · 29.029 · 28.241 · 30.321 · 29.370"><b>29.37</b><small>28.24 – 31.50</small><i style="width:100.00%"></i></td></tr><tr><th>C · 64 файла</th><td class="best" title="9.283 · 8.914 · 9.228 · 9.368 · 10.047"><b>9.28</b><small>8.91 – 10.05</small><i style="width:30.21%"></i></td><td class="" title="28.298 · 32.505 · 29.220 · 31.371 · 28.923"><b>29.22</b><small>28.30 – 32.50</small><i style="width:95.10%"></i></td><td class="" title="30.593 · 28.438 · 30.725 · 33.890 · 37.593"><b>30.73</b><small>28.44 – 37.59</small><i style="width:100.00%"></i></td></tr><tr><th>Своя библиотека</th><td class="best" title="11.501 · 9.915 · 9.226 · 9.734 · 9.558"><b>9.73</b><small>9.23 – 11.50</small><i style="width:31.97%"></i></td><td class="" title="27.250 · 27.573 · 27.980 · 30.777 · 27.170"><b>27.57</b><small>27.17 – 30.78</small><i style="width:90.56%"></i></td><td class="" title="32.380 · 28.469 · 28.285 · 30.449 · 31.493"><b>30.45</b><small>28.29 – 32.38</small><i style="width:100.00%"></i></td></tr><tr><th>Workspace · 2 либы + bin</th><td class="best" title="11.523 · 9.962 · 11.087 · 11.730 · 11.466"><b>11.47</b><small>9.96 – 11.73</small><i style="width:35.97%"></i></td><td class="" title="29.466 · 28.218 · 28.575 · 28.246 · 28.190"><b>28.25</b><small>28.19 – 29.47</small><i style="width:88.60%"></i></td><td class="" title="29.304 · 29.246 · 33.387 · 31.880 · 33.784"><b>31.88</b><small>29.25 – 33.78</small><i style="width:100.00%"></i></td></tr><tr><th>Библиотека CMake</th><td class="focus" title="39.169 · 39.555 · 38.486 · 41.165 · 43.705"><b>39.55</b><small>38.49 – 43.70</small><i style="width:69.53%"></i></td><td class="" title="56.887 · 53.871 · 52.294 · 58.087 · 62.759"><b>56.89</b><small>52.29 – 62.76</small><i style="width:100.00%"></i></td><td class="best" title="30.222 · 30.084 · 30.763 · 31.292 · 33.597"><b>30.76</b><small>30.08 – 33.60</small><i style="width:54.08%"></i></td></tr><tr><th>Real · Lua 5.4.7 CLI</th><td class="best" title="25.385 · 24.408 · 28.094 · 25.789 · 35.466"><b>25.79</b><small>24.41 – 35.47</small><i style="width:81.07%"></i></td><td class="" title="29.812 · 28.290 · 26.804 · 29.641 · 30.360"><b>29.64</b><small>26.80 – 30.36</small><i style="width:93.18%"></i></td><td class="" title="31.811 · 30.083 · 29.863 · 32.961 · 32.332"><b>31.81</b><small>29.86 – 32.96</small><i style="width:100.00%"></i></td></tr><tr><th>Real · SQLite 3 CLI</th><td class="best" title="8.293 · 8.149 · 8.121 · 9.022 · 8.931"><b>8.29</b><small>8.12 – 9.02</small><i style="width:25.83%"></i></td><td class="" title="28.029 · 27.077 · 27.533 · 30.998 · 31.763"><b>28.03</b><small>27.08 – 31.76</small><i style="width:87.30%"></i></td><td class="" title="33.302 · 31.141 · 31.400 · 32.107 · 35.550"><b>32.11</b><small>31.14 – 35.55</small><i style="width:100.00%"></i></td></tr><tr><th>Real · Zstandard 1.5.7 CLI</th><td class="best" title="11.448 · 10.661 · 10.433 · 11.286 · 11.182"><b>11.18</b><small>10.43 – 11.45</small><i style="width:34.50%"></i></td><td class="" title="27.207 · 27.972 · 27.230 · 28.937 · 29.222"><b>27.97</b><small>27.21 – 29.22</small><i style="width:86.29%"></i></td><td class="" title="36.653 · 32.416 · 31.688 · 32.857 · 32.389"><b>32.42</b><small>31.69 – 36.65</small><i style="width:100.00%"></i></td></tr><tr><th>Real · fmt 11.1.4 (CMake)</th><td class="focus" title="40.315 · 39.544 · 39.294 · 48.153 · 43.918"><b>40.31</b><small>39.29 – 48.15</small><i style="width:66.33%"></i></td><td class="" title="152.150 · 59.388 · 54.908 · 60.780 · 69.236"><b>60.78</b><small>54.91 – 152.15</small><i style="width:100.00%"></i></td><td class="best" title="31.615 · 30.798 · 30.212 · 34.164 · 33.207"><b>31.61</b><small>30.21 – 34.16</small><i style="width:52.02%"></i></td></tr></tbody></table></div></div></section><section><div class="sec-bar"><div class="sec-title-wrap"><h2>04 · Правка main</h2></div><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><p class="sec-note">Изменено выражение в main.c или main.cpp.</p><div class="sec-body"><div class="scroll"><table><thead><tr><th>Проект</th><th>DCR · release</th><th>Ninja</th><th>CMake + Ninja</th></tr></thead><tbody><tr><th>C · 1 файл</th><td class="best" title="98.101 · 92.365 · 84.487 · 96.361 · 100.677"><b>96.36</b><small>84.49 – 100.68</small><i style="width:80.46%"></i></td><td class="" title="108.167 · 104.697 · 115.890 · 108.104 · 125.657"><b>108.17</b><small>104.70 – 125.66</small><i style="width:90.32%"></i></td><td class="" title="126.052 · 114.858 · 113.447 · 127.250 · 119.757"><b>119.76</b><small>113.45 – 127.25</small><i style="width:100.00%"></i></td></tr><tr><th>C · 13 файлов</th><td class="best" title="100.456 · 93.891 · 91.567 · 107.305 · 91.550"><b>93.89</b><small>91.55 – 107.30</small><i style="width:77.43%"></i></td><td class="" title="115.551 · 106.347 · 114.047 · 115.673 · 115.449"><b>115.45</b><small>106.35 – 115.67</small><i style="width:95.20%"></i></td><td class="" title="121.265 · 119.378 · 116.007 · 126.993 · 128.696"><b>121.27</b><small>116.01 – 128.70</small><i style="width:100.00%"></i></td></tr><tr><th>C++ · 7 файлов</th><td class="best" title="93.793 · 91.510 · 91.676 · 112.977 · 126.838"><b>93.79</b><small>91.51 – 126.84</small><i style="width:74.37%"></i></td><td class="" title="118.280 · 108.893 · 112.400 · 110.135 · 112.885"><b>112.40</b><small>108.89 – 118.28</small><i style="width:89.12%"></i></td><td class="" title="132.271 · 121.234 · 122.623 · 129.144 · 126.117"><b>126.12</b><small>121.23 – 132.27</small><i style="width:100.00%"></i></td></tr><tr><th>C · 64 файла</th><td class="best" title="104.459 · 100.691 · 103.184 · 106.493 · 113.289"><b>104.46</b><small>100.69 – 113.29</small><i style="width:72.53%"></i></td><td class="" title="123.957 · 129.866 · 115.649 · 137.462 · 131.707"><b>129.87</b><small>115.65 – 137.46</small><i style="width:90.17%"></i></td><td class="" title="144.024 · 127.497 · 126.559 · 153.276 · 163.631"><b>144.02</b><small>126.56 – 163.63</small><i style="width:100.00%"></i></td></tr><tr><th>Своя библиотека</th><td class="best" title="108.956 · 99.519 · 92.142 · 99.009 · 96.281"><b>99.01</b><small>92.14 – 108.96</small><i style="width:78.08%"></i></td><td class="" title="113.398 · 111.957 · 115.852 · 123.096 · 115.767"><b>115.77</b><small>111.96 – 123.10</small><i style="width:91.29%"></i></td><td class="" title="129.943 · 122.088 · 118.187 · 126.810 · 131.474"><b>126.81</b><small>118.19 – 131.47</small><i style="width:100.00%"></i></td></tr><tr><th>Workspace · 2 либы + bin</th><td class="best" title="97.021 · 94.404 · 106.866 · 102.779 · 100.629"><b>100.63</b><small>94.40 – 106.87</small><i style="width:78.89%"></i></td><td class="" title="117.979 · 113.021 · 115.366 · 115.530 · 117.047"><b>115.53</b><small>113.02 – 117.98</small><i style="width:90.57%"></i></td><td class="" title="123.910 · 124.137 · 127.563 · 142.179 · 140.985"><b>127.56</b><small>123.91 – 142.18</small><i style="width:100.00%"></i></td></tr><tr><th>Библиотека CMake</th><td class="best" title="128.101 · 120.947 · 117.724 · 127.345 · 133.524"><b>127.34</b><small>117.72 – 133.52</small><i style="width:85.61%"></i></td><td class="" title="148.748 · 138.145 · 135.442 · 150.574 · 154.152"><b>148.75</b><small>135.44 – 154.15</small><i style="width:100.00%"></i></td><td class="" title="123.727 · 118.278 · 147.339 · 135.482 · 149.290"><b>135.48</b><small>118.28 – 149.29</small><i style="width:91.08%"></i></td></tr><tr><th>Real · Lua 5.4.7 CLI</th><td class="best" title="335.980 · 336.068 · 344.971 · 342.591 · 432.590"><b>342.59</b><small>335.98 – 432.59</small><i style="width:91.61%"></i></td><td class="" title="439.716 · 338.830 · 392.255 · 355.181 · 373.966"><b>373.97</b><small>338.83 – 439.72</small><i style="width:100.00%"></i></td><td class="" title="342.659 · 553.444 · 341.753 · 429.868 · 357.225"><b>357.22</b><small>341.75 – 553.44</small><i style="width:95.52%"></i></td></tr><tr><th>Real · SQLite 3 CLI</th><td class="best" title="2286.901 · 2196.825 · 2234.133 · 2395.239 · 2391.716"><b>2286.90</b><small>2196.82 – 2395.24</small><i style="width:96.52%"></i></td><td class="" title="2330.760 · 2296.381 · 2264.196 · 2389.041 · 2583.452"><b>2330.76</b><small>2264.20 – 2583.45</small><i style="width:98.37%"></i></td><td class="" title="2338.171 · 2265.338 · 2369.317 · 2406.514 · 2578.094"><b>2369.32</b><small>2265.34 – 2578.09</small><i style="width:100.00%"></i></td></tr><tr><th>Real · Zstandard 1.5.7 CLI</th><td class="best" title="696.206 · 591.637 · 586.966 · 629.697 · 604.299"><b>604.30</b><small>586.97 – 696.21</small><i style="width:94.03%"></i></td><td class="" title="625.364 · 615.208 · 608.599 · 658.066 · 656.547"><b>625.36</b><small>608.60 – 658.07</small><i style="width:97.31%"></i></td><td class="" title="684.114 · 634.283 · 642.024 · 661.313 · 642.658"><b>642.66</b><small>634.28 – 684.11</small><i style="width:100.00%"></i></td></tr><tr><th>Real · fmt 11.1.4 (CMake)</th><td class="best" title="434.487 · 425.328 · 442.214 · 539.260 · 486.182"><b>442.21</b><small>425.33 – 539.26</small><i style="width:90.49%"></i></td><td class="" title="502.333 · 458.044 · 445.141 · 488.663 · 537.293"><b>488.66</b><small>445.14 – 537.29</small><i style="width:100.00%"></i></td><td class="" title="454.065 · 446.941 · 441.586 · 474.100 · 486.405"><b>454.07</b><small>441.59 – 486.41</small><i style="width:92.92%"></i></td></tr></tbody></table></div></div></section><section><div class="sec-bar"><div class="sec-title-wrap"><h2>05 · Общий заголовок</h2></div><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><p class="sec-note">Изменена константа в common.h, который подключают все файлы приложения.</p><div class="sec-body"><div class="scroll"><table><thead><tr><th>Проект</th><th>DCR · release</th><th>Ninja</th><th>CMake + Ninja</th></tr></thead><tbody><tr><th>C · 1 файл</th><td class="best" title="95.669 · 97.124 · 84.931 · 142.637 · 97.831"><b>97.12</b><small>84.93 – 142.64</small><i style="width:78.36%"></i></td><td class="" title="113.800 · 105.807 · 113.586 · 107.152 · 127.775"><b>113.59</b><small>105.81 – 127.77</small><i style="width:91.64%"></i></td><td class="" title="125.570 · 115.630 · 118.699 · 127.860 · 123.944"><b>123.94</b><small>115.63 – 127.86</small><i style="width:100.00%"></i></td></tr><tr><th>C · 13 файлов</th><td class="best" title="166.433 · 145.960 · 138.414 · 159.251 · 148.751"><b>148.75</b><small>138.41 – 166.43</small><i style="width:81.60%"></i></td><td class="" title="170.059 · 162.026 · 171.984 · 185.720 · 177.357"><b>171.98</b><small>162.03 – 185.72</small><i style="width:94.34%"></i></td><td class="" title="187.544 · 173.075 · 196.363 · 182.301 · 180.736"><b>182.30</b><small>173.08 – 196.36</small><i style="width:100.00%"></i></td></tr><tr><th>C++ · 7 файлов</th><td class="focus" title="560.847 · 578.354 · 561.083 · 623.338 · 642.079"><b>578.35</b><small>560.85 – 642.08</small><i style="width:93.37%"></i></td><td class="best" title="639.012 · 577.359 · 566.861 · 570.271 · 603.297"><b>577.36</b><small>566.86 – 639.01</small><i style="width:93.21%"></i></td><td class="" title="619.419 · 582.196 · 588.784 · 645.762 · 634.840"><b>619.42</b><small>582.20 – 645.76</small><i style="width:100.00%"></i></td></tr><tr><th>C · 64 файла</th><td class="best" title="481.253 · 445.871 · 429.821 · 459.264 · 469.135"><b>459.26</b><small>429.82 – 481.25</small><i style="width:94.58%"></i></td><td class="" title="441.185 · 651.555 · 431.314 · 528.588 · 485.606"><b>485.61</b><small>431.31 – 651.56</small><i style="width:100.00%"></i></td><td class="" title="476.810 · 441.260 · 455.771 · 554.395 · 560.933"><b>476.81</b><small>441.26 – 560.93</small><i style="width:98.19%"></i></td></tr><tr><th>Своя библиотека</th><td class="best" title="175.014 · 159.613 · 148.032 · 149.534 · 149.868"><b>149.87</b><small>148.03 – 175.01</small><i style="width:80.32%"></i></td><td class="" title="160.915 · 169.311 · 172.666 · 181.636 · 170.566"><b>170.57</b><small>160.91 – 181.64</small><i style="width:91.41%"></i></td><td class="" title="205.881 · 172.668 · 180.449 · 187.248 · 186.589"><b>186.59</b><small>172.67 – 205.88</small><i style="width:100.00%"></i></td></tr><tr><th>Workspace · 2 либы + bin</th><td class="best" title="128.978 · 129.500 · 479.118 · 142.560 · 134.726"><b>134.73</b><small>128.98 – 479.12</small><i style="width:82.60%"></i></td><td class="" title="142.166 · 147.977 · 143.581 · 149.992 · 151.495"><b>147.98</b><small>142.17 – 151.49</small><i style="width:90.73%"></i></td><td class="" title="161.295 · 149.750 · 163.099 · 166.251 · 201.013"><b>163.10</b><small>149.75 – 201.01</small><i style="width:100.00%"></i></td></tr><tr><th>Библиотека CMake</th><td class="best" title="189.419 · 187.480 · 173.752 · 190.125 · 208.694"><b>189.42</b><small>173.75 – 208.69</small><i style="width:92.19%"></i></td><td class="" title="211.093 · 197.841 · 181.867 · 205.468 · 214.455"><b>205.47</b><small>181.87 – 214.46</small><i style="width:100.00%"></i></td><td class="" title="184.236 · 171.905 · 212.776 · 196.743 · 204.851"><b>196.74</b><small>171.90 – 212.78</small><i style="width:95.75%"></i></td></tr><tr><th>Real · Lua 5.4.7 CLI</th><td class="best" title="1291.315 · 1237.854 · 1585.873 · 1233.009 · 1706.310"><b>1291.32</b><small>1233.01 – 1706.31</small><i style="width:96.28%"></i></td><td class="" title="1290.256 · 1328.761 · 1273.330 · 1368.563 · 1417.636"><b>1328.76</b><small>1273.33 – 1417.64</small><i style="width:99.08%"></i></td><td class="" title="1276.374 · 1341.145 · 1287.251 · 1789.958 · 1403.982"><b>1341.14</b><small>1276.37 – 1789.96</small><i style="width:100.00%"></i></td></tr><tr><th>Real · SQLite 3 CLI</th><td class="best" title="2234.455 · 2203.485 · 2256.278 · 2412.653 · 2441.410"><b>2256.28</b><small>2203.49 – 2441.41</small><i style="width:95.79%"></i></td><td class="" title="2273.928 · 2264.001 · 2255.283 · 2390.537 · 2526.328"><b>2273.93</b><small>2255.28 – 2526.33</small><i style="width:96.53%"></i></td><td class="" title="2322.736 · 2307.742 · 2355.555 · 2431.209 · 2568.456"><b>2355.56</b><small>2307.74 – 2568.46</small><i style="width:100.00%"></i></td></tr><tr><th>Real · Zstandard 1.5.7 CLI</th><td class="focus" title="4374.917 · 3818.480 · 3789.364 · 4140.721 · 4119.682"><b>4119.68</b><small>3789.36 – 4374.92</small><i style="width:100.00%"></i></td><td class="best" title="3910.347 · 3840.878 · 3892.426 · 4152.069 · 4204.728"><b>3910.35</b><small>3840.88 – 4204.73</small><i style="width:94.92%"></i></td><td class="" title="4362.495 · 3963.563 · 4106.355 · 4211.738 · 4116.833"><b>4116.83</b><small>3963.56 – 4362.50</small><i style="width:99.93%"></i></td></tr><tr><th>Real · fmt 11.1.4 (CMake)</th><td class="best" title="441.438 · 442.525 · 433.082 · 496.827 · 514.970"><b>442.52</b><small>433.08 – 514.97</small><i style="width:87.16%"></i></td><td class="" title="507.744 · 449.828 · 457.359 · 516.117 · 539.980"><b>507.74</b><small>449.83 – 539.98</small><i style="width:100.00%"></i></td><td class="" title="458.219 · 457.989 · 470.065 · 470.805 · 484.210"><b>470.06</b><small>457.99 – 484.21</small><i style="width:92.58%"></i></td></tr></tbody></table></div></div></section><section><div class="sec-bar"><div class="sec-title-wrap"><h2>06 · Правка библиотеки</h2></div><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><p class="sec-note">Изменена реализация функции в одном исходном файле библиотеки.</p><div class="sec-body"><div class="scroll"><table><thead><tr><th>Проект</th><th>DCR · release</th><th>Ninja</th><th>CMake + Ninja</th></tr></thead><tbody><tr><th>Своя библиотека</th><td class="best" title="110.522 · 99.359 · 89.132 · 98.347 · 98.077"><b>98.35</b><small>89.13 – 110.52</small><i style="width:64.64%"></i></td><td class="" title="108.450 · 103.376 · 112.909 · 122.795 · 112.227"><b>112.23</b><small>103.38 – 122.79</small><i style="width:73.76%"></i></td><td class="" title="161.713 · 140.901 · 147.664 · 152.143 · 154.786"><b>152.14</b><small>140.90 – 161.71</small><i style="width:100.00%"></i></td></tr><tr><th>Workspace · 2 либы + bin</th><td class="focus" title="110.417 · 103.716 · 117.142 · 122.028 · 125.674"><b>117.14</b><small>103.72 – 125.67</small><i style="width:77.99%"></i></td><td class="best" title="108.498 · 109.049 · 105.319 · 114.314 · 112.954"><b>109.05</b><small>105.32 – 114.31</small><i style="width:72.60%"></i></td><td class="" title="150.208 · 144.380 · 146.910 · 165.311 · 176.649"><b>150.21</b><small>144.38 – 176.65</small><i style="width:100.00%"></i></td></tr><tr><th>Библиотека CMake</th><td class="focus" title="151.127 · 149.364 · 148.244 · 162.964 · 157.050"><b>151.13</b><small>148.24 – 162.96</small><i style="width:87.16%"></i></td><td class="" title="173.397 · 158.049 · 162.028 · 178.603 · 191.627"><b>173.40</b><small>158.05 – 191.63</small><i style="width:100.00%"></i></td><td class="best" title="149.910 · 140.384 · 148.343 · 156.042 · 158.846"><b>149.91</b><small>140.38 – 158.85</small><i style="width:86.45%"></i></td></tr></tbody></table></div></div></section><section><div class="sec-bar"><div class="sec-title-wrap"><h2>07 · Заголовок библиотеки</h2></div><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><p class="sec-note">Изменена константа в публичном заголовке зависимости (api.h / math_api.h).</p><div class="sec-body"><div class="scroll"><table><thead><tr><th>Проект</th><th>DCR · release</th><th>Ninja</th><th>CMake + Ninja</th></tr></thead><tbody><tr><th>Своя библиотека</th><td class="best" title="108.295 · 109.003 · 94.431 · 99.379 · 102.151"><b>102.15</b><small>94.43 – 109.00</small><i style="width:80.01%"></i></td><td class="" title="117.782 · 106.269 · 117.167 · 126.662 · 116.186"><b>117.17</b><small>106.27 – 126.66</small><i style="width:91.77%"></i></td><td class="" title="134.021 · 118.792 · 122.599 · 129.780 · 127.674"><b>127.67</b><small>118.79 – 134.02</small><i style="width:100.00%"></i></td></tr><tr><th>Workspace · 2 либы + bin</th><td class="focus" title="148.586 · 133.684 · 150.973 · 158.944 · 280.006"><b>150.97</b><small>133.68 – 280.01</small><i style="width:100.00%"></i></td><td class="best" title="116.745 · 130.822 · 113.071 · 125.901 · 118.909"><b>118.91</b><small>113.07 – 130.82</small><i style="width:78.76%"></i></td><td class="" title="148.497 · 141.934 · 150.411 · 173.060 · 170.950"><b>150.41</b><small>141.93 – 173.06</small><i style="width:99.63%"></i></td></tr><tr><th>Библиотека CMake</th><td class="focus" title="206.529 · 121.911 · 123.979 · 134.320 · 132.402"><b>132.40</b><small>121.91 – 206.53</small><i style="width:89.49%"></i></td><td class="" title="147.959 · 136.059 · 135.713 · 156.083 · 166.256"><b>147.96</b><small>135.71 – 166.26</small><i style="width:100.00%"></i></td><td class="best" title="128.144 · 120.394 · 129.580 · 148.637 · 139.582"><b>129.58</b><small>120.39 – 148.64</small><i style="width:87.58%"></i></td></tr></tbody></table></div></div></section><section><div class="sec-bar"><div class="sec-title-wrap"><h2>08 · DCR без изменений</h2></div><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><p class="sec-note">Три последовательных запуска после первой сборки. В рейтинг входит только первый.</p><div class="sec-body"><div class="scroll"><table><thead><tr><th>Проект</th><th>Первый</th><th>Второй</th><th>Третий</th></tr></thead><tbody><tr><th>C · 1 файл</th><td class="" title="8.579 · 9.184 · 7.741 · 10.296 · 8.762"><b>8.76</b><small>7.74 – 10.30</small><i style="width:100.00%"></i></td><td class="best" title="7.858 · 7.178 · 7.336 · 9.707 · 8.015"><b>7.86</b><small>7.18 – 9.71</small><i style="width:89.68%"></i></td><td class="" title="7.884 · 7.247 · 7.113 · 8.087 · 8.002"><b>7.88</b><small>7.11 – 8.09</small><i style="width:89.97%"></i></td></tr><tr><th>C · 13 файлов</th><td class="" title="9.666 · 7.985 · 8.183 · 9.509 · 8.859"><b>8.86</b><small>7.98 – 9.67</small><i style="width:100.00%"></i></td><td class="" title="8.479 · 7.368 · 7.752 · 8.344 · 8.245"><b>8.25</b><small>7.37 – 8.48</small><i style="width:93.07%"></i></td><td class="best" title="8.499 · 7.212 · 7.075 · 8.054 · 8.568"><b>8.05</b><small>7.08 – 8.57</small><i style="width:90.91%"></i></td></tr><tr><th>C++ · 7 файлов</th><td class="" title="8.006 · 7.875 · 9.255 · 9.351 · 9.246"><b>9.25</b><small>7.88 – 9.35</small><i style="width:100.00%"></i></td><td class="best" title="7.911 · 7.295 · 7.246 · 8.681 · 8.954"><b>7.91</b><small>7.25 – 8.95</small><i style="width:85.57%"></i></td><td class="" title="7.937 · 7.153 · 6.941 · 8.168 · 9.542"><b>7.94</b><small>6.94 – 9.54</small><i style="width:85.85%"></i></td></tr><tr><th>C · 64 файла</th><td class="" title="9.283 · 8.914 · 9.228 · 9.368 · 10.047"><b>9.28</b><small>8.91 – 10.05</small><i style="width:100.00%"></i></td><td class="" title="9.225 · 8.163 · 8.529 · 8.714 · 9.136"><b>8.71</b><small>8.16 – 9.23</small><i style="width:93.87%"></i></td><td class="best" title="8.441 · 8.048 · 8.344 · 8.463 · 8.911"><b>8.44</b><small>8.05 – 8.91</small><i style="width:90.93%"></i></td></tr><tr><th>Своя библиотека</th><td class="" title="11.501 · 9.915 · 9.226 · 9.734 · 9.558"><b>9.73</b><small>9.23 – 11.50</small><i style="width:100.00%"></i></td><td class="" title="10.712 · 9.043 · 8.626 · 9.017 · 8.639"><b>9.02</b><small>8.63 – 10.71</small><i style="width:92.64%"></i></td><td class="best" title="11.142 · 9.111 · 8.363 · 8.948 · 8.557"><b>8.95</b><small>8.36 – 11.14</small><i style="width:91.93%"></i></td></tr><tr><th>Workspace · 2 либы + bin</th><td class="" title="11.523 · 9.962 · 11.087 · 11.730 · 11.466"><b>11.47</b><small>9.96 – 11.73</small><i style="width:100.00%"></i></td><td class="" title="9.923 · 9.452 · 13.367 · 10.823 · 10.903"><b>10.82</b><small>9.45 – 13.37</small><i style="width:94.40%"></i></td><td class="best" title="11.597 · 9.272 · 13.013 · 10.595 · 10.160"><b>10.59</b><small>9.27 – 13.01</small><i style="width:92.40%"></i></td></tr><tr><th>Библиотека CMake</th><td class="" title="39.169 · 39.555 · 38.486 · 41.165 · 43.705"><b>39.55</b><small>38.49 – 43.70</small><i style="width:100.00%"></i></td><td class="best" title="38.224 · 36.678 · 37.843 · 40.176 · 43.137"><b>38.22</b><small>36.68 – 43.14</small><i style="width:96.63%"></i></td><td class="" title="39.520 · 41.496 · 35.684 · 39.316 · 46.242"><b>39.52</b><small>35.68 – 46.24</small><i style="width:99.91%"></i></td></tr><tr><th>Real · Lua 5.4.7 CLI</th><td class="" title="25.385 · 24.408 · 28.094 · 25.789 · 35.466"><b>25.79</b><small>24.41 – 35.47</small><i style="width:100.00%"></i></td><td class="best" title="23.766 · 23.416 · 25.043 · 24.570 · 26.151"><b>24.57</b><small>23.42 – 26.15</small><i style="width:95.27%"></i></td><td class="" title="24.907 · 22.805 · 27.184 · 24.385 · 25.822"><b>24.91</b><small>22.80 – 27.18</small><i style="width:96.58%"></i></td></tr><tr><th>Real · SQLite 3 CLI</th><td class="" title="8.293 · 8.149 · 8.121 · 9.022 · 8.931"><b>8.29</b><small>8.12 – 9.02</small><i style="width:100.00%"></i></td><td class="best" title="7.603 · 7.334 · 7.341 · 7.979 · 8.053"><b>7.60</b><small>7.33 – 8.05</small><i style="width:91.69%"></i></td><td class="" title="8.266 · 7.174 · 7.059 · 7.966 · 7.742"><b>7.74</b><small>7.06 – 8.27</small><i style="width:93.36%"></i></td></tr><tr><th>Real · Zstandard 1.5.7 CLI</th><td class="" title="11.448 · 10.661 · 10.433 · 11.286 · 11.182"><b>11.18</b><small>10.43 – 11.45</small><i style="width:100.00%"></i></td><td class="" title="10.941 · 10.047 · 9.858 · 10.622 · 10.412"><b>10.41</b><small>9.86 – 10.94</small><i style="width:93.11%"></i></td><td class="best" title="11.342 · 9.630 · 9.585 · 10.434 · 10.179"><b>10.18</b><small>9.59 – 11.34</small><i style="width:91.03%"></i></td></tr><tr><th>Real · fmt 11.1.4 (CMake)</th><td class="" title="40.315 · 39.544 · 39.294 · 48.153 · 43.918"><b>40.31</b><small>39.29 – 48.15</small><i style="width:100.00%"></i></td><td class="best" title="38.681 · 37.647 · 36.858 · 48.058 · 42.070"><b>38.68</b><small>36.86 – 48.06</small><i style="width:95.95%"></i></td><td class="" title="38.933 · 37.596 · 37.049 · 48.130 · 42.293"><b>38.93</b><small>37.05 – 48.13</small><i style="width:96.57%"></i></td></tr></tbody></table></div></div></section><section><div class="sec-bar"><h2>Как читать результаты</h2><span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div><div class="sec-body"><ul><li>Каждая пара проекта и системы собирается в новом каталоге. Очерёдность пар перемешивается в каждом раунде. Системный кеш не сбрасывается.</li><li>Проверка результата программы, подготовка исходников и готовых .a и .so не входят во время. Каждый показанный запуск проверен. Небольшие различия могут быть шумом.</li><li>CMake и Meson включают настройку в первую сборку. Затем запускается Ninja. Входные правила Make и Ninja подготовлены заранее.</li><li>Библиотека CMake подключается в DCR через provider, в CMake через add_subdirectory. Остальные системы собирают её отдельным вызовом Ninja перед приложением.</li></ul><p class="meta">DCR · release · target\release\dcr.exe · dcr 0.10.1 (git 004ea1a) (x86_64-pc-windows-msvc) · 2719744 B</p><p class="meta">clang version 22.1.3 (https://github.com/llvm/llvm-project e9846648fd6183ee6d8cbdb4502213fcf902a211)   /   clang++ clang version 22.1.3 (https://github.com/llvm/llvm-project e9846648fd6183ee6d8cbdb4502213fcf902a211)   /   cmake version 4.5.0   /   llvm-ar LLVM (http://llvm.org/):   /   ninja 1.13.2</p></div></section><div id="end"></div></body></html>
+
+@media screen and (max-width: 680px) {
+  body { padding: 14px 12px 36px; }
+  .bench-overall__kpis, .cmake-kpis { grid-template-columns: 1fr; }
+  .ranking-bar-track { display: none; }
+  .ranking-row { grid-template-columns: 26px minmax(96px, 1fr) auto; }
+}
+</style><body><header class="bench-hero"><div class="bench-hero__meta"><span class="bench-pill bench-pill--live"><span class="bench-pill__dot"></span>DCR 0.10.2</span><span class="bench-pill">CLANG</span><span class="bench-pill">Windows AMD64</span><span class="bench-pill">2026-12-27</span><span class="bench-pill">61 сценариев · 5 раундов</span></div><h1 class="bench-hero__title">Бенчмарки DCR</h1><p class="bench-hero__lead">Вариантов: 3   ·   Сценариев: 61   ·   Повторов: 5   ·   Замеров: 1025</p><p class="bench-hero__env">AMD64 Family 25 Model 1 Stepping 1, AuthenticAMD  ·  CPU 0, 1, 2, 3  ·  clang -O2 -DNDEBUG</p></header><div class="bench-overall__kpis"><div class="overall-kpi overall-kpi--green"><div class="overall-kpi__label">Лидер рейтинга</div><div class="overall-kpi__value">Ninja</div><div class="overall-kpi__sub">Индекс 1.033× · 35/61 побед</div></div><div class="overall-kpi overall-kpi--dcr"><div class="overall-kpi__label">DCR · release</div><div class="overall-kpi__value">1.072×</div><div class="overall-kpi__sub">#2 место · 21/61 первых мест</div></div><div class="overall-kpi overall-kpi--amber"><div class="overall-kpi__label">Отставания &gt;20%</div><div class="overall-kpi__value">8 / 61</div><div class="overall-kpi__sub">сценариев у DCR · release</div></div><div class="overall-kpi overall-kpi--amber"><div class="overall-kpi__label">Компилятор</div><div class="overall-kpi__value">CLANG</div><div class="overall-kpi__sub">clang · -O2 -DNDEBUG</div></div></div><div class="bench-exec-grid"><div class="bench-card"><div class="bench-card__head"><div><h2 class="bench-card__title bench-card__title--amber">Общий рейтинг</h2><p class="bench-card__subtitle">Индекс — среднее геометрическое отношения времени к лучшему в каждом тесте. Меньше — лучше. Вес сценариев одинаковый.</p></div></div><div class="ranking-list"><div class="ranking-row ranking-row--top"><span class="ranking-row__pos">1</span><span class="ranking-row__name">Ninja</span><div class="ranking-bar-track"><div class="ranking-bar-fill" style="width:96.8%"></div></div><div class="ranking-row__metrics"><span class="ranking-row__index">1.033×</span><span class="ranking-row__wins">35/61</span><span class="ranking-row__lag">&gt;20%: 2</span></div></div><div class="ranking-row ranking-row--dcr"><span class="ranking-row__pos">2</span><span class="ranking-row__name">DCR · release</span><div class="ranking-bar-track"><div class="ranking-bar-fill" style="width:93.3%"></div></div><div class="ranking-row__metrics"><span class="ranking-row__index">1.072×</span><span class="ranking-row__wins">21/61</span><span class="ranking-row__lag">&gt;20%: 8</span></div></div><div class="ranking-row ranking-row--worst"><span class="ranking-row__pos">3</span><span class="ranking-row__name">CMake + Ninja</span><div class="ranking-bar-track"><div class="ranking-bar-fill" style="width:72.2%"></div></div><div class="ranking-row__metrics"><span class="ranking-row__index">1.386×</span><span class="ranking-row__wins">5/61</span><span class="ranking-row__lag">&gt;20%: 21</span></div></div></div></div><div class="bench-card bench-card--cmake"><div class="bench-card__head"><div><h2 class="bench-card__title">Сравнение лицом к лицу</h2><p class="bench-card__subtitle">Порог различия ±5%. Зелёный — быстрее, серый — паритет, красный — медленнее.</p></div></div><div class="cmake-kpis"><div class="cmake-kpi"><div class="cmake-kpi__value">1.29×</div><div class="cmake-kpi__label">быстрее CMake (geomean)</div></div><div class="cmake-kpi"><div class="cmake-kpi__value cmake-kpi__value--neutral">40/61</div><div class="cmake-kpi__label">сценариев быстрее CMake</div></div><div class="cmake-kpi"><div class="cmake-kpi__value">1.72×</div><div class="cmake-kpi__label">ускорение на noop</div></div></div><div class="pairwise-block"><div class="pairwise-row"><div class="pairwise-row__top"><span class="pairwise-row__name">DCR · release vs Ninja</span><div class="pairwise-row__counts"><span class="count--faster">+5</span><span class="count--similar">=39</span><span class="count--slower">−17</span><span class="count--similar">0.96×</span></div></div><div class="pairwise-bar"><div class="pairwise-bar__faster" style="width:8.2%"></div><div class="pairwise-bar__similar" style="width:63.9%"></div><div class="pairwise-bar__slower" style="width:27.9%"></div></div></div><div class="pairwise-row"><div class="pairwise-row__top"><span class="pairwise-row__name">DCR · release vs CMake + Ninja</span><div class="pairwise-row__counts"><span class="count--faster">+40</span><span class="count--similar">=18</span><span class="count--slower">−3</span><span class="count--similar">1.29×</span></div></div><div class="pairwise-bar"><div class="pairwise-bar__faster" style="width:65.6%"></div><div class="pairwise-bar__similar" style="width:29.5%"></div><div class="pairwise-bar__slower" style="width:4.9%"></div></div></div></div></div></div><div class="bench-highlights-grid"><div class="bench-card bench-card--best"><div class="bench-card__head"><div><h2 class="bench-card__title">Лучшие сценарии DCR</h2><p class="bench-card__subtitle">Топ побед DCR против ближайшего конкурента</p></div></div><ul class="highlight-list"><li class="highlight-item"><div class="highlight-item__main"><span class="highlight-item__title">Real · fmt 11.1.4 (CMake) <span class="highlight-item__step">· Без изменений</span></span><span class="highlight-item__times"><strong>20.20 мс</strong> vs CMake + Ninja 33.67 мс</span></div><div class="highlight-badge"><span class="highlight-badge__pill highlight-badge__pill--best">1.67× быстрее</span></div></li><li class="highlight-item"><div class="highlight-item__main"><span class="highlight-item__title">Библиотека CMake <span class="highlight-item__step">· Без изменений</span></span><span class="highlight-item__times"><strong>16.17 мс</strong> vs CMake + Ninja 18.97 мс</span></div><div class="highlight-badge"><span class="highlight-badge__pill highlight-badge__pill--best">1.17× быстрее</span></div></li><li class="highlight-item"><div class="highlight-item__main"><span class="highlight-item__title">Своя библиотека <span class="highlight-item__step">· Правка main</span></span><span class="highlight-item__times"><strong>161.17 мс</strong> vs CMake + Ninja 171.44 мс</span></div><div class="highlight-badge"><span class="highlight-badge__pill highlight-badge__pill--best">1.06× быстрее</span></div></li><li class="highlight-item"><div class="highlight-item__main"><span class="highlight-item__title">Своя библиотека <span class="highlight-item__step">· Общий заголовок</span></span><span class="highlight-item__times"><strong>243.25 мс</strong> vs Ninja 257.58 мс</span></div><div class="highlight-badge"><span class="highlight-badge__pill highlight-badge__pill--best">1.06× быстрее</span></div></li><li class="highlight-item"><div class="highlight-item__main"><span class="highlight-item__title">Workspace · 2 либы + bin <span class="highlight-item__step">· Общий заголовок</span></span><span class="highlight-item__times"><strong>214.47 мс</strong> vs CMake + Ninja 225.56 мс</span></div><div class="highlight-badge"><span class="highlight-badge__pill highlight-badge__pill--best">1.05× быстрее</span></div></li></ul></div><div class="bench-card bench-card--worst"><div class="bench-card__head"><div><h2 class="bench-card__title">Где есть запас для роста</h2><p class="bench-card__subtitle">Наибольшие отставания от лидера строки</p></div></div><ul class="highlight-list"><li class="highlight-item"><div class="highlight-item__main"><span class="highlight-item__title">Своя библиотека <span class="highlight-item__step">· Без изменений</span></span><span class="highlight-item__times"><strong>14.12 мс</strong> vs Ninja 9.09 мс</span></div><div class="highlight-badge"><span class="highlight-badge__pill highlight-badge__pill--worst">1.55× медленнее</span></div></li><li class="highlight-item"><div class="highlight-item__main"><span class="highlight-item__title">Real · SQLite 3 CLI <span class="highlight-item__step">· Без изменений</span></span><span class="highlight-item__times"><strong>11.93 мс</strong> vs Ninja 7.95 мс</span></div><div class="highlight-badge"><span class="highlight-badge__pill highlight-badge__pill--worst">1.50× медленнее</span></div></li><li class="highlight-item"><div class="highlight-item__main"><span class="highlight-item__title">Workspace · 2 либы + bin <span class="highlight-item__step">· Без изменений</span></span><span class="highlight-item__times"><strong>13.96 мс</strong> vs Ninja 9.39 мс</span></div><div class="highlight-badge"><span class="highlight-badge__pill highlight-badge__pill--worst">1.49× медленнее</span></div></li><li class="highlight-item"><div class="highlight-item__main"><span class="highlight-item__title">C · 1 файл <span class="highlight-item__step">· Без изменений</span></span><span class="highlight-item__times"><strong>11.27 мс</strong> vs Ninja 7.68 мс</span></div><div class="highlight-badge"><span class="highlight-badge__pill highlight-badge__pill--worst">1.47× медленнее</span></div></li><li class="highlight-item"><div class="highlight-item__main"><span class="highlight-item__title">C++ · 7 файлов <span class="highlight-item__step">· Без изменений</span></span><span class="highlight-item__times"><strong>11.61 мс</strong> vs Ninja 8.31 мс</span></div><div class="highlight-badge"><span class="highlight-badge__pill highlight-badge__pill--worst">1.40× медленнее</span></div></li></ul></div></div><div class="tables-toolbar"><div class="tables-header"><div class="suite-filters" role="group" aria-label="Фильтр проектов"><button class="suite-filter" data-filter="all" aria-pressed="true" onclick="filterSuite('all', this)">Все</button><button class="suite-filter" data-filter="synthetic" aria-pressed="false" onclick="filterSuite('synthetic', this)">Синтетика</button><button class="suite-filter" data-filter="real" aria-pressed="false" onclick="filterSuite('real', this)">Реальные</button></div><div class="legend-actions"><button class="tool-btn" onclick="document.body.classList.toggle('compact')">Разброс min–max</button><button class="tool-btn" onclick="document.body.classList.toggle('light')">Светлая / тёмная</button></div></div><div class="table-legend"><span class="legend-item"><span class="legend-swatch legend-swatch--dcr"></span>Колонка DCR</span><span class="legend-item"><span class="legend-swatch legend-swatch--top1"></span>Лучший результат (#1)</span><span class="legend-item"><span class="legend-swatch legend-swatch--worst"></span>Медленнее всех в строке</span><span class="legend-item"><span class="legend-rank-sample">1</span>Место в строке</span></div><div class="step-jump-nav"><span class="step-jump-label">Перейти:</span><a class="step-jump-chip" href="#step-clean">01 · Первая сборка</a><a class="step-jump-chip" href="#step-rebuild">02 · Полная пересборка</a><a class="step-jump-chip" href="#step-noop">03 · Без изменений</a><a class="step-jump-chip" href="#step-source">04 · Правка main</a><a class="step-jump-chip" href="#step-header">05 · Общий заголовок</a><a class="step-jump-chip" href="#step-library">06 · Правка библиотеки</a><a class="step-jump-chip" href="#step-dep_header">07 · Заголовок библиотеки</a></div></div><section class="bench-step-section" id="step-clean"><div class="bench-step-head"><h2 class="bench-step-title">01 · Первая сборка</h2><p class="bench-step-desc">Новый каталог. Время конфигурации генераторов включено.</p></div><div class="bench-table-scroll"><table class="bench-table"><thead><tr><th>Проект</th><th class="bench-th--dcr">DCR · release</th><th>Ninja</th><th>CMake + Ninja</th></tr></thead><tbody><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 1 файл</div></th><td class="bench-td--metric bench-td--dcr" title="187.562 · 172.590 · 164.574 · 169.259 · 194.848"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">172.59 мс</span><span class="bench-cell__ratio">1.10×</span><span class="bench-cell__spread">164.57–194.85</span></div></td><td class="bench-td--metric" title="143.334 · 150.196 · 179.465 · 157.445 · 171.655"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">157.45 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">143.33–179.47</span></div></td><td class="bench-td--metric" title="891.733 · 906.764 · 913.544 · 920.913 · 894.537"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">906.76 мс</span><span class="bench-cell__ratio">5.76×</span><span class="bench-cell__spread">891.73–920.91</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 13 файлов</div></th><td class="bench-td--metric bench-td--dcr" title="269.660 · 248.710 · 247.496 · 262.292 · 272.767"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">262.29 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">247.50–272.77</span></div></td><td class="bench-td--metric" title="5926.933 · 273.244 · 262.837 · 289.606 · 242.698"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">273.24 мс</span><span class="bench-cell__ratio">1.04×</span><span class="bench-cell__spread">242.70–5926.93</span></div></td><td class="bench-td--metric" title="1013.190 · 1024.961 · 1031.096 · 1003.217 · 1011.362"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">1013.19 мс</span><span class="bench-cell__ratio">3.86×</span><span class="bench-cell__spread">1003.22–1031.10</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C++ · 7 файлов</div></th><td class="bench-td--metric bench-td--dcr" title="1356.258 · 1232.128 · 1243.150 · 1264.429 · 1236.656"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">1243.15 мс</span><span class="bench-cell__ratio">1.00×</span><span class="bench-cell__spread">1232.13–1356.26</span></div></td><td class="bench-td--metric" title="4663.583 · 1239.501 · 1220.229 · 1226.476 · 1257.014"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">1239.50 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">1220.23–4663.58</span></div></td><td class="bench-td--metric" title="2682.837 · 3402.660 · 2713.388 · 2671.579 · 2653.881"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">2682.84 мс</span><span class="bench-cell__ratio">2.16×</span><span class="bench-cell__spread">2653.88–3402.66</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 64 файла</div></th><td class="bench-td--metric bench-td--dcr" title="740.669 · 738.850 · 725.816 · 735.043 · 724.426"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">735.04 мс</span><span class="bench-cell__ratio">1.01×</span><span class="bench-cell__spread">724.43–740.67</span></div></td><td class="bench-td--metric" title="724.242 · 732.002 · 729.234 · 724.039 · 710.342"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">724.24 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">710.34–732.00</span></div></td><td class="bench-td--metric" title="1679.241 · 1529.317 · 1486.711 · 1501.857 · 1530.733"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">1529.32 мс</span><span class="bench-cell__ratio">2.11×</span><span class="bench-cell__spread">1486.71–1679.24</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Своя библиотека</div></th><td class="bench-td--metric bench-td--dcr" title="305.586 · 310.632 · 318.589 · 301.443 · 306.365"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">306.37 мс</span><span class="bench-cell__ratio">1.02×</span><span class="bench-cell__spread">301.44–318.59</span></div></td><td class="bench-td--metric" title="264.743 · 287.385 · 300.853 · 315.406 · 309.693"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">300.85 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">264.74–315.41</span></div></td><td class="bench-td--metric" title="1323.576 · 1121.793 · 1093.229 · 1059.295 · 1081.244"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">1093.23 мс</span><span class="bench-cell__ratio">3.63×</span><span class="bench-cell__spread">1059.29–1323.58</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Workspace · 2 либы + bin</div></th><td class="bench-td--metric bench-td--dcr" title="305.741 · 315.809 · 319.251 · 357.086 · 341.949"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">319.25 мс</span><span class="bench-cell__ratio">1.05×</span><span class="bench-cell__spread">305.74–357.09</span></div></td><td class="bench-td--metric" title="295.909 · 304.747 · 299.552 · 310.111 · 325.784"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">304.75 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">295.91–325.78</span></div></td><td class="bench-td--metric" title="1089.896 · 1113.964 · 1101.856 · 1070.146 · 1052.308"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">1089.90 мс</span><span class="bench-cell__ratio">3.58×</span><span class="bench-cell__spread">1052.31–1113.96</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Библиотека CMake</div></th><td class="bench-td--metric bench-td--dcr" title="1202.169 · 1211.738 · 1124.896 · 1186.907 · 1170.292"><div class="bench-cell bench-cell--dcr bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">1186.91 мс</span><span class="bench-cell__ratio">1.09×</span><span class="bench-cell__spread">1124.90–1211.74</span></div></td><td class="bench-td--metric" title="3179.830 · 1258.618 · 1110.272 · 1101.835 · 1103.033"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">1110.27 мс</span><span class="bench-cell__ratio">1.02×</span><span class="bench-cell__spread">1101.84–3179.83</span></div></td><td class="bench-td--metric" title="1090.331 · 1097.149 · 1089.249 · 1118.333 · 1090.208"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">1090.33 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">1089.25–1118.33</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · Lua 5.4.7 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="2126.458 · 2161.270 · 2110.819 · 2165.060 · 2109.422"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">2126.46 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">2109.42–2165.06</span></div></td><td class="bench-td--metric" title="2184.915 · 2186.589 · 3545.681 · 2168.730 · 2140.973"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">2184.92 мс</span><span class="bench-cell__ratio">1.03×</span><span class="bench-cell__spread">2140.97–3545.68</span></div></td><td class="bench-td--metric" title="3193.138 · 2971.468 · 2893.356 · 2932.280 · 2951.242"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">2951.24 мс</span><span class="bench-cell__ratio">1.39×</span><span class="bench-cell__spread">2893.36–3193.14</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · SQLite 3 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="17566.299 · 17835.678 · 17539.233 · 17436.022 · 17539.630"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">17539.63 мс</span><span class="bench-cell__ratio">1.01×</span><span class="bench-cell__spread">17436.02–17835.68</span></div></td><td class="bench-td--metric" title="17478.144 · 17450.669 · 17470.482 · 17348.559 · 17372.087"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">17450.67 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">17348.56–17478.14</span></div></td><td class="bench-td--metric" title="20737.980 · 18319.415 · 18274.284 · 18228.730 · 18201.773"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">18274.28 мс</span><span class="bench-cell__ratio">1.05×</span><span class="bench-cell__spread">18201.77–20737.98</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · Zstandard 1.5.7 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="11078.867 · 10155.530 · 10031.391 · 10015.297 · 10039.972"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">10039.97 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">10015.30–11078.87</span></div></td><td class="bench-td--metric" title="10176.567 · 14607.246 · 10182.937 · 10253.139 · 10113.986"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">10182.94 мс</span><span class="bench-cell__ratio">1.01×</span><span class="bench-cell__spread">10113.99–14607.25</span></div></td><td class="bench-td--metric" title="10931.111 · 11102.099 · 10965.502 · 10978.299 · 11048.819"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">10978.30 мс</span><span class="bench-cell__ratio">1.09×</span><span class="bench-cell__spread">10931.11–11102.10</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · fmt 11.1.4 (CMake)<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="4901.426 · 5072.729 · 4878.097 · 4907.168 · 4910.600"><div class="bench-cell bench-cell--dcr bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">4907.17 мс</span><span class="bench-cell__ratio">1.11×</span><span class="bench-cell__spread">4878.10–5072.73</span></div></td><td class="bench-td--metric" title="7851.032 · 4759.612 · 4797.357 · 4786.752 · 4848.934"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">4797.36 мс</span><span class="bench-cell__ratio">1.09×</span><span class="bench-cell__spread">4759.61–7851.03</span></div></td><td class="bench-td--metric" title="4404.086 · 4439.335 · 4501.118 · 4372.182 · 4333.096"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">4404.09 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">4333.10–4501.12</span></div></td></tr></tbody></table></div></section><section class="bench-step-section" id="step-rebuild"><div class="bench-step-head"><h2 class="bench-step-title">02 · Полная пересборка</h2><p class="bench-step-desc">Объекты, собранные архивы и приложение удалены. Конфигурация сохранена.</p></div><div class="bench-table-scroll"><table class="bench-table"><thead><tr><th>Проект</th><th class="bench-th--dcr">DCR · release</th><th>Ninja</th><th>CMake + Ninja</th></tr></thead><tbody><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 1 файл</div></th><td class="bench-td--metric bench-td--dcr" title="170.612 · 160.514 · 144.911 · 145.459 · 150.312"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">150.31 мс</span><span class="bench-cell__ratio">1.02×</span><span class="bench-cell__spread">144.91–170.61</span></div></td><td class="bench-td--metric" title="142.119 · 158.407 · 147.108 · 158.770 · 146.971"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">147.11 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">142.12–158.77</span></div></td><td class="bench-td--metric" title="160.015 · 158.669 · 165.382 · 169.618 · 156.815"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">160.02 мс</span><span class="bench-cell__ratio">1.09×</span><span class="bench-cell__spread">156.81–169.62</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 13 файлов</div></th><td class="bench-td--metric bench-td--dcr" title="237.703 · 239.874 · 245.422 · 251.673 · 241.926"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">241.93 мс</span><span class="bench-cell__ratio">1.02×</span><span class="bench-cell__spread">237.70–251.67</span></div></td><td class="bench-td--metric" title="271.091 · 228.944 · 229.544 · 237.917 · 241.373"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">237.92 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">228.94–271.09</span></div></td><td class="bench-td--metric" title="264.845 · 265.741 · 269.559 · 278.186 · 252.780"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">265.74 мс</span><span class="bench-cell__ratio">1.12×</span><span class="bench-cell__spread">252.78–278.19</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C++ · 7 файлов</div></th><td class="bench-td--metric bench-td--dcr" title="1338.905 · 1230.062 · 1219.174 · 1213.885 · 1216.595"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">1219.17 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">1213.89–1338.90</span></div></td><td class="bench-td--metric" title="1230.310 · 1207.230 · 1223.432 · 1222.849 · 1234.281"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">1223.43 мс</span><span class="bench-cell__ratio">1.00×</span><span class="bench-cell__spread">1207.23–1234.28</span></div></td><td class="bench-td--metric" title="1342.531 · 1239.849 · 1248.623 · 1246.935 · 1260.184"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">1248.62 мс</span><span class="bench-cell__ratio">1.02×</span><span class="bench-cell__spread">1239.85–1342.53</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 64 файла</div></th><td class="bench-td--metric bench-td--dcr" title="693.629 · 683.558 · 693.074 · 696.457 · 684.561"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">693.07 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">683.56–696.46</span></div></td><td class="bench-td--metric" title="722.574 · 725.386 · 713.226 · 716.846 · 704.382"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">716.85 мс</span><span class="bench-cell__ratio">1.03×</span><span class="bench-cell__spread">704.38–725.39</span></div></td><td class="bench-td--metric" title="859.140 · 793.266 · 859.917 · 742.056 · 778.974"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">793.27 мс</span><span class="bench-cell__ratio">1.14×</span><span class="bench-cell__spread">742.06–859.92</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Своя библиотека</div></th><td class="bench-td--metric bench-td--dcr" title="294.180 · 341.495 · 302.693 · 320.927 · 289.352"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">302.69 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">289.35–341.50</span></div></td><td class="bench-td--metric" title="281.505 · 321.177 · 288.271 · 354.162 · 308.779"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">308.78 мс</span><span class="bench-cell__ratio">1.02×</span><span class="bench-cell__spread">281.50–354.16</span></div></td><td class="bench-td--metric" title="351.137 · 371.310 · 323.892 · 325.464 · 348.841"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">348.84 мс</span><span class="bench-cell__ratio">1.15×</span><span class="bench-cell__spread">323.89–371.31</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Workspace · 2 либы + bin</div></th><td class="bench-td--metric bench-td--dcr" title="310.147 · 293.672 · 305.982 · 307.900 · 298.553"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">305.98 мс</span><span class="bench-cell__ratio">1.05×</span><span class="bench-cell__spread">293.67–310.15</span></div></td><td class="bench-td--metric" title="291.494 · 317.502 · 290.898 · 323.635 · 285.262"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">291.49 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">285.26–323.64</span></div></td><td class="bench-td--metric" title="343.776 · 344.865 · 342.231 · 338.627 · 345.495"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">343.78 мс</span><span class="bench-cell__ratio">1.18×</span><span class="bench-cell__spread">338.63–345.50</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Библиотека CMake</div></th><td class="bench-td--metric bench-td--dcr" title="344.035 · 353.485 · 345.697 · 357.024 · 358.001"><div class="bench-cell bench-cell--dcr bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">353.49 мс</span><span class="bench-cell__ratio">1.04×</span><span class="bench-cell__spread">344.04–358.00</span></div></td><td class="bench-td--metric" title="350.885 · 411.296 · 343.040 · 348.831 · 348.367"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">348.83 мс</span><span class="bench-cell__ratio">1.03×</span><span class="bench-cell__spread">343.04–411.30</span></div></td><td class="bench-td--metric" title="339.283 · 357.806 · 339.447 · 338.563 · 329.672"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">339.28 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">329.67–357.81</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · Lua 5.4.7 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="2079.381 · 2108.907 · 2070.464 · 2099.799 · 2078.275"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">2079.38 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">2070.46–2108.91</span></div></td><td class="bench-td--metric" title="2150.205 · 2163.346 · 2206.023 · 2145.247 · 2155.769"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">2155.77 мс</span><span class="bench-cell__ratio">1.04×</span><span class="bench-cell__spread">2145.25–2206.02</span></div></td><td class="bench-td--metric" title="2253.229 · 2213.298 · 2212.749 · 2220.340 · 2207.349"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">2213.30 мс</span><span class="bench-cell__ratio">1.06×</span><span class="bench-cell__spread">2207.35–2253.23</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · SQLite 3 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="17561.729 · 17700.560 · 17485.733 · 17436.648 · 17383.204"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">17485.73 мс</span><span class="bench-cell__ratio">1.00×</span><span class="bench-cell__spread">17383.20–17700.56</span></div></td><td class="bench-td--metric" title="17485.787 · 17475.495 · 17427.939 · 17389.261 · 17563.704"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">17475.50 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">17389.26–17563.70</span></div></td><td class="bench-td--metric" title="17880.278 · 20008.397 · 17517.696 · 17503.950 · 17596.064"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">17596.06 мс</span><span class="bench-cell__ratio">1.01×</span><span class="bench-cell__spread">17503.95–20008.40</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · Zstandard 1.5.7 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="11160.690 · 10119.088 · 10006.897 · 9999.996 · 10040.501"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">10040.50 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">10000.00–11160.69</span></div></td><td class="bench-td--metric" title="10136.688 · 14934.590 · 10165.450 · 10195.616 · 10090.994"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">10165.45 мс</span><span class="bench-cell__ratio">1.01×</span><span class="bench-cell__spread">10090.99–14934.59</span></div></td><td class="bench-td--metric" title="10130.979 · 10228.068 · 10184.246 · 10300.629 · 10178.441"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">10184.25 мс</span><span class="bench-cell__ratio">1.01×</span><span class="bench-cell__spread">10130.98–10300.63</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · fmt 11.1.4 (CMake)<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="3064.610 · 3123.325 · 3077.534 · 3032.197 · 3095.811"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">3077.53 мс</span><span class="bench-cell__ratio">1.15×</span><span class="bench-cell__spread">3032.20–3123.32</span></div></td><td class="bench-td--metric" title="3062.742 · 3078.200 · 3088.499 · 3086.882 · 3126.348"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">3086.88 мс</span><span class="bench-cell__ratio">1.16×</span><span class="bench-cell__spread">3062.74–3126.35</span></div></td><td class="bench-td--metric" title="2686.741 · 2689.922 · 2617.477 · 2671.297 · 2661.785"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">2671.30 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">2617.48–2689.92</span></div></td></tr></tbody></table></div></section><section class="bench-step-section" id="step-noop"><div class="bench-step-head"><h2 class="bench-step-title">03 · Без изменений</h2><p class="bench-step-desc">Первый повтор сразу после успешной сборки.</p></div><div class="bench-table-scroll"><table class="bench-table"><thead><tr><th>Проект</th><th class="bench-th--dcr">DCR · release</th><th>Ninja</th><th>CMake + Ninja</th></tr></thead><tbody><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 1 файл</div></th><td class="bench-td--metric bench-td--dcr" title="11.079 · 11.223 · 11.274 · 11.422 · 11.433"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">11.27 мс</span><span class="bench-cell__ratio">1.47×</span><span class="bench-cell__spread">11.08–11.43</span></div></td><td class="bench-td--metric" title="7.553 · 7.616 · 7.742 · 9.746 · 7.684"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">7.68 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">7.55–9.75</span></div></td><td class="bench-td--metric" title="17.540 · 15.659 · 15.356 · 17.020 · 15.376"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">15.66 мс</span><span class="bench-cell__ratio">2.04×</span><span class="bench-cell__spread">15.36–17.54</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 13 файлов</div></th><td class="bench-td--metric bench-td--dcr" title="11.754 · 11.850 · 11.914 · 11.689 · 11.746"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">11.75 мс</span><span class="bench-cell__ratio">1.35×</span><span class="bench-cell__spread">11.69–11.91</span></div></td><td class="bench-td--metric" title="9.723 · 8.558 · 8.510 · 8.719 · 8.703"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">8.70 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">8.51–9.72</span></div></td><td class="bench-td--metric" title="17.524 · 18.808 · 17.363 · 17.099 · 17.317"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">17.36 мс</span><span class="bench-cell__ratio">2.00×</span><span class="bench-cell__spread">17.10–18.81</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C++ · 7 файлов</div></th><td class="bench-td--metric bench-td--dcr" title="12.425 · 11.765 · 11.418 · 11.508 · 11.607"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">11.61 мс</span><span class="bench-cell__ratio">1.40×</span><span class="bench-cell__spread">11.42–12.43</span></div></td><td class="bench-td--metric" title="8.310 · 8.089 · 8.243 · 9.540 · 8.719"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">8.31 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">8.09–9.54</span></div></td><td class="bench-td--metric" title="20.078 · 19.935 · 19.222 · 19.768 · 19.331"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">19.77 мс</span><span class="bench-cell__ratio">2.38×</span><span class="bench-cell__spread">19.22–20.08</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 64 файла</div></th><td class="bench-td--metric bench-td--dcr" title="13.148 · 13.425 · 14.208 · 14.361 · 13.291"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">13.42 мс</span><span class="bench-cell__ratio">1.05×</span><span class="bench-cell__spread">13.15–14.36</span></div></td><td class="bench-td--metric" title="12.732 · 12.631 · 12.751 · 13.254 · 12.709"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">12.73 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">12.63–13.25</span></div></td><td class="bench-td--metric" title="25.970 · 25.386 · 25.189 · 25.160 · 26.281"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">25.39 мс</span><span class="bench-cell__ratio">1.99×</span><span class="bench-cell__spread">25.16–26.28</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Своя библиотека</div></th><td class="bench-td--metric bench-td--dcr" title="14.442 · 13.849 · 14.145 · 14.115 · 13.783"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">14.12 мс</span><span class="bench-cell__ratio">1.55×</span><span class="bench-cell__spread">13.78–14.44</span></div></td><td class="bench-td--metric" title="9.090 · 9.238 · 9.088 · 9.056 · 9.026"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">9.09 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">9.03–9.24</span></div></td><td class="bench-td--metric" title="27.639 · 19.789 · 18.535 · 19.056 · 18.689"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">19.06 мс</span><span class="bench-cell__ratio">2.10×</span><span class="bench-cell__spread">18.54–27.64</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Workspace · 2 либы + bin</div></th><td class="bench-td--metric bench-td--dcr" title="14.613 · 13.886 · 14.432 · 13.835 · 13.957"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">13.96 мс</span><span class="bench-cell__ratio">1.49×</span><span class="bench-cell__spread">13.83–14.61</span></div></td><td class="bench-td--metric" title="9.906 · 9.521 · 9.390 · 9.310 · 9.322"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">9.39 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">9.31–9.91</span></div></td><td class="bench-td--metric" title="19.128 · 19.284 · 19.158 · 19.124 · 19.119"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">19.13 мс</span><span class="bench-cell__ratio">2.04×</span><span class="bench-cell__spread">19.12–19.28</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Библиотека CMake</div></th><td class="bench-td--metric bench-td--dcr" title="15.853 · 16.634 · 16.168 · 16.159 · 16.699"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">16.17 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">15.85–16.70</span></div></td><td class="bench-td--metric" title="21.918 · 25.345 · 21.444 · 21.819 · 21.624"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">21.82 мс</span><span class="bench-cell__ratio">1.35×</span><span class="bench-cell__spread">21.44–25.34</span></div></td><td class="bench-td--metric" title="19.055 · 20.305 · 18.967 · 18.889 · 18.755"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">18.97 мс</span><span class="bench-cell__ratio">1.17×</span><span class="bench-cell__spread">18.75–20.31</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · Lua 5.4.7 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="14.522 · 16.007 · 14.432 · 14.543 · 17.277"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">14.54 мс</span><span class="bench-cell__ratio">1.35×</span><span class="bench-cell__spread">14.43–17.28</span></div></td><td class="bench-td--metric" title="10.781 · 10.796 · 11.721 · 10.868 · 10.634"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">10.80 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">10.63–11.72</span></div></td><td class="bench-td--metric" title="35.134 · 36.239 · 35.879 · 35.363 · 35.292"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">35.36 мс</span><span class="bench-cell__ratio">3.28×</span><span class="bench-cell__spread">35.13–36.24</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · SQLite 3 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="11.861 · 12.304 · 11.659 · 11.934 · 12.388"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">11.93 мс</span><span class="bench-cell__ratio">1.50×</span><span class="bench-cell__spread">11.66–12.39</span></div></td><td class="bench-td--metric" title="9.260 · 7.841 · 7.939 · 8.746 · 7.950"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">7.95 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">7.84–9.26</span></div></td><td class="bench-td--metric" title="31.009 · 30.863 · 31.031 · 31.269 · 30.797"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">31.01 мс</span><span class="bench-cell__ratio">3.90×</span><span class="bench-cell__spread">30.80–31.27</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · Zstandard 1.5.7 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="18.460 · 16.750 · 16.384 · 16.386 · 16.531"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">16.53 мс</span><span class="bench-cell__ratio">1.28×</span><span class="bench-cell__spread">16.38–18.46</span></div></td><td class="bench-td--metric" title="12.737 · 18.059 · 12.878 · 12.887 · 12.834"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">12.88 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">12.74–18.06</span></div></td><td class="bench-td--metric" title="42.989 · 43.528 · 43.605 · 42.990 · 42.938"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">42.99 мс</span><span class="bench-cell__ratio">3.34×</span><span class="bench-cell__spread">42.94–43.61</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · fmt 11.1.4 (CMake)<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="20.305 · 20.136 · 20.291 · 20.018 · 20.196"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">20.20 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">20.02–20.31</span></div></td><td class="bench-td--metric" title="117.987 · 41.342 · 41.004 · 40.730 · 40.317"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">41.00 мс</span><span class="bench-cell__ratio">2.03×</span><span class="bench-cell__spread">40.32–117.99</span></div></td><td class="bench-td--metric" title="33.467 · 33.736 · 33.519 · 33.880 · 33.665"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">33.67 мс</span><span class="bench-cell__ratio">1.67×</span><span class="bench-cell__spread">33.47–33.88</span></div></td></tr></tbody></table></div></section><section class="bench-step-section" id="step-source"><div class="bench-step-head"><h2 class="bench-step-title">04 · Правка main</h2><p class="bench-step-desc">Изменено выражение в main.c или main.cpp.</p></div><div class="bench-table-scroll"><table class="bench-table"><thead><tr><th>Проект</th><th class="bench-th--dcr">DCR · release</th><th>Ninja</th><th>CMake + Ninja</th></tr></thead><tbody><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 1 файл</div></th><td class="bench-td--metric bench-td--dcr" title="155.475 · 138.662 · 171.136 · 133.906 · 175.132"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">155.47 мс</span><span class="bench-cell__ratio">1.02×</span><span class="bench-cell__spread">133.91–175.13</span></div></td><td class="bench-td--metric" title="151.233 · 152.925 · 192.532 · 139.417 · 171.222"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">152.93 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">139.42–192.53</span></div></td><td class="bench-td--metric" title="166.596 · 166.921 · 176.556 · 164.773 · 160.145"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">166.60 мс</span><span class="bench-cell__ratio">1.09×</span><span class="bench-cell__spread">160.15–176.56</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 13 файлов</div></th><td class="bench-td--metric bench-td--dcr" title="176.202 · 156.305 · 146.572 · 178.523 · 183.194"><div class="bench-cell bench-cell--dcr bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">176.20 мс</span><span class="bench-cell__ratio">1.03×</span><span class="bench-cell__spread">146.57–183.19</span></div></td><td class="bench-td--metric" title="173.625 · 142.439 · 197.066 · 156.411 · 194.137"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">173.62 мс</span><span class="bench-cell__ratio">1.01×</span><span class="bench-cell__spread">142.44–197.07</span></div></td><td class="bench-td--metric" title="172.439 · 171.574 · 170.923 · 180.068 · 171.609"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">171.61 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">170.92–180.07</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C++ · 7 файлов</div></th><td class="bench-td--metric bench-td--dcr" title="186.702 · 164.564 · 145.909 · 168.144 · 163.893"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">164.56 мс</span><span class="bench-cell__ratio">1.10×</span><span class="bench-cell__spread">145.91–186.70</span></div></td><td class="bench-td--metric" title="149.887 · 159.672 · 144.641 · 161.806 · 145.828"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">149.89 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">144.64–161.81</span></div></td><td class="bench-td--metric" title="202.506 · 195.581 · 182.566 · 176.319 · 176.282"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">182.57 мс</span><span class="bench-cell__ratio">1.22×</span><span class="bench-cell__spread">176.28–202.51</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 64 файла</div></th><td class="bench-td--metric bench-td--dcr" title="191.379 · 178.892 · 179.894 · 174.706 · 172.594"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">178.89 мс</span><span class="bench-cell__ratio">1.08×</span><span class="bench-cell__spread">172.59–191.38</span></div></td><td class="bench-td--metric" title="167.101 · 165.553 · 165.090 · 163.280 · 183.587"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">165.55 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">163.28–183.59</span></div></td><td class="bench-td--metric" title="209.305 · 190.085 · 192.450 · 193.660 · 228.066"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">193.66 мс</span><span class="bench-cell__ratio">1.17×</span><span class="bench-cell__spread">190.09–228.07</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Своя библиотека</div></th><td class="bench-td--metric bench-td--dcr" title="171.465 · 161.170 · 185.878 · 156.090 · 156.179"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">161.17 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">156.09–185.88</span></div></td><td class="bench-td--metric" title="194.287 · 182.821 · 171.598 · 191.138 · 143.092"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">182.82 мс</span><span class="bench-cell__ratio">1.13×</span><span class="bench-cell__spread">143.09–194.29</span></div></td><td class="bench-td--metric" title="201.911 · 168.803 · 169.553 · 171.439 · 172.169"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">171.44 мс</span><span class="bench-cell__ratio">1.06×</span><span class="bench-cell__spread">168.80–201.91</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Workspace · 2 либы + bin</div></th><td class="bench-td--metric bench-td--dcr" title="159.206 · 146.932 · 173.019 · 198.183 · 161.827"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">161.83 мс</span><span class="bench-cell__ratio">1.08×</span><span class="bench-cell__spread">146.93–198.18</span></div></td><td class="bench-td--metric" title="176.799 · 177.582 · 143.285 · 150.513 · 149.762"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">150.51 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">143.28–177.58</span></div></td><td class="bench-td--metric" title="178.801 · 171.673 · 179.305 · 176.075 · 175.350"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">176.07 мс</span><span class="bench-cell__ratio">1.17×</span><span class="bench-cell__spread">171.67–179.30</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Библиотека CMake</div></th><td class="bench-td--metric bench-td--dcr" title="153.996 · 166.816 · 162.133 · 155.359 · 164.422"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">162.13 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">154.00–166.82</span></div></td><td class="bench-td--metric" title="167.504 · 188.777 · 169.067 · 172.546 · 168.951"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">169.07 мс</span><span class="bench-cell__ratio">1.04×</span><span class="bench-cell__spread">167.50–188.78</span></div></td><td class="bench-td--metric" title="180.704 · 166.254 · 175.667 · 187.236 · 164.657"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">175.67 мс</span><span class="bench-cell__ratio">1.08×</span><span class="bench-cell__spread">164.66–187.24</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · Lua 5.4.7 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="545.848 · 560.476 · 530.812 · 538.698 · 534.140"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">538.70 мс</span><span class="bench-cell__ratio">1.02×</span><span class="bench-cell__spread">530.81–560.48</span></div></td><td class="bench-td--metric" title="528.489 · 525.375 · 553.018 · 531.937 · 523.827"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">528.49 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">523.83–553.02</span></div></td><td class="bench-td--metric" title="562.332 · 573.364 · 559.024 · 563.320 · 559.031"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">562.33 мс</span><span class="bench-cell__ratio">1.06×</span><span class="bench-cell__spread">559.02–573.36</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · SQLite 3 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="3640.493 · 3678.387 · 3650.102 · 3644.558 · 3645.884"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">3645.88 мс</span><span class="bench-cell__ratio">1.00×</span><span class="bench-cell__spread">3640.49–3678.39</span></div></td><td class="bench-td--metric" title="3687.845 · 3635.948 · 3617.190 · 3613.361 · 3635.349"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">3635.35 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">3613.36–3687.85</span></div></td><td class="bench-td--metric" title="3664.672 · 3821.277 · 3656.832 · 3696.786 · 3652.429"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">3664.67 мс</span><span class="bench-cell__ratio">1.01×</span><span class="bench-cell__spread">3652.43–3821.28</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · Zstandard 1.5.7 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="1119.996 · 1095.792 · 1052.909 · 1053.582 · 1086.615"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">1086.61 мс</span><span class="bench-cell__ratio">1.04×</span><span class="bench-cell__spread">1052.91–1120.00</span></div></td><td class="bench-td--metric" title="1043.257 · 1120.237 · 1055.920 · 1044.911 · 1035.520"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">1044.91 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">1035.52–1120.24</span></div></td><td class="bench-td--metric" title="1104.570 · 1095.598 · 1086.960 · 1094.340 · 1086.055"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">1094.34 мс</span><span class="bench-cell__ratio">1.05×</span><span class="bench-cell__spread">1086.05–1104.57</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · fmt 11.1.4 (CMake)<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="796.012 · 808.498 · 784.206 · 792.480 · 777.871"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">792.48 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">777.87–808.50</span></div></td><td class="bench-td--metric" title="803.601 · 803.983 · 810.455 · 798.946 · 802.104"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">803.60 мс</span><span class="bench-cell__ratio">1.01×</span><span class="bench-cell__spread">798.95–810.46</span></div></td><td class="bench-td--metric" title="807.619 · 795.577 · 802.287 · 821.883 · 850.943"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">807.62 мс</span><span class="bench-cell__ratio">1.02×</span><span class="bench-cell__spread">795.58–850.94</span></div></td></tr></tbody></table></div></section><section class="bench-step-section" id="step-header"><div class="bench-step-head"><h2 class="bench-step-title">05 · Общий заголовок</h2><p class="bench-step-desc">Изменена константа в common.h, который подключают все файлы приложения.</p></div><div class="bench-table-scroll"><table class="bench-table"><thead><tr><th>Проект</th><th class="bench-th--dcr">DCR · release</th><th>Ninja</th><th>CMake + Ninja</th></tr></thead><tbody><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 1 файл</div></th><td class="bench-td--metric bench-td--dcr" title="178.457 · 188.134 · 145.643 · 164.134 · 141.918"><div class="bench-cell bench-cell--dcr bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">164.13 мс</span><span class="bench-cell__ratio">1.10×</span><span class="bench-cell__spread">141.92–188.13</span></div></td><td class="bench-td--metric" title="165.106 · 147.165 · 140.374 · 148.731 · 157.141"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">148.73 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">140.37–165.11</span></div></td><td class="bench-td--metric" title="161.185 · 174.925 · 161.628 · 155.969 · 165.587"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">161.63 мс</span><span class="bench-cell__ratio">1.09×</span><span class="bench-cell__spread">155.97–174.92</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 13 файлов</div></th><td class="bench-td--metric bench-td--dcr" title="229.554 · 262.151 · 236.522 · 241.703 · 242.699"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">241.70 мс</span><span class="bench-cell__ratio">1.01×</span><span class="bench-cell__spread">229.55–262.15</span></div></td><td class="bench-td--metric" title="240.050 · 235.615 · 274.281 · 237.926 · 246.937"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">240.05 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">235.61–274.28</span></div></td><td class="bench-td--metric" title="263.950 · 267.971 · 255.040 · 261.136 · 294.580"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">263.95 мс</span><span class="bench-cell__ratio">1.10×</span><span class="bench-cell__spread">255.04–294.58</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C++ · 7 файлов</div></th><td class="bench-td--metric bench-td--dcr" title="1296.302 · 1235.897 · 1211.036 · 1230.542 · 1211.331"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">1230.54 мс</span><span class="bench-cell__ratio">1.01×</span><span class="bench-cell__spread">1211.04–1296.30</span></div></td><td class="bench-td--metric" title="1241.537 · 1241.425 · 1221.534 · 1208.763 · 1222.058"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">1222.06 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">1208.76–1241.54</span></div></td><td class="bench-td--metric" title="1345.308 · 1606.395 · 1287.222 · 1276.304 · 1256.565"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">1287.22 мс</span><span class="bench-cell__ratio">1.05×</span><span class="bench-cell__spread">1256.56–1606.39</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 64 файла</div></th><td class="bench-td--metric bench-td--dcr" title="689.115 · 700.546 · 706.884 · 705.944 · 688.772"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">700.55 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">688.77–706.88</span></div></td><td class="bench-td--metric" title="751.498 · 718.451 · 714.406 · 724.085 · 750.447"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">724.09 мс</span><span class="bench-cell__ratio">1.03×</span><span class="bench-cell__spread">714.41–751.50</span></div></td><td class="bench-td--metric" title="879.378 · 769.682 · 756.239 · 739.687 · 759.510"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">759.51 мс</span><span class="bench-cell__ratio">1.08×</span><span class="bench-cell__spread">739.69–879.38</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Своя библиотека</div></th><td class="bench-td--metric bench-td--dcr" title="240.635 · 259.467 · 270.895 · 234.041 · 243.253"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">243.25 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">234.04–270.90</span></div></td><td class="bench-td--metric" title="263.036 · 259.098 · 248.384 · 257.582 · 230.522"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">257.58 мс</span><span class="bench-cell__ratio">1.06×</span><span class="bench-cell__spread">230.52–263.04</span></div></td><td class="bench-td--metric" title="276.373 · 269.718 · 272.051 · 261.805 · 262.534"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">269.72 мс</span><span class="bench-cell__ratio">1.11×</span><span class="bench-cell__spread">261.80–276.37</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Workspace · 2 либы + bin</div></th><td class="bench-td--metric bench-td--dcr" title="203.484 · 214.472 · 249.996 · 221.524 · 209.959"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">214.47 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">203.48–250.00</span></div></td><td class="bench-td--metric" title="236.305 · 198.148 · 249.617 · 261.506 · 197.411"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">236.31 мс</span><span class="bench-cell__ratio">1.10×</span><span class="bench-cell__spread">197.41–261.51</span></div></td><td class="bench-td--metric" title="249.708 · 244.580 · 225.558 · 224.918 · 222.530"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">225.56 мс</span><span class="bench-cell__ratio">1.05×</span><span class="bench-cell__spread">222.53–249.71</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Библиотека CMake</div></th><td class="bench-td--metric bench-td--dcr" title="244.480 · 276.296 · 245.282 · 257.553 · 233.745"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">245.28 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">233.75–276.30</span></div></td><td class="bench-td--metric" title="260.136 · 331.368 · 254.893 · 245.000 · 255.583"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">255.58 мс</span><span class="bench-cell__ratio">1.04×</span><span class="bench-cell__spread">245.00–331.37</span></div></td><td class="bench-td--metric" title="258.598 · 263.900 · 288.304 · 268.093 · 273.186"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">268.09 мс</span><span class="bench-cell__ratio">1.09×</span><span class="bench-cell__spread">258.60–288.30</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · Lua 5.4.7 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="2090.776 · 2137.799 · 2088.438 · 2097.298 · 2088.082"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">2090.78 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">2088.08–2137.80</span></div></td><td class="bench-td--metric" title="2169.841 · 2158.654 · 2640.611 · 2136.656 · 2144.048"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">2158.65 мс</span><span class="bench-cell__ratio">1.03×</span><span class="bench-cell__spread">2136.66–2640.61</span></div></td><td class="bench-td--metric" title="2242.281 · 2254.829 · 2284.521 · 2203.476 · 2210.119"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">2242.28 мс</span><span class="bench-cell__ratio">1.07×</span><span class="bench-cell__spread">2203.48–2284.52</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · SQLite 3 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="3628.870 · 3661.515 · 3630.983 · 3631.920 · 3645.825"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">3631.92 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">3628.87–3661.51</span></div></td><td class="bench-td--metric" title="3658.314 · 3610.167 · 3623.329 · 3650.434 · 3637.053"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">3637.05 мс</span><span class="bench-cell__ratio">1.00×</span><span class="bench-cell__spread">3610.17–3658.31</span></div></td><td class="bench-td--metric" title="3681.519 · 3822.997 · 3665.578 · 3659.780 · 3664.983"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">3665.58 мс</span><span class="bench-cell__ratio">1.01×</span><span class="bench-cell__spread">3659.78–3823.00</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · Zstandard 1.5.7 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="7897.169 · 7867.758 · 7707.317 · 7719.463 · 7678.848"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">7719.46 мс</span><span class="bench-cell__ratio">1.00×</span><span class="bench-cell__spread">7678.85–7897.17</span></div></td><td class="bench-td--metric" title="7705.438 · 10787.802 · 8579.928 · 7642.752 · 7628.243"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">7705.44 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">7628.24–10787.80</span></div></td><td class="bench-td--metric" title="7826.420 · 7752.152 · 7703.598 · 7824.780 · 7813.797"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">7813.80 мс</span><span class="bench-cell__ratio">1.01×</span><span class="bench-cell__spread">7703.60–7826.42</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · fmt 11.1.4 (CMake)<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="775.798 · 786.928 · 802.322 · 795.696 · 784.414"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">786.93 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">775.80–802.32</span></div></td><td class="bench-td--metric" title="797.117 · 808.986 · 816.620 · 796.512 · 805.050"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">805.05 мс</span><span class="bench-cell__ratio">1.02×</span><span class="bench-cell__spread">796.51–816.62</span></div></td><td class="bench-td--metric" title="811.310 · 814.614 · 800.743 · 817.493 · 804.516"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">811.31 мс</span><span class="bench-cell__ratio">1.03×</span><span class="bench-cell__spread">800.74–817.49</span></div></td></tr></tbody></table></div></section><section class="bench-step-section" id="step-library"><div class="bench-step-head"><h2 class="bench-step-title">06 · Правка библиотеки</h2><p class="bench-step-desc">Изменена реализация функции в одном исходном файле библиотеки.</p></div><div class="bench-table-scroll"><table class="bench-table"><thead><tr><th>Проект</th><th class="bench-th--dcr">DCR · release</th><th>Ninja</th><th>CMake + Ninja</th></tr></thead><tbody><tr data-real="false"><th class="bench-td--project"><div class="project-name">Своя библиотека</div></th><td class="bench-td--metric bench-td--dcr" title="150.394 · 145.252 · 154.291 · 158.943 · 149.774"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">150.39 мс</span><span class="bench-cell__ratio">1.01×</span><span class="bench-cell__spread">145.25–158.94</span></div></td><td class="bench-td--metric" title="136.444 · 137.654 · 149.297 · 165.697 · 188.570"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">149.30 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">136.44–188.57</span></div></td><td class="bench-td--metric" title="228.207 · 204.224 · 201.150 · 209.109 · 199.115"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">204.22 мс</span><span class="bench-cell__ratio">1.37×</span><span class="bench-cell__spread">199.12–228.21</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Workspace · 2 либы + bin</div></th><td class="bench-td--metric bench-td--dcr" title="142.292 · 145.574 · 154.463 · 148.137 · 141.984"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">145.57 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">141.98–154.46</span></div></td><td class="bench-td--metric" title="152.128 · 136.831 · 148.087 · 139.728 · 186.810"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">148.09 мс</span><span class="bench-cell__ratio">1.02×</span><span class="bench-cell__spread">136.83–186.81</span></div></td><td class="bench-td--metric" title="204.668 · 201.640 · 202.798 · 200.136 · 209.635"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">202.80 мс</span><span class="bench-cell__ratio">1.39×</span><span class="bench-cell__spread">200.14–209.63</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Библиотека CMake</div></th><td class="bench-td--metric bench-td--dcr" title="202.093 · 207.547 · 200.206 · 201.351 · 206.493"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">202.09 мс</span><span class="bench-cell__ratio">1.03×</span><span class="bench-cell__spread">200.21–207.55</span></div></td><td class="bench-td--metric" title="192.934 · 204.863 · 213.579 · 189.000 · 196.154"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">196.15 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">189.00–213.58</span></div></td><td class="bench-td--metric" title="202.378 · 221.678 · 200.247 · 206.047 · 194.332"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">202.38 мс</span><span class="bench-cell__ratio">1.03×</span><span class="bench-cell__spread">194.33–221.68</span></div></td></tr></tbody></table></div></section><section class="bench-step-section" id="step-dep_header"><div class="bench-step-head"><h2 class="bench-step-title">07 · Заголовок библиотеки</h2><p class="bench-step-desc">Изменена константа в публичном заголовке зависимости (api.h / math_api.h).</p></div><div class="bench-table-scroll"><table class="bench-table"><thead><tr><th>Проект</th><th class="bench-th--dcr">DCR · release</th><th>Ninja</th><th>CMake + Ninja</th></tr></thead><tbody><tr data-real="false"><th class="bench-td--project"><div class="project-name">Своя библиотека</div></th><td class="bench-td--metric bench-td--dcr" title="163.815 · 154.408 · 150.274 · 206.489 · 158.881"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">158.88 мс</span><span class="bench-cell__ratio">1.02×</span><span class="bench-cell__spread">150.27–206.49</span></div></td><td class="bench-td--metric" title="183.611 · 155.377 · 176.869 · 152.076 · 146.996"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">155.38 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">147.00–183.61</span></div></td><td class="bench-td--metric" title="178.653 · 175.718 · 177.084 · 172.442 · 163.852"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">175.72 мс</span><span class="bench-cell__ratio">1.13×</span><span class="bench-cell__spread">163.85–178.65</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Workspace · 2 либы + bin</div></th><td class="bench-td--metric bench-td--dcr" title="234.869 · 179.221 · 183.104 · 195.173 · 163.289"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">183.10 мс</span><span class="bench-cell__ratio">1.12×</span><span class="bench-cell__spread">163.29–234.87</span></div></td><td class="bench-td--metric" title="152.746 · 157.534 · 162.909 · 188.693 · 191.291"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">162.91 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">152.75–191.29</span></div></td><td class="bench-td--metric" title="212.769 · 212.308 · 227.856 · 217.626 · 212.679"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">212.77 мс</span><span class="bench-cell__ratio">1.31×</span><span class="bench-cell__spread">212.31–227.86</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Библиотека CMake</div></th><td class="bench-td--metric bench-td--dcr" title="182.665 · 188.411 · 167.892 · 175.697 · 173.815"><div class="bench-cell bench-cell--dcr bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">175.70 мс</span><span class="bench-cell__ratio">1.07×</span><span class="bench-cell__spread">167.89–188.41</span></div></td><td class="bench-td--metric" title="163.303 · 164.860 · 171.182 · 158.326 · 163.521"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">163.52 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">158.33–171.18</span></div></td><td class="bench-td--metric" title="179.540 · 167.288 · 173.090 · 170.745 · 179.846"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">173.09 мс</span><span class="bench-cell__ratio">1.06×</span><span class="bench-cell__spread">167.29–179.85</span></div></td></tr></tbody></table></div></section><section class="bench-step-section" id="step-noop-steady"><div class="bench-step-head"><h2 class="bench-step-title">08 · DCR без изменений</h2><p class="bench-step-desc">Три последовательных запуска после первой сборки. В рейтинг входит только первый.</p></div><div class="bench-table-scroll"><table class="bench-table"><thead><tr><th>Проект</th><th>Первый</th><th>Второй</th><th>Третий</th></tr></thead><tbody><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 1 файл</div></th><td class="bench-td--metric" title="11.079 · 11.223 · 11.274 · 11.422 · 11.433"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">11.27 мс</span><span class="bench-cell__ratio">1.04×</span><span class="bench-cell__spread">11.08–11.43</span></div></td><td class="bench-td--metric" title="10.834 · 10.879 · 10.756 · 11.130 · 11.228"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">10.88 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">10.76–11.23</span></div></td><td class="bench-td--metric" title="11.864 · 11.279 · 10.852 · 10.893 · 11.988"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">11.28 мс</span><span class="bench-cell__ratio">1.04×</span><span class="bench-cell__spread">10.85–11.99</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 13 файлов</div></th><td class="bench-td--metric" title="11.754 · 11.850 · 11.914 · 11.689 · 11.746"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">11.75 мс</span><span class="bench-cell__ratio">1.05×</span><span class="bench-cell__spread">11.69–11.91</span></div></td><td class="bench-td--metric" title="11.107 · 11.204 · 11.417 · 11.311 · 11.573"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">11.31 мс</span><span class="bench-cell__ratio">1.01×</span><span class="bench-cell__spread">11.11–11.57</span></div></td><td class="bench-td--metric" title="11.282 · 11.183 · 11.219 · 11.232 · 11.169"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">11.22 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">11.17–11.28</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C++ · 7 файлов</div></th><td class="bench-td--metric" title="12.425 · 11.765 · 11.418 · 11.508 · 11.607"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">11.61 мс</span><span class="bench-cell__ratio">1.06×</span><span class="bench-cell__spread">11.42–12.43</span></div></td><td class="bench-td--metric" title="12.929 · 11.180 · 10.849 · 11.076 · 11.271"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">11.18 мс</span><span class="bench-cell__ratio">1.02×</span><span class="bench-cell__spread">10.85–12.93</span></div></td><td class="bench-td--metric" title="12.425 · 10.921 · 11.027 · 10.937 · 10.962"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">10.96 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">10.92–12.42</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 64 файла</div></th><td class="bench-td--metric" title="13.148 · 13.425 · 14.208 · 14.361 · 13.291"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">13.42 мс</span><span class="bench-cell__ratio">1.06×</span><span class="bench-cell__spread">13.15–14.36</span></div></td><td class="bench-td--metric" title="12.520 · 12.875 · 12.903 · 15.741 · 12.874"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">12.88 мс</span><span class="bench-cell__ratio">1.01×</span><span class="bench-cell__spread">12.52–15.74</span></div></td><td class="bench-td--metric" title="12.648 · 12.695 · 12.906 · 12.720 · 12.854"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">12.72 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">12.65–12.91</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Своя библиотека</div></th><td class="bench-td--metric" title="14.442 · 13.849 · 14.145 · 14.115 · 13.783"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">14.12 мс</span><span class="bench-cell__ratio">1.05×</span><span class="bench-cell__spread">13.78–14.44</span></div></td><td class="bench-td--metric" title="14.111 · 13.511 · 13.650 · 13.652 · 13.358"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">13.65 мс</span><span class="bench-cell__ratio">1.02×</span><span class="bench-cell__spread">13.36–14.11</span></div></td><td class="bench-td--metric" title="14.640 · 13.299 · 13.592 · 13.428 · 13.346"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">13.43 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">13.30–14.64</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Workspace · 2 либы + bin</div></th><td class="bench-td--metric" title="14.613 · 13.886 · 14.432 · 13.835 · 13.957"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">13.96 мс</span><span class="bench-cell__ratio">1.02×</span><span class="bench-cell__spread">13.83–14.61</span></div></td><td class="bench-td--metric" title="14.710 · 13.608 · 13.617 · 13.389 · 13.684"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">13.62 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">13.39–14.71</span></div></td><td class="bench-td--metric" title="14.119 · 13.733 · 13.676 · 13.525 · 13.411"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">13.68 мс</span><span class="bench-cell__ratio">1.00×</span><span class="bench-cell__spread">13.41–14.12</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Библиотека CMake</div></th><td class="bench-td--metric" title="15.853 · 16.634 · 16.168 · 16.159 · 16.699"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">16.17 мс</span><span class="bench-cell__ratio">1.04×</span><span class="bench-cell__spread">15.85–16.70</span></div></td><td class="bench-td--metric" title="15.537 · 16.050 · 15.438 · 15.519 · 15.763"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">15.54 мс</span><span class="bench-cell__ratio">1.00×</span><span class="bench-cell__spread">15.44–16.05</span></div></td><td class="bench-td--metric" title="15.508 · 16.526 · 15.405 · 15.370 · 15.504"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">15.50 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">15.37–16.53</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · Lua 5.4.7 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric" title="14.522 · 16.007 · 14.432 · 14.543 · 17.277"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">14.54 мс</span><span class="bench-cell__ratio">1.05×</span><span class="bench-cell__spread">14.43–17.28</span></div></td><td class="bench-td--metric" title="13.752 · 15.375 · 13.914 · 14.213 · 13.953"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">13.95 мс</span><span class="bench-cell__ratio">1.01×</span><span class="bench-cell__spread">13.75–15.37</span></div></td><td class="bench-td--metric" title="13.860 · 15.820 · 14.151 · 13.880 · 13.883"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">13.88 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">13.86–15.82</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · SQLite 3 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric" title="11.861 · 12.304 · 11.659 · 11.934 · 12.388"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">11.93 мс</span><span class="bench-cell__ratio">1.06×</span><span class="bench-cell__spread">11.66–12.39</span></div></td><td class="bench-td--metric" title="13.763 · 11.655 · 11.005 · 11.237 · 11.313"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">11.31 мс</span><span class="bench-cell__ratio">1.01×</span><span class="bench-cell__spread">11.00–13.76</span></div></td><td class="bench-td--metric" title="12.177 · 11.562 · 11.253 · 11.063 · 11.042"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">11.25 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">11.04–12.18</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · Zstandard 1.5.7 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric" title="18.460 · 16.750 · 16.384 · 16.386 · 16.531"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">16.53 мс</span><span class="bench-cell__ratio">1.05×</span><span class="bench-cell__spread">16.38–18.46</span></div></td><td class="bench-td--metric" title="17.128 · 16.484 · 15.943 · 15.867 · 15.665"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">15.94 мс</span><span class="bench-cell__ratio">1.01×</span><span class="bench-cell__spread">15.66–17.13</span></div></td><td class="bench-td--metric" title="15.751 · 17.049 · 15.782 · 15.812 · 15.669"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">15.78 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">15.67–17.05</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · fmt 11.1.4 (CMake)<span class="project-badge">REAL</span></div></th><td class="bench-td--metric" title="20.305 · 20.136 · 20.291 · 20.018 · 20.196"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">20.20 мс</span><span class="bench-cell__ratio">1.01×</span><span class="bench-cell__spread">20.02–20.31</span></div></td><td class="bench-td--metric" title="19.854 · 21.858 · 20.056 · 21.608 · 19.396"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">20.06 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">19.40–21.86</span></div></td><td class="bench-td--metric" title="19.375 · 22.928 · 21.216 · 20.124 · 19.376"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">20.12 мс</span><span class="bench-cell__ratio">1.00×</span><span class="bench-cell__spread">19.37–22.93</span></div></td></tr></tbody></table></div></section><section class="bench-step-section" id="step-binary-size"><div class="bench-step-head"><h2 class="bench-step-title">09 · Размер итогового бинарника (КиБ)</h2><p class="bench-step-desc">Размер исполняемого файла после первой сборки (clean). Подтверждает, что DCR собирает бинарники того же размера и с теми же флагами -O2 -DNDEBUG.</p></div><div class="bench-table-scroll"><table class="bench-table"><thead><tr><th>Проект</th><th class="bench-th--dcr">DCR · release</th><th>Ninja</th><th>CMake + Ninja</th></tr></thead><tbody><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 1 файл</div></th><td class="bench-td--metric bench-td--dcr" title="146.000 · 146.000 · 146.000 · 146.000 · 146.000"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">146.00 КиБ</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">146.00–146.00</span></div></td><td class="bench-td--metric" title="146.000 · 146.000 · 146.000 · 146.000 · 146.000"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">146.00 КиБ</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">146.00–146.00</span></div></td><td class="bench-td--metric" title="146.500 · 146.500 · 146.500 · 146.500 · 146.500"><div class="bench-cell"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">146.50 КиБ</span><span class="bench-cell__ratio">1.00×</span><span class="bench-cell__spread">146.50–146.50</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 13 файлов</div></th><td class="bench-td--metric bench-td--dcr" title="146.500 · 146.500 · 146.500 · 146.500 · 146.500"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">146.50 КиБ</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">146.50–146.50</span></div></td><td class="bench-td--metric" title="146.500 · 146.500 · 146.500 · 146.500 · 146.500"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">146.50 КиБ</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">146.50–146.50</span></div></td><td class="bench-td--metric" title="147.000 · 147.000 · 147.000 · 147.000 · 147.000"><div class="bench-cell"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">147.00 КиБ</span><span class="bench-cell__ratio">1.00×</span><span class="bench-cell__spread">147.00–147.00</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C++ · 7 файлов</div></th><td class="bench-td--metric bench-td--dcr" title="146.500 · 146.500 · 146.500 · 146.500 · 146.500"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">146.50 КиБ</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">146.50–146.50</span></div></td><td class="bench-td--metric" title="146.500 · 146.500 · 146.500 · 146.500 · 146.500"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">146.50 КиБ</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">146.50–146.50</span></div></td><td class="bench-td--metric" title="147.000 · 147.000 · 147.000 · 147.000 · 147.000"><div class="bench-cell"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">147.00 КиБ</span><span class="bench-cell__ratio">1.00×</span><span class="bench-cell__spread">147.00–147.00</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 64 файла</div></th><td class="bench-td--metric bench-td--dcr" title="148.000 · 148.000 · 148.000 · 148.000 · 148.000"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">148.00 КиБ</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">148.00–148.00</span></div></td><td class="bench-td--metric" title="148.000 · 148.000 · 148.000 · 148.000 · 148.000"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">148.00 КиБ</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">148.00–148.00</span></div></td><td class="bench-td--metric" title="148.500 · 148.500 · 148.500 · 148.500 · 148.500"><div class="bench-cell"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">148.50 КиБ</span><span class="bench-cell__ratio">1.00×</span><span class="bench-cell__spread">148.50–148.50</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Своя библиотека</div></th><td class="bench-td--metric bench-td--dcr" title="146.500 · 146.500 · 146.500 · 146.500 · 146.500"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">146.50 КиБ</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">146.50–146.50</span></div></td><td class="bench-td--metric" title="146.500 · 146.500 · 146.500 · 146.500 · 146.500"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">146.50 КиБ</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">146.50–146.50</span></div></td><td class="bench-td--metric" title="147.000 · 147.000 · 147.000 · 147.000 · 147.000"><div class="bench-cell"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">147.00 КиБ</span><span class="bench-cell__ratio">1.00×</span><span class="bench-cell__spread">147.00–147.00</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Workspace · 2 либы + bin</div></th><td class="bench-td--metric bench-td--dcr" title="147.000 · 147.000 · 147.000 · 147.000 · 147.000"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">147.00 КиБ</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">147.00–147.00</span></div></td><td class="bench-td--metric" title="147.000 · 147.000 · 147.000 · 147.000 · 147.000"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">147.00 КиБ</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">147.00–147.00</span></div></td><td class="bench-td--metric" title="147.500 · 147.500 · 147.500 · 147.500 · 147.500"><div class="bench-cell"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">147.50 КиБ</span><span class="bench-cell__ratio">1.00×</span><span class="bench-cell__spread">147.50–147.50</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Библиотека CMake</div></th><td class="bench-td--metric bench-td--dcr" title="146.500 · 146.500 · 146.500 · 146.500 · 146.500"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">146.50 КиБ</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">146.50–146.50</span></div></td><td class="bench-td--metric" title="146.500 · 146.500 · 146.500 · 146.500 · 146.500"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">146.50 КиБ</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">146.50–146.50</span></div></td><td class="bench-td--metric" title="147.000 · 147.000 · 147.000 · 147.000 · 147.000"><div class="bench-cell"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">147.00 КиБ</span><span class="bench-cell__ratio">1.00×</span><span class="bench-cell__spread">147.00–147.00</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · Lua 5.4.7 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="532.500 · 532.500 · 532.500 · 532.500 · 532.500"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">532.50 КиБ</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">532.50–532.50</span></div></td><td class="bench-td--metric" title="532.500 · 532.500 · 532.500 · 532.500 · 532.500"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">532.50 КиБ</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">532.50–532.50</span></div></td><td class="bench-td--metric" title="533.000 · 533.000 · 533.000 · 533.000 · 533.000"><div class="bench-cell"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">533.00 КиБ</span><span class="bench-cell__ratio">1.00×</span><span class="bench-cell__spread">533.00–533.00</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · SQLite 3 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="1764.000 · 1764.000 · 1764.000 · 1764.000 · 1764.000"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">1764.00 КиБ</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">1764.00–1764.00</span></div></td><td class="bench-td--metric" title="1764.000 · 1764.000 · 1764.000 · 1764.000 · 1764.000"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">1764.00 КиБ</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">1764.00–1764.00</span></div></td><td class="bench-td--metric" title="1764.500 · 1764.500 · 1764.500 · 1764.500 · 1764.500"><div class="bench-cell"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">1764.50 КиБ</span><span class="bench-cell__ratio">1.00×</span><span class="bench-cell__spread">1764.50–1764.50</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · Zstandard 1.5.7 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="955.500 · 955.500 · 955.500 · 955.500 · 955.500"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">955.50 КиБ</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">955.50–955.50</span></div></td><td class="bench-td--metric" title="955.500 · 955.500 · 955.500 · 955.500 · 955.500"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">955.50 КиБ</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">955.50–955.50</span></div></td><td class="bench-td--metric" title="956.000 · 956.000 · 956.000 · 956.000 · 956.000"><div class="bench-cell"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">956.00 КиБ</span><span class="bench-cell__ratio">1.00×</span><span class="bench-cell__spread">956.00–956.00</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · fmt 11.1.4 (CMake)<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="317.000 · 317.000 · 317.000 · 317.000 · 317.000"><div class="bench-cell bench-cell--dcr bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">317.00 КиБ</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">317.00–317.00</span></div></td><td class="bench-td--metric" title="317.000 · 317.000 · 317.000 · 317.000 · 317.000"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">317.00 КиБ</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">317.00–317.00</span></div></td><td class="bench-td--metric" title="317.500 · 317.500 · 317.500 · 317.500 · 317.500"><div class="bench-cell"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">317.50 КиБ</span><span class="bench-cell__ratio">1.00×</span><span class="bench-cell__spread">317.50–317.50</span></div></td></tr></tbody></table></div></section><section class="bench-step-section" id="step-binary-runtime"><div class="bench-step-head"><h2 class="bench-step-title">10 · Скорость работы собранного бинарника (мс)</h2><p class="bench-step-desc">Медианное время выполнения итогового бинарника (замеряется вне таймера сборки). Для Lua, SQLite и Zstandard выполняется CPU-нагрузка (200k итераций / CTE 50k строк / сжатие+распаковка 512 КиБ), подтверждающая идентичный уровень оптимизаций -O2.</p></div><div class="bench-table-scroll"><table class="bench-table"><thead><tr><th>Проект</th><th class="bench-th--dcr">DCR · release</th><th>Ninja</th><th>CMake + Ninja</th></tr></thead><tbody><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 1 файл</div></th><td class="bench-td--metric bench-td--dcr" title="7.695 · 7.729 · 7.806 · 7.783 · 7.739"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">7.74 мс</span><span class="bench-cell__ratio">1.13×</span><span class="bench-cell__spread">7.70–7.81</span></div></td><td class="bench-td--metric" title="7.952 · 7.708 · 7.747 · 9.233 · 7.505"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">7.75 мс</span><span class="bench-cell__ratio">1.13×</span><span class="bench-cell__spread">7.51–9.23</span></div></td><td class="bench-td--metric" title="8.967 · 6.786 · 6.697 · 7.962 · 6.825"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">6.83 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">6.70–8.97</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 13 файлов</div></th><td class="bench-td--metric bench-td--dcr" title="7.767 · 7.829 · 8.068 · 7.982 · 7.742"><div class="bench-cell bench-cell--dcr bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">7.83 мс</span><span class="bench-cell__ratio">1.12×</span><span class="bench-cell__spread">7.74–8.07</span></div></td><td class="bench-td--metric" title="7.478 · 7.484 · 7.568 · 7.632 · 7.563"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">7.56 мс</span><span class="bench-cell__ratio">1.08×</span><span class="bench-cell__spread">7.48–7.63</span></div></td><td class="bench-td--metric" title="7.084 · 7.852 · 6.562 · 6.981 · 6.913"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">6.98 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">6.56–7.85</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C++ · 7 файлов</div></th><td class="bench-td--metric bench-td--dcr" title="8.556 · 7.896 · 7.845 · 8.113 · 7.919"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">7.92 мс</span><span class="bench-cell__ratio">1.14×</span><span class="bench-cell__spread">7.85–8.56</span></div></td><td class="bench-td--metric" title="7.634 · 8.329 · 7.508 · 8.696 · 7.968"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">7.97 мс</span><span class="bench-cell__ratio">1.15×</span><span class="bench-cell__spread">7.51–8.70</span></div></td><td class="bench-td--metric" title="7.594 · 7.178 · 6.610 · 6.925 · 6.656"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">6.93 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">6.61–7.59</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">C · 64 файла</div></th><td class="bench-td--metric bench-td--dcr" title="7.850 · 8.037 · 8.080 · 8.086 · 7.888"><div class="bench-cell bench-cell--dcr bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">8.04 мс</span><span class="bench-cell__ratio">1.16×</span><span class="bench-cell__spread">7.85–8.09</span></div></td><td class="bench-td--metric" title="7.618 · 7.728 · 7.832 · 8.311 · 7.900"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">7.83 мс</span><span class="bench-cell__ratio">1.13×</span><span class="bench-cell__spread">7.62–8.31</span></div></td><td class="bench-td--metric" title="7.510 · 6.736 · 6.905 · 6.836 · 7.093"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">6.90 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">6.74–7.51</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Своя библиотека</div></th><td class="bench-td--metric bench-td--dcr" title="8.146 · 7.674 · 7.848 · 7.852 · 7.692"><div class="bench-cell bench-cell--dcr bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">7.85 мс</span><span class="bench-cell__ratio">1.12×</span><span class="bench-cell__spread">7.67–8.15</span></div></td><td class="bench-td--metric" title="7.654 · 7.800 · 7.511 · 7.584 · 7.676"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">7.65 мс</span><span class="bench-cell__ratio">1.09×</span><span class="bench-cell__spread">7.51–7.80</span></div></td><td class="bench-td--metric" title="7.340 · 7.863 · 6.996 · 6.968 · 7.034"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">7.03 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">6.97–7.86</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Workspace · 2 либы + bin</div></th><td class="bench-td--metric bench-td--dcr" title="8.191 · 7.967 · 8.062 · 7.925 · 8.000"><div class="bench-cell bench-cell--dcr bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">8.00 мс</span><span class="bench-cell__ratio">1.18×</span><span class="bench-cell__spread">7.92–8.19</span></div></td><td class="bench-td--metric" title="7.711 · 7.613 · 7.678 · 7.684 · 7.620"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">7.68 мс</span><span class="bench-cell__ratio">1.14×</span><span class="bench-cell__spread">7.61–7.71</span></div></td><td class="bench-td--metric" title="6.888 · 6.709 · 6.755 · 6.859 · 6.623"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">6.76 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">6.62–6.89</span></div></td></tr><tr data-real="false"><th class="bench-td--project"><div class="project-name">Библиотека CMake</div></th><td class="bench-td--metric bench-td--dcr" title="7.961 · 7.897 · 7.713 · 7.772 · 8.038"><div class="bench-cell bench-cell--dcr bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">7.90 мс</span><span class="bench-cell__ratio">1.15×</span><span class="bench-cell__spread">7.71–8.04</span></div></td><td class="bench-td--metric" title="7.583 · 8.155 · 7.715 · 7.656 · 7.720"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">7.71 мс</span><span class="bench-cell__ratio">1.13×</span><span class="bench-cell__spread">7.58–8.15</span></div></td><td class="bench-td--metric" title="6.777 · 6.903 · 6.698 · 6.840 · 6.868"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">6.84 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">6.70–6.90</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · Lua 5.4.7 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="11.493 · 12.761 · 11.632 · 11.855 · 12.825"><div class="bench-cell bench-cell--dcr"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">11.86 мс</span><span class="bench-cell__ratio">1.13×</span><span class="bench-cell__spread">11.49–12.82</span></div></td><td class="bench-td--metric" title="12.547 · 11.307 · 12.070 · 11.888 · 12.329"><div class="bench-cell bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">12.07 мс</span><span class="bench-cell__ratio">1.15×</span><span class="bench-cell__spread">11.31–12.55</span></div></td><td class="bench-td--metric" title="10.485 · 10.528 · 10.826 · 10.367 · 10.476"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">10.49 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">10.37–10.83</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · SQLite 3 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="20.492 · 20.345 · 19.976 · 20.567 · 20.250"><div class="bench-cell bench-cell--dcr bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">20.34 мс</span><span class="bench-cell__ratio">1.09×</span><span class="bench-cell__spread">19.98–20.57</span></div></td><td class="bench-td--metric" title="23.416 · 19.680 · 19.919 · 29.477 · 20.306"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">20.31 мс</span><span class="bench-cell__ratio">1.09×</span><span class="bench-cell__spread">19.68–29.48</span></div></td><td class="bench-td--metric" title="18.637 · 18.572 · 18.509 · 18.726 · 18.728"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">18.64 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">18.51–18.73</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · Zstandard 1.5.7 CLI<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="22.077 · 20.673 · 20.345 · 20.175 · 20.100"><div class="bench-cell bench-cell--dcr bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">20.34 мс</span><span class="bench-cell__ratio">1.13×</span><span class="bench-cell__spread">20.10–22.08</span></div></td><td class="bench-td--metric" title="19.942 · 25.004 · 19.596 · 19.959 · 19.847"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">19.94 мс</span><span class="bench-cell__ratio">1.11×</span><span class="bench-cell__spread">19.60–25.00</span></div></td><td class="bench-td--metric" title="17.830 · 18.709 · 17.972 · 17.943 · 18.201"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">17.97 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">17.83–18.71</span></div></td></tr><tr data-real="true"><th class="bench-td--project"><div class="project-name">Real · fmt 11.1.4 (CMake)<span class="project-badge">REAL</span></div></th><td class="bench-td--metric bench-td--dcr" title="7.755 · 8.124 · 7.963 · 7.838 · 7.727"><div class="bench-cell bench-cell--dcr bench-cell--worst"><span class="bench-cell__rank">3</span><span class="bench-cell__ms">7.84 мс</span><span class="bench-cell__ratio">1.16×</span><span class="bench-cell__spread">7.73–8.12</span></div></td><td class="bench-td--metric" title="7.864 · 7.739 · 7.811 · 7.579 · 7.656"><div class="bench-cell"><span class="bench-cell__rank">2</span><span class="bench-cell__ms">7.74 мс</span><span class="bench-cell__ratio">1.15×</span><span class="bench-cell__spread">7.58–7.86</span></div></td><td class="bench-td--metric" title="6.649 · 6.762 · 6.866 · 6.739 · 6.689"><div class="bench-cell bench-cell--top1"><span class="bench-cell__rank">1</span><span class="bench-cell__ms">6.74 мс</span><span class="bench-cell__ratio">лучший</span><span class="bench-cell__spread">6.65–6.87</span></div></td></tr></tbody></table></div></section><div class="bench-card env-card"><div class="bench-card__head"><h2 class="bench-card__title bench-card__title--amber">Окружение и методология</h2></div><div class="env-grid"><div class="env-item"><div class="env-item__label">Процессор</div><div class="env-item__value">AMD64 Family 25 Model 1 Stepping 1, AuthenticAMD</div></div><div class="env-item"><div class="env-item__label">Ядра / потоки</div><div class="env-item__value">CPU 0, 1, 2, 3</div></div><div class="env-item"><div class="env-item__label">Флаги сборки</div><div class="env-item__value">clang -O2 -DNDEBUG</div></div><div class="env-item"><div class="env-item__label">Платформа</div><div class="env-item__value">Windows AMD64 · 2026-12-27</div></div><div class="env-item"><div class="env-item__label">DCR сборка</div><div class="env-item__value">DCR · release · target\release\dcr.exe · dcr 0.10.2 (git f17db64) (x86_64-pc-windows-msvc) · 2880000 B</div></div></div><p class="tools-versions__label">Версии инструментов</p><div class="tools-versions__grid"><div class="tool-ver"><span class="tool-ver__name">clang</span><span class="tool-ver__val">clang version 22.1.3 (https://github.com/llvm/llvm-project e9846648fd6183ee6d8cbdb4502213fcf902a211)</span></div><div class="tool-ver"><span class="tool-ver__name">clang++</span><span class="tool-ver__val">clang version 22.1.3 (https://github.com/llvm/llvm-project e9846648fd6183ee6d8cbdb4502213fcf902a211)</span></div><div class="tool-ver"><span class="tool-ver__name">cmake</span><span class="tool-ver__val">cmake version 4.5.0</span></div><div class="tool-ver"><span class="tool-ver__name">llvm-ar</span><span class="tool-ver__val">LLVM (http://llvm.org/):</span></div><div class="tool-ver"><span class="tool-ver__name">ninja</span><span class="tool-ver__val">1.13.2</span></div></div><ul class="methodology-list"><li>Каждая пара проекта и системы собирается в новом каталоге. Очерёдность пар перемешивается в каждом раунде. Системный кеш не сбрасывается.</li><li>Проверка результата программы, подготовка исходников и готовых .a и .so не входят во время. Каждый показанный запуск проверен. Небольшие различия могут быть шумом.</li><li>CMake и Meson включают настройку в первую сборку. Затем запускается Ninja. Входные правила Make и Ninja подготовлены заранее.</li><li>Библиотека CMake подключается в DCR через provider, в CMake через add_subdirectory. Остальные системы собирают её отдельным вызовом Ninja перед приложением.</li></ul></div><div id="end"></div><script>function filterSuite(mode, btn){document.querySelectorAll('.suite-filter').forEach(b=>b.setAttribute('aria-pressed', String(b===btn)));document.querySelectorAll('tr[data-real]').forEach(tr=>{var r=tr.getAttribute('data-real')==='true';var show=mode==='all'||(mode==='real'&&r)||(mode==='synthetic'&&!r);tr.classList.toggle('tr-hidden', !show);});}</script></body></html>
