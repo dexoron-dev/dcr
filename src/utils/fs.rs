@@ -184,7 +184,21 @@ pub fn ensure_dcr_dir(root: &Path) -> io::Result<PathBuf> {
 /// # Returns
 /// `Ok(())` after a successful rename (with fallbacks if the target already exists).
 pub fn atomic_write(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
+    atomic_write_impl(path, contents.as_ref(), true)
+}
+
+/// Same as [`atomic_write`], without calling `fsync` (`sync_all()`).
+///
+/// Suitable for regenerable build artifacts and caches under `target/` where
+/// atomic replacement is desired without paying a storage flush barrier.
+pub fn atomic_write_no_sync(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
+    atomic_write_impl(path, contents.as_ref(), false)
+}
+
+fn atomic_write_impl(path: &Path, contents: &[u8], sync: bool) -> io::Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.is_dir()
+    {
         std::fs::create_dir_all(parent)?;
     }
     let pid = std::process::id();
@@ -195,8 +209,10 @@ pub fn atomic_write(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
     let tmp = path.with_file_name(format!("{file_name}.tmp.{pid}"));
     {
         let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(contents.as_ref())?;
-        let _ = f.sync_all();
+        f.write_all(contents)?;
+        if sync {
+            let _ = f.sync_all();
+        }
     }
     match std::fs::rename(&tmp, path) {
         Ok(()) => Ok(()),

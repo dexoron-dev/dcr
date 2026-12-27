@@ -28,22 +28,64 @@ use std::time::{Instant, SystemTime};
 /// system/project header dozens of times across parallel `.d` depfile checks.
 #[derive(Default)]
 pub(crate) struct MtimeCache {
-    entries: RwLock<HashMap<PathBuf, Option<SystemTime>>>,
+    entries: RwLock<HashMap<PathBuf, (Option<SystemTime>, u64)>>,
 }
 
 impl MtimeCache {
-    pub(crate) fn modified(&self, path: &Path) -> Option<SystemTime> {
+    fn lookup(&self, path: &Path) -> (Option<SystemTime>, u64) {
         if let Ok(guard) = self.entries.read()
             && let Some(&cached) = guard.get(path)
         {
             return cached;
         }
-        let mtime = fs::metadata(path).and_then(|m| m.modified()).ok();
+        let info = match fs::metadata(path) {
+            Ok(m) => (m.modified().ok(), m.len()),
+            Err(_) => (None, 0),
+        };
         if let Ok(mut guard) = self.entries.write() {
-            guard.insert(path.to_path_buf(), mtime);
+            guard.insert(path.to_path_buf(), info);
         }
-        mtime
+        info
     }
+
+    pub(crate) fn modified(&self, path: &Path) -> Option<SystemTime> {
+        self.lookup(path).0
+    }
+
+    pub(crate) fn file_len(&self, path: &Path) -> u64 {
+        self.lookup(path).1
+    }
+}
+
+static CTRLC_INSTALLED: AtomicBool = AtomicBool::new(false);
+static ACTIVE_CANCEL: OnceLock<Mutex<Option<std::sync::Arc<AtomicBool>>>> = OnceLock::new();
+
+/// Registers the active build's cancel flag without spawning a `ctrl-c` handler
+/// thread upfront. The OS signal thread is only initialized on demand when a
+/// build actually performs work (so no-op builds pay zero thread/pipe overhead).
+pub(crate) fn arm_ctrlc_for_cancel(cancel: &std::sync::Arc<AtomicBool>) {
+    if let Ok(mut guard) = ACTIVE_CANCEL.get_or_init(|| Mutex::new(None)).lock() {
+        *guard = Some(std::sync::Arc::clone(cancel));
+    }
+}
+
+/// Lazily installs the `ctrlc` signal handler once per process right before
+/// launching external build tools (compilers, archivers, linkers, CMake, steps).
+pub(crate) fn ensure_ctrlc_installed() {
+    if ACTIVE_CANCEL.get().is_none() {
+        return;
+    }
+    if CTRLC_INSTALLED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let _ = ctrlc::set_handler(move || {
+        if let Some(cell) = ACTIVE_CANCEL.get()
+            && let Ok(guard) = cell.lock()
+            && let Some(flag) = guard.as_ref()
+        {
+            flag.store(true, Ordering::SeqCst);
+        }
+    });
 }
 
 /// Include libraries passed by absolute path in the link freshness check.
@@ -151,28 +193,110 @@ fn report_compile_progress(done: usize, total: usize) {
     PROGRESS_DIRTY.store(true, Ordering::SeqCst);
 }
 
-/// Pre-parsed include/exclude filter to avoid repeated `getcwd()` calls and
-/// glob recompilation for every file in large multi-directory projects.
-pub(crate) struct PathFilter<'a> {
-    exclude_dirs: &'a [PathBuf],
-    include_paths: &'a [String],
+type PatternSpec = (usize, bool, usize);
+
+enum CompiledMatcher {
+    Glob(glob::Pattern),
+    Prefix(PathBuf),
+}
+
+struct CompiledPattern {
+    positive: bool,
+    matcher: CompiledMatcher,
+    specificity: PatternSpec,
+}
+
+/// Pre-parsed include/exclude filter to avoid repeated `getcwd()` calls,
+/// per-file `canonicalize()`, and glob recompilation in large projects.
+pub(crate) struct PathFilter {
+    exclude_dirs: Vec<PathBuf>,
+    patterns: Vec<CompiledPattern>,
     has_any_exclude: bool,
+    has_positive_include: bool,
     cwd: Option<PathBuf>,
 }
 
-impl<'a> PathFilter<'a> {
-    pub(crate) fn new(exclude_dirs: &'a [PathBuf], include_paths: &'a [String]) -> Self {
+impl PathFilter {
+    pub(crate) fn new(exclude_dirs: &[PathBuf], include_paths: &[String]) -> Self {
         let has_any_exclude =
             !exclude_dirs.is_empty() || include_paths.iter().any(|p| p.trim().starts_with('!'));
-        let cwd = if has_any_exclude {
-            std::env::current_dir().ok()
-        } else {
-            None
-        };
+        if !has_any_exclude {
+            return Self {
+                exclude_dirs: Vec::new(),
+                patterns: Vec::new(),
+                has_any_exclude: false,
+                has_positive_include: !include_paths.is_empty(),
+                cwd: None,
+            };
+        }
+        let cwd = std::env::current_dir().ok();
+        let mut patterns = Vec::with_capacity(include_paths.len());
+        let mut has_positive_include = false;
+        for raw in include_paths {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let is_neg = trimmed.starts_with('!');
+            let positive = !is_neg;
+            if positive {
+                has_positive_include = true;
+            }
+            let normalized = trimmed.trim_start_matches('!').replace('\\', "/");
+            if normalized.is_empty() {
+                continue;
+            }
+            let clean = normalized.trim_start_matches("./").trim_end_matches('/');
+            if has_glob_magic(&normalized) {
+                let Ok(pat) = glob::Pattern::new(&normalized) else {
+                    continue;
+                };
+                let literal_prefix: Vec<&str> = clean
+                    .split('/')
+                    .take_while(|seg| !seg.is_empty() && !has_glob_magic(seg))
+                    .collect();
+                let specificity = (
+                    literal_prefix.len(),
+                    false,
+                    literal_prefix.iter().map(|s| s.len()).sum(),
+                );
+                patterns.push(CompiledPattern {
+                    positive,
+                    matcher: CompiledMatcher::Glob(pat),
+                    specificity,
+                });
+            } else {
+                let norm = normalized.trim_end_matches('/');
+                let candidate = Path::new(norm);
+                let full = if candidate.is_absolute() {
+                    candidate.to_path_buf()
+                } else if let Some(base) = cwd.as_deref() {
+                    base.join(candidate)
+                } else {
+                    candidate.to_path_buf()
+                };
+                let comps = clean.split('/').filter(|s| !s.is_empty()).count();
+                let specificity = (comps, true, clean.len());
+                patterns.push(CompiledPattern {
+                    positive,
+                    matcher: CompiledMatcher::Prefix(full),
+                    specificity,
+                });
+            }
+        }
+        let canon_excludes: Vec<PathBuf> = exclude_dirs
+            .iter()
+            .map(|dir| {
+                fs::canonicalize(dir)
+                    .map(crate::utils::fs::strip_verbatim_prefix)
+                    .unwrap_or_else(|_| dir.clone())
+            })
+            .collect();
         Self {
-            exclude_dirs,
-            include_paths,
+            exclude_dirs: canon_excludes,
+            patterns,
             has_any_exclude,
+            has_positive_include,
             cwd,
         }
     }
@@ -182,17 +306,74 @@ impl<'a> PathFilter<'a> {
         if !self.has_any_exclude {
             return false;
         }
-        is_excluded_with_cwd(
-            path,
-            self.exclude_dirs,
-            self.include_paths,
-            self.cwd.as_deref(),
-        )
+        let (pos_spec, neg_spec) = self.match_patterns(path);
+        match (pos_spec, neg_spec) {
+            (Some(p), Some(n)) => n > p,
+            (Some(_), None) => false,
+            (None, Some(_)) => true,
+            (None, None) => self.exclude_dirs.iter().any(|dir| path_is_under(path, dir)),
+        }
     }
 
     #[inline]
     pub(crate) fn can_skip_dir(&self, dir: &Path) -> bool {
-        self.has_any_exclude && self.include_paths.is_empty() && self.is_excluded(dir)
+        self.has_any_exclude && !self.has_positive_include && self.is_excluded(dir)
+    }
+
+    fn match_patterns(&self, path: &Path) -> (Option<PatternSpec>, Option<PatternSpec>) {
+        if self.patterns.is_empty() {
+            return (None, None);
+        }
+        let abs_owned;
+        let abs_path: &Path = if path.is_absolute() {
+            path
+        } else if let Some(base) = self.cwd.as_deref() {
+            abs_owned = base.join(path);
+            &abs_owned
+        } else {
+            path
+        };
+
+        // Only compute string forms lazily if at least one glob pattern exists.
+        let mut glob_strings: Option<(String, String, String)> = None;
+        let mut best_pos: Option<(usize, bool, usize)> = None;
+        let mut best_neg: Option<(usize, bool, usize)> = None;
+
+        for pat in &self.patterns {
+            let matched = match &pat.matcher {
+                CompiledMatcher::Prefix(full) => abs_path.starts_with(full),
+                CompiledMatcher::Glob(glob_pat) => {
+                    let (abs, rel, rel_dot) = glob_strings.get_or_insert_with(|| {
+                        let abs = abs_path.to_string_lossy().replace('\\', "/");
+                        let rel = self
+                            .cwd
+                            .as_deref()
+                            .and_then(|base| abs_path.strip_prefix(base).ok())
+                            .map(|p| p.to_string_lossy().replace('\\', "/"))
+                            .unwrap_or_default();
+                        let rel_dot = if rel.is_empty() {
+                            String::new()
+                        } else {
+                            format!("./{rel}")
+                        };
+                        (abs, rel, rel_dot)
+                    });
+                    glob_pat.matches(abs)
+                        || (!rel.is_empty() && (glob_pat.matches(rel) || glob_pat.matches(rel_dot)))
+                }
+            };
+            if matched {
+                let slot = if pat.positive {
+                    &mut best_pos
+                } else {
+                    &mut best_neg
+                };
+                if slot.is_none_or(|b| pat.specificity > b) {
+                    *slot = Some(pat.specificity);
+                }
+            }
+        }
+        (best_pos, best_neg)
     }
 }
 
@@ -206,7 +387,7 @@ pub fn collect_sources(
     include_paths: &[String],
 ) -> Result<Vec<String>, String> {
     let filter = PathFilter::new(exclude_dirs, include_paths);
-    let cwd = std::env::current_dir().ok();
+    let cwd = filter.cwd.clone().or_else(|| std::env::current_dir().ok());
     let mut sources = Vec::new();
     for root in roots {
         if root.is_file() {
@@ -231,7 +412,7 @@ fn collect_sources_rec(
     dir: &Path,
     extensions: &[&str],
     out: &mut Vec<String>,
-    filter: &PathFilter<'_>,
+    filter: &PathFilter,
     cwd: Option<&Path>,
 ) -> Result<(), String> {
     let full_dir = if dir.is_absolute() {
@@ -291,134 +472,31 @@ fn collect_sources_rec(
 /// overrides `exclude = ["src/legacy/**"]`). Ties prefer `include`.
 #[allow(dead_code)]
 pub fn is_excluded(path: &Path, exclude_dirs: &[PathBuf], include_paths: &[String]) -> bool {
-    if exclude_dirs.is_empty() && !include_paths.iter().any(|p| p.trim().starts_with('!')) {
-        return false;
-    }
-    let cwd = std::env::current_dir().ok();
-    is_excluded_with_cwd(path, exclude_dirs, include_paths, cwd.as_deref())
+    PathFilter::new(exclude_dirs, include_paths).is_excluded(path)
 }
 
-fn is_excluded_with_cwd(
-    path: &Path,
-    exclude_dirs: &[PathBuf],
-    include_paths: &[String],
-    cwd: Option<&Path>,
-) -> bool {
-    let pos_spec = best_pattern_specificity(path, include_paths, true, cwd);
-    let neg_spec = best_pattern_specificity(path, include_paths, false, cwd);
-    match (pos_spec, neg_spec) {
-        (Some(p), Some(n)) => n > p,
-        (Some(_), None) => false,
-        (None, Some(_)) => true,
-        (None, None) => exclude_dirs.iter().any(|dir| path_is_under(path, dir)),
-    }
-}
-
-/// Checks if a path is under a given prefix, handling both absolute and relative paths
-/// and normalizing Windows-style separators for cross-platform comparison.
+/// Checks if a path is under a given prefix, handling both absolute and relative paths,
+/// Windows verbatim prefixes (`\\?\`), and mixed separators for cross-platform comparison.
 fn path_is_under(path: &Path, prefix: &Path) -> bool {
-    if path.starts_with(prefix) {
+    if path.starts_with(prefix) || path_is_under_normalized(path, prefix) {
         return true;
     }
-    match (fs::canonicalize(path), fs::canonicalize(prefix)) {
-        (Ok(p), Ok(pref)) => p.starts_with(pref),
-        _ => {
-            let p = path.to_string_lossy().replace('\\', "/");
-            let pref = prefix.to_string_lossy().replace('\\', "/");
-            if p == pref || p.starts_with(&format!("{pref}/")) {
-                return true;
-            }
-            let p = p.strip_prefix("/private").unwrap_or(&p);
-            let pref = pref.strip_prefix("/private").unwrap_or(&pref);
-            p == pref || p.starts_with(&format!("{pref}/"))
-        }
+    let p_str = path.to_string_lossy();
+    let pref_str = prefix.to_string_lossy();
+    let p_norm = p_str.strip_prefix("/private").unwrap_or(&p_str);
+    let pref_norm = pref_str.strip_prefix("/private").unwrap_or(&pref_str);
+    if p_norm == pref_norm || p_norm.starts_with(&format!("{pref_norm}/")) {
+        return true;
     }
-}
-
-/// Matches a path against include/exclude glob and path patterns and returns
-/// the highest specificity `(literal_components, is_non_glob, literal_len)` among matches.
-fn best_pattern_specificity(
-    path: &Path,
-    patterns: &[String],
-    positive: bool,
-    cwd: Option<&Path>,
-) -> Option<(usize, bool, usize)> {
-    if patterns.is_empty() {
-        return None;
+    if path.is_absolute() && prefix.is_absolute() {
+        return false;
     }
-    let abs_path = if path.is_absolute() {
-        path.to_path_buf()
-    } else if let Some(base) = cwd {
-        base.join(path)
-    } else {
-        path.to_path_buf()
-    };
-    let abs = abs_path.to_string_lossy().replace('\\', "/");
-    let rel = cwd
-        .and_then(|base| abs_path.strip_prefix(base).ok())
-        .map(|p| p.to_string_lossy().replace('\\', "/"))
-        .unwrap_or_default();
-    let rel_dot = if rel.is_empty() {
-        String::new()
-    } else {
-        format!("./{rel}")
-    };
-    let mut best: Option<(usize, bool, usize)> = None;
-    for raw in patterns {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let is_neg = trimmed.starts_with('!');
-        if is_neg == positive {
-            continue;
-        }
-        let normalized = trimmed.trim_start_matches('!').replace('\\', "/");
-        if normalized.is_empty() {
-            continue;
-        }
-        let clean = normalized.trim_start_matches("./").trim_end_matches('/');
-        if has_glob_magic(&normalized) {
-            let pat = match glob::Pattern::new(&normalized) {
-                Ok(p) => p,
-                Err(_) => continue,
-            };
-            if pat.matches(&abs)
-                || (!rel.is_empty() && (pat.matches(&rel) || pat.matches(&rel_dot)))
-            {
-                let literal_prefix: Vec<&str> = clean
-                    .split('/')
-                    .take_while(|seg| !seg.is_empty() && !has_glob_magic(seg))
-                    .collect();
-                let spec = (
-                    literal_prefix.len(),
-                    false,
-                    literal_prefix.iter().map(|s| s.len()).sum(),
-                );
-                if best.is_none_or(|b| spec > b) {
-                    best = Some(spec);
-                }
-            }
-            continue;
-        }
-        let norm = normalized.trim_end_matches('/');
-        let candidate = Path::new(norm);
-        let full = if candidate.is_absolute() {
-            candidate.to_path_buf()
-        } else if let Some(base) = cwd {
-            base.join(candidate)
-        } else {
-            candidate.to_path_buf()
-        };
-        if abs_path.starts_with(&full) {
-            let comps = clean.split('/').filter(|s| !s.is_empty()).count();
-            let spec = (comps, true, clean.len());
-            if best.is_none_or(|b| spec > b) {
-                best = Some(spec);
-            }
-        }
+    if let (Ok(cp), Ok(cpref)) = (fs::canonicalize(path), fs::canonicalize(prefix)) {
+        let cp = crate::utils::fs::strip_verbatim_prefix(cp);
+        let cpref = crate::utils::fs::strip_verbatim_prefix(cpref);
+        return path_is_under_normalized(&cp, &cpref);
     }
-    best
+    false
 }
 
 /// Returns true if the string contains any glob magic characters (*, ?, or [).
@@ -470,6 +548,10 @@ pub fn parallel_build<F>(total_tasks: usize, task_fn: F, max_jobs: usize) -> Res
 where
     F: Fn(usize) -> Result<(), String> + Sync + Send,
 {
+    if total_tasks == 0 {
+        return Ok(());
+    }
+
     let available = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1);
@@ -477,15 +559,24 @@ where
         max_jobs.min(available)
     } else {
         available
-    };
+    }
+    .min(total_tasks);
+
+    report_compile_progress(0, total_tasks);
+
+    // Avoid OS thread creation and synchronization overhead for single-task builds
+    // (common in incremental single-file edits).
+    if num_threads <= 1 {
+        for i in 0..total_tasks {
+            task_fn(i)?;
+            report_compile_progress(i + 1, total_tasks);
+        }
+        return Ok(());
+    }
 
     let counter = std::sync::atomic::AtomicUsize::new(0);
     let completed = std::sync::atomic::AtomicUsize::new(0);
     let err_msg = std::sync::Mutex::new(None);
-
-    if total_tasks > 0 {
-        report_compile_progress(0, total_tasks);
-    }
 
     std::thread::scope(|s| {
         for _ in 0..num_threads {
@@ -848,8 +939,7 @@ fn parse_d_file(content: &str) -> Vec<String> {
             }
         } else if c.is_whitespace() {
             if !current_path.is_empty() {
-                deps.push(current_path.clone());
-                current_path.clear();
+                deps.push(std::mem::take(&mut current_path));
             }
         } else {
             current_path.push(c);

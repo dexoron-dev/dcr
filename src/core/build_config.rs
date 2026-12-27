@@ -371,6 +371,19 @@ impl Config {
             return;
         };
 
+        let tool = env!("CARGO_PKG_VERSION");
+        let required = pkg
+            .dcr_version
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        // Fast path: exact version match (the common case) needs no `canonicalize()`
+        // syscall or global mutex lock.
+        if required == Some(tool) {
+            return;
+        }
+
         let path_key = self
             .path
             .canonicalize()
@@ -381,12 +394,6 @@ impl Config {
             return;
         }
 
-        let tool = env!("CARGO_PKG_VERSION");
-        let required = pkg
-            .dcr_version
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
         let Some(required) = required else {
             warn!(
                 "package.dcr-version is missing in {}. Add e.g. dcr-version = \"{tool}\" \

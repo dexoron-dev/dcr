@@ -243,31 +243,41 @@ def _wrap_html(title, tag, body_html):
     )
 
 
-def _hero_html(tag, title, subtitle, config_line):
+REAL_CASES = {"lua", "sqlite", "zstd", "fmt"}
+
+
+def _hero_html(pills, title, subtitle, config_line):
+    pill_html = []
+    for text, live in pills:
+        if live:
+            pill_html.append(
+                f'<span class="bench-pill bench-pill--live">'
+                f'<span class="bench-pill__dot"></span>{escape(text)}</span>'
+            )
+        else:
+            pill_html.append(f'<span class="bench-pill">{escape(text)}</span>')
     return (
-        '<header class="hero">'
-        '<div class="hero-top">'
-        f'<span class="hero-badge">{escape(tag)}</span>'
-        '<span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span>'
-        "</div>"
-        f"<h1>{escape(title)}</h1>"
-        f'<p class="hero-sub">{escape(subtitle)}</p>'
-        f'<p class="hero-env">{escape(config_line)}</p>'
+        '<header class="bench-hero">'
+        f'<div class="bench-hero__meta">{"".join(pill_html)}</div>'
+        f'<h1 class="bench-hero__title">{escape(title)}</h1>'
+        f'<p class="bench-hero__lead">{escape(subtitle)}</p>'
+        f'<p class="bench-hero__env">{escape(config_line)}</p>'
         "</header>"
     )
 
 
 def _kpi_strip(items):
     cards = []
-    for label, value, sub, cls in items:
+    for label, value, sub, variant in items:
+        cls = f"overall-kpi overall-kpi--{variant}" if variant else "overall-kpi"
         cards.append(
-            '<div class="kpi">'
-            f'<div class="kpi-label">{escape(label)}</div>'
-            f'<div class="kpi-value {cls}">{escape(value)}</div>'
-            f'<div class="kpi-sub">{escape(sub)}</div>'
+            f'<div class="{cls}">'
+            f'<div class="overall-kpi__label">{escape(label)}</div>'
+            f'<div class="overall-kpi__value">{escape(value)}</div>'
+            f'<div class="overall-kpi__sub">{escape(sub)}</div>'
             "</div>"
         )
-    return '<div class="kpi-grid">' + "".join(cards) + "</div>"
+    return '<div class="bench-overall__kpis">' + "".join(cards) + "</div>"
 
 
 def render(out, formats):
@@ -288,7 +298,7 @@ def render(out, formats):
         return NAMES.get(t, t)
 
     n = len(info["tests"])
-    title = "Сравнение сборок DCR" if variants else "Сколько времени занимает сборка"
+    title = "Сравнение сборок DCR" if variants else "Бенчмарки DCR"
     version = " / ".join(
         dict.fromkeys(x["version"].split()[1] for x in builds.values())
     )
@@ -304,17 +314,26 @@ def render(out, formats):
         f"{info.get('cc', 'gcc')} {info['flags']}"
     )
     md = [f"# {title}", "", tag, "", subtitle, "", config, ""]
-    body = [_hero_html(tag, title, subtitle, config)]
+
+    pills = [
+        (f"DCR {version or 'bench'}", True),
+        (compiler_name, False),
+        (info["platform"], False),
+        (info["date"][:10], False),
+        (f"{n} сценариев · {info['rounds']} раундов", False),
+    ]
+    body = [_hero_html(pills, title, subtitle, config)]
 
     ranked = sorted(tools, key=lambda t: scores[t][0])
     leader = ranked[0]
+    worst_ranked = ranked[-1] if len(ranked) >= 3 else None
     first_dcr = next((t for t in tools if t in builds), None)
     kpis = [
         (
             "Лидер рейтинга",
             label(leader),
             f"Индекс {scores[leader][0]:.3f}× · {scores[leader][1]}/{n} побед",
-            "good",
+            "green",
         ),
     ]
     if first_dcr:
@@ -324,7 +343,7 @@ def render(out, formats):
                 label(first_dcr),
                 f"{scores[first_dcr][0]:.3f}×",
                 f"#{dcr_rank} место · {scores[first_dcr][1]}/{n} первых мест",
-                "accent" if dcr_rank == 1 else "brand",
+                "dcr",
             )
         )
         kpis.append(
@@ -332,23 +351,279 @@ def render(out, formats):
                 "Отставания >20%",
                 f"{scores[first_dcr][2]} / {n}",
                 "сценариев у " + label(first_dcr),
-                "good" if scores[first_dcr][2] == 0 else "",
+                "green" if scores[first_dcr][2] == 0 else "amber",
             )
         )
     else:
-        kpis.append(("Сценариев", str(n), f"Повторов: {info['rounds']}", "brand"))
+        kpis.append(("Сценариев", str(n), f"Повторов: {info['rounds']}", "dcr"))
         kpis.append(("Замеров", str(len(v) * info["rounds"]), info["flags"], ""))
     kpis.append(
         (
             "Компилятор",
             compiler_name,
             f"{info.get('cc', 'gcc')} · {info['flags']}",
-            "",
+            "amber",
         )
     )
     body.append(_kpi_strip(kpis))
 
-    def section(heading, note, columns, lines, highlight=()):
+    # ── Executive 2-column grid (Ranking bars + Pairwise / CMake spotlight) ──
+    ranknote = "Индекс — среднее геометрическое отношения времени к лучшему в каждом тесте. Меньше — лучше. Вес сценариев одинаковый."
+    if variants:
+        ranknote += (
+            " Размер относится к самому DCR. Время сборки Cargo не входит в замеры."
+        )
+    rank_cols = [
+        "Сборка" if variants else "Система",
+        "Индекс",
+        "Первых мест",
+        "Отставание >20%",
+    ] + (["Размер, МиБ"] if variants else [])
+    md.extend(
+        [
+            "## Итоги",
+            "",
+            ranknote,
+            "",
+            "| " + " | ".join(rank_cols) + " |",
+            "|---|" + "---:|" * (len(rank_cols) - 1),
+        ]
+    )
+    max_score = max(scores[t][0] for t in ranked) or 1.0
+    ranking_items_html = []
+    for pos, t in enumerate(ranked, start=1):
+        sc, wins, lags = scores[t]
+        md_cells = [label(t), f"{sc:.3f}×", f"{wins} / {n}", f"{lags} / {n}"]
+        if variants:
+            md_cells.append(f"{builds[t]['bytes'] / 2**20:.2f}")
+        md.append("| " + " | ".join(md_cells) + " |")
+        rcls = ["ranking-row"]
+        if t in builds and not variants:
+            rcls.append("ranking-row--dcr")
+        if pos == 1:
+            rcls.append("ranking-row--top")
+        elif worst_ranked and t == worst_ranked:
+            rcls.append("ranking-row--worst")
+        bar_w = min(100.0, max(12.0, (1.0 / sc) * 100.0))
+        extra_metric = (
+            f'<span class="ranking-row__lag">{builds[t]["bytes"] / 2**20:.2f} МиБ</span>'
+            if variants
+            else f'<span class="ranking-row__lag">&gt;20%: {lags}</span>'
+        )
+        ranking_items_html.append(
+            f'<div class="{" ".join(rcls)}">'
+            f'<span class="ranking-row__pos">{pos}</span>'
+            f'<span class="ranking-row__name">{escape(label(t))}</span>'
+            f'<div class="ranking-bar-track"><div class="ranking-bar-fill" style="width:{bar_w:.1f}%"></div></div>'
+            f'<div class="ranking-row__metrics">'
+            f'<span class="ranking-row__index">{sc:.3f}×</span>'
+            f'<span class="ranking-row__wins">{wins}/{n}</span>'
+            f"{extra_metric}"
+            "</div></div>"
+        )
+    md.append("")
+    _ = max_score
+
+    ranking_card_html = (
+        '<div class="bench-card">'
+        '<div class="bench-card__head">'
+        '<div><h2 class="bench-card__title bench-card__title--amber">Общий рейтинг</h2>'
+        f'<p class="bench-card__subtitle">{escape(ranknote)}</p></div>'
+        "</div>"
+        f'<div class="ranking-list">{"".join(ranking_items_html)}</div>'
+        "</div>"
+    )
+
+    pairwise_rows_html = []
+    cmake_spotlight_html = ""
+    if builds and len(tools) > 1:
+        comparison_md = []
+        for t in builds:
+            for ref in tools:
+                if ref == t or (ref in builds and ref != tools[0]):
+                    continue
+                ratios = [med[c, s, t] / med[c, s, ref] for c, s in info["tests"]]
+                faster = sum(x < 0.95 for x in ratios)
+                similar = sum(0.95 <= x <= 1.05 for x in ratios)
+                slower = sum(x > 1.05 for x in ratios)
+                total = len(ratios) or 1
+                gm_speedup = geometric_mean(1.0 / x for x in ratios)
+                comparison_md.append(
+                    (
+                        label(t) + " / " + label(ref),
+                        [str(faster), str(similar), str(slower)],
+                    )
+                )
+                pairwise_rows_html.append(
+                    '<div class="pairwise-row">'
+                    '<div class="pairwise-row__top">'
+                    f'<span class="pairwise-row__name">{escape(label(t))} vs {escape(label(ref))}</span>'
+                    '<div class="pairwise-row__counts">'
+                    f'<span class="count--faster">+{faster}</span>'
+                    f'<span class="count--similar">={similar}</span>'
+                    f'<span class="count--slower">−{slower}</span>'
+                    f'<span class="count--similar">{gm_speedup:.2f}×</span>'
+                    "</div></div>"
+                    '<div class="pairwise-bar">'
+                    f'<div class="pairwise-bar__faster" style="width:{100*faster/total:.1f}%"></div>'
+                    f'<div class="pairwise-bar__similar" style="width:{100*similar/total:.1f}%"></div>'
+                    f'<div class="pairwise-bar__slower" style="width:{100*slower/total:.1f}%"></div>'
+                    "</div></div>"
+                )
+        if comparison_md:
+            md.extend(
+                [
+                    "## Сравнение по сценариям",
+                    "",
+                    "Для каждой пары считаем, где первая сборка быстрее второй, сопоставима с ней или медленнее. Порог — 5%.",
+                    "",
+                    "| Пара | Быстрее | В пределах ±5% | Медленнее |",
+                    "|---|---:|---:|---:|",
+                    *[
+                        "| " + " | ".join([name, *vals]) + " |"
+                        for name, vals in comparison_md
+                    ],
+                    "",
+                ]
+            )
+        if not variants and first_dcr and "cmake" in tools:
+            cm_ratios = [med[c, s, "cmake"] / med[c, s, first_dcr] for c, s in info["tests"]]
+            cm_gm = geometric_mean(cm_ratios)
+            cm_faster = sum(med[c, s, first_dcr] / med[c, s, "cmake"] < 0.95 for c, s in info["tests"])
+            noop_pairs = [med[c, s, "cmake"] / med[c, s, first_dcr] for c, s in info["tests"] if s == "noop"]
+            cm_noop = geometric_mean(noop_pairs) if noop_pairs else None
+            cmake_spotlight_html = (
+                '<div class="cmake-kpis">'
+                f'<div class="cmake-kpi"><div class="cmake-kpi__value">{cm_gm:.2f}×</div>'
+                '<div class="cmake-kpi__label">быстрее CMake (geomean)</div></div>'
+                f'<div class="cmake-kpi"><div class="cmake-kpi__value cmake-kpi__value--neutral">{cm_faster}/{n}</div>'
+                '<div class="cmake-kpi__label">сценариев быстрее CMake</div></div>'
+                f'<div class="cmake-kpi"><div class="cmake-kpi__value">{f"{cm_noop:.2f}×" if cm_noop else "—"}</div>'
+                '<div class="cmake-kpi__label">ускорение на noop</div></div>'
+                "</div>"
+            )
+
+    if pairwise_rows_html:
+        card_cls = "bench-card bench-card--cmake" if cmake_spotlight_html else "bench-card"
+        pairwise_card_html = (
+            f'<div class="{card_cls}">'
+            '<div class="bench-card__head">'
+            '<div><h2 class="bench-card__title">Сравнение лицом к лицу</h2>'
+            '<p class="bench-card__subtitle">Порог различия ±5%. Зелёный — быстрее, серый — паритет, красный — медленнее.</p></div>'
+            "</div>"
+            f"{cmake_spotlight_html}"
+            f'<div class="pairwise-block">{"".join(pairwise_rows_html)}</div>'
+            "</div>"
+        )
+        body.append(
+            f'<div class="bench-exec-grid">{ranking_card_html}{pairwise_card_html}</div>'
+        )
+    else:
+        body.append(f'<div style="margin-top:18px">{ranking_card_html}</div>')
+
+    # ── Best & Worst Highlights for DCR (systems mode, >=2 tools, >=2 scenarios) ──
+    if not variants and first_dcr and len(tools) >= 2 and n >= 2:
+        others = [t for t in tools if t != first_dcr]
+        wins_list = []
+        gaps_list = []
+        for c, s in info["tests"]:
+            d_ms = med[c, s, first_dcr]
+            best_other = min(others, key=lambda t: med[c, s, t])
+            bo_ms = med[c, s, best_other]
+            spd = bo_ms / d_ms
+            if spd >= 1.0:
+                wins_list.append((spd, c, s, d_ms, best_other, bo_ms))
+            else:
+                gaps_list.append((d_ms / bo_ms, c, s, d_ms, best_other, bo_ms))
+        wins_list.sort(key=lambda x: x[0], reverse=True)
+        gaps_list.sort(key=lambda x: x[0], reverse=True)
+        if wins_list or gaps_list:
+            def _hl_items(items, is_best):
+                if not items:
+                    msg = "Нет отставаний от конкурентов!" if not is_best else "—"
+                    return f'<li class="highlight-item"><span class="highlight-item__step">{msg}</span></li>'
+                out_li = []
+                for factor, c, s, d_ms, ref_t, r_ms in items[:5]:
+                    cname = CASES.get(c, c)
+                    sname = STEPS.get(s, (s, ""))[0]
+                    pill_cls = "highlight-badge__pill--best" if is_best else "highlight-badge__pill--worst"
+                    pill_txt = f"{factor:.2f}× быстрее" if is_best else f"{factor:.2f}× медленнее"
+                    out_li.append(
+                        '<li class="highlight-item">'
+                        '<div class="highlight-item__main">'
+                        f'<span class="highlight-item__title">{escape(cname)} <span class="highlight-item__step">· {escape(sname)}</span></span>'
+                        f'<span class="highlight-item__times"><strong>{d_ms:.2f} мс</strong> vs {escape(label(ref_t))} {r_ms:.2f} мс</span>'
+                        "</div>"
+                        '<div class="highlight-badge">'
+                        f'<span class="highlight-badge__pill {pill_cls}">{pill_txt}</span>'
+                        "</div></li>"
+                    )
+                return "".join(out_li)
+
+            body.append(
+                '<div class="bench-highlights-grid">'
+                '<div class="bench-card bench-card--best">'
+                '<div class="bench-card__head"><div>'
+                '<h2 class="bench-card__title">Лучшие сценарии DCR</h2>'
+                '<p class="bench-card__subtitle">Топ побед DCR против ближайшего конкурента</p>'
+                f'</div></div><ul class="highlight-list">{_hl_items(wins_list, True)}</ul></div>'
+                '<div class="bench-card bench-card--worst">'
+                '<div class="bench-card__head"><div>'
+                '<h2 class="bench-card__title">Где есть запас для роста</h2>'
+                '<p class="bench-card__subtitle">Наибольшие отставания от лидера строки</p>'
+                f'</div></div><ul class="highlight-list">{_hl_items(gaps_list, False)}</ul></div>'
+                "</div>"
+            )
+
+    # ── Detailed tables toolbar, suite filter, legend & step jump chips ──
+    has_real = any(c in REAL_CASES for c, _ in info["tests"])
+    has_syn = any(c not in REAL_CASES for c, _ in info["tests"])
+    step_anchors = []
+    num_preview = 0
+    for step, (heading, _) in STEPS.items():
+        if any(s == step for _, s in info["tests"]):
+            num_preview += 1
+            step_anchors.append((f"step-{step}", f"{num_preview:02} · {heading}"))
+
+    filter_html = ""
+    if has_real and has_syn:
+        filter_html = (
+            '<div class="suite-filters" role="group" aria-label="Фильтр проектов">'
+            '<button class="suite-filter" data-filter="all" aria-pressed="true" onclick="filterSuite(\'all\', this)">Все</button>'
+            '<button class="suite-filter" data-filter="synthetic" aria-pressed="false" onclick="filterSuite(\'synthetic\', this)">Синтетика</button>'
+            '<button class="suite-filter" data-filter="real" aria-pressed="false" onclick="filterSuite(\'real\', this)">Реальные</button>'
+            "</div>"
+        )
+    jump_html = ""
+    if step_anchors:
+        chips = "".join(
+            f'<a class="step-jump-chip" href="#{aid}">{escape(lbl)}</a>'
+            for aid, lbl in step_anchors
+        )
+        jump_html = f'<div class="step-jump-nav"><span class="step-jump-label">Перейти:</span>{chips}</div>'
+
+    body.append(
+        '<div class="tables-toolbar">'
+        '<div class="tables-header">'
+        f"{filter_html or '<div><strong>Детальные таблицы по этапам</strong></div>'}"
+        '<div class="legend-actions">'
+        '<button class="tool-btn" onclick="document.body.classList.toggle(\'compact\')">Разброс min–max</button>'
+        '<button class="tool-btn" onclick="document.body.classList.toggle(\'light\')">Светлая / тёмная</button>'
+        "</div></div>"
+        '<div class="table-legend">'
+        '<span class="legend-item"><span class="legend-swatch legend-swatch--dcr"></span>Колонка DCR</span>'
+        '<span class="legend-item"><span class="legend-swatch legend-swatch--top1"></span>Лучший результат (#1)</span>'
+        '<span class="legend-item"><span class="legend-swatch legend-swatch--worst"></span>Медленнее всех в строке</span>'
+        '<span class="legend-item"><span class="legend-rank-sample">1</span>Место в строке</span>'
+        "</div>"
+        f"{jump_html}"
+        "</div>"
+    )
+    md += ["Медиана в миллисекундах. Минимум в строке выделен жирным.", ""]
+
+    def render_metric_section(
+        sec_id, heading, note, columns, row_entries, dcr_col_indices, unit="мс"
+    ):
         md.extend(
             [
                 f"## {heading}",
@@ -359,121 +634,89 @@ def render(out, formats):
                 "|---|" + "---:|" * (len(columns) - 1),
             ]
         )
-        body.append(
-            "<section>"
-            '<div class="sec-bar">'
-            f'<div class="sec-title-wrap"><h2>{escape(heading)}</h2></div>'
-            '<span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span>'
-            "</div>"
-            f'<p class="sec-note">{escape(note)}</p>'
-            '<div class="sec-body"><div class="scroll"><table><thead><tr>'
-        )
-        for name in columns:
-            body.append(f"<th>{escape(name)}</th>")
-        body.append("</tr></thead><tbody>")
-        for name, cells in lines:
-            body.append(f"<tr><th>{escape(name)}</th>")
-            parts = [name]
-            for i, cell in enumerate(cells):
-                if isinstance(cell, tuple):
-                    val, vs, is_best, scale = cell
-                    text = f"{val:.2f}"
-                    parts.append(f"**{text}**" if is_best else text)
-                    cls = "best" if is_best else ("focus" if i in highlight else "")
-                    spread = f"{min(vs):.2f} – {max(vs):.2f}"
-                    tip = " · ".join(f"{x:.3f}" for x in vs)
-                    body.append(
-                        f'<td class="{cls}" title="{tip}"><b>{text}</b><small>{spread}</small><i style="width:{scale:.2f}%"></i></td>'
-                    )
-                else:
-                    parts.append(cell)
-                    body.append(f"<td>{escape(cell)}</td>")
-            body.append("</tr>")
-            md.append("| " + " | ".join(parts) + " |")
-        md.append("")
-        body.append("</tbody></table></div></div></section>")
+        th_cells = [f"<th>{escape(columns[0])}</th>"]
+        for idx, col_name in enumerate(columns[1:]):
+            th_cls = ' class="bench-th--dcr"' if idx in dcr_col_indices else ""
+            th_cells.append(f"<th{th_cls}>{escape(col_name)}</th>")
 
-    ranknote = "Индекс — среднее геометрическое отношения времени к лучшему в каждом тесте. Меньше — лучше. Вес сценариев одинаковый."
-    if variants:
-        ranknote += (
-            " Размер относится к самому DCR. Время сборки Cargo не входит в замеры."
-        )
-    section(
-        "Итоги",
-        ranknote,
-        [
-            "Сборка" if variants else "Система",
-            "Индекс",
-            "Первых мест",
-            "Отставание >20%",
-        ]
-        + (["Размер, МиБ"] if variants else []),
-        [
-            (
-                label(t),
-                [
-                    f"{scores[t][0]:.3f}×",
-                    f"{scores[t][1]} / {n}",
-                    f"{scores[t][2]} / {n}",
-                ]
-                + ([f"{builds[t]['bytes'] / 2**20:.2f}"] if variants else []),
-            )
-            for t in ranked
-        ],
-    )
-    if builds and len(tools) > 1:
-        comparison = []
-        for t in builds:
-            for ref in tools:
-                if ref == t or (ref in builds and ref != tools[0]):
-                    continue
-                ratios = [med[c, s, t] / med[c, s, ref] for c, s in info["tests"]]
-                comparison.append(
-                    (
-                        label(t) + " / " + label(ref),
-                        [
-                            str(sum(x < 0.95 for x in ratios)),
-                            str(sum(0.95 <= x <= 1.05 for x in ratios)),
-                            str(sum(x > 1.05 for x in ratios)),
-                        ],
-                    )
+        tr_html = []
+        for case_id, row_label, cell_list in row_entries:
+            is_real = case_id in REAL_CASES
+            badge = '<span class="project-badge">REAL</span>' if is_real else ""
+            md_parts = [row_label]
+            tds = [
+                f'<th class="bench-td--project"><div class="project-name">{escape(row_label)}{badge}</div></th>'
+            ]
+            # cell_list items: (val, samples, rank, ratio_to_best, is_best, is_worst)
+            for idx, (val, vs, rk, ratio, is_best, is_worst) in enumerate(cell_list):
+                text = f"{val:.2f}"
+                md_parts.append(f"**{text}**" if is_best else text)
+                is_dcr = idx in dcr_col_indices
+                td_cls = "bench-td--metric bench-td--dcr" if is_dcr else "bench-td--metric"
+                c_cls = ["bench-cell"]
+                if is_dcr:
+                    c_cls.append("bench-cell--dcr")
+                if is_best:
+                    c_cls.append("bench-cell--top1")
+                elif is_worst:
+                    c_cls.append("bench-cell--worst")
+                spread = f"{min(vs):.2f}–{max(vs):.2f}"
+                tip = " · ".join(f"{x:.3f}" for x in vs)
+                ratio_str = "лучший" if is_best else f"{ratio:.2f}×"
+                tds.append(
+                    f'<td class="{td_cls}" title="{tip}">'
+                    f'<div class="{" ".join(c_cls)}">'
+                    f'<span class="bench-cell__rank">{rk}</span>'
+                    f'<span class="bench-cell__ms">{text} {unit}</span>'
+                    f'<span class="bench-cell__ratio">{ratio_str}</span>'
+                    f'<span class="bench-cell__spread">{spread}</span>'
+                    "</div></td>"
                 )
-        if comparison:
-            section(
-                "Сравнение по сценариям",
-                "Для каждой пары считаем, где первая сборка быстрее второй, сопоставима с ней или медленнее. Порог — 5%.",
-                ["Пара", "Быстрее", "В пределах ±5%", "Медленнее"],
-                comparison,
-            )
-    intro = "Медианы в миллисекундах. Под каждым значением — минимум и максимум. Зелёным выделен лучший результат в строке."
-    body.append(
-        f'<div class="legend"><span>{intro}</span>'
-        '<div class="legend-actions">'
-        '<button onclick="document.body.classList.toggle(\'compact\')">Разброс</button>'
-        '<button onclick="document.body.classList.toggle(\'light\')">Тема</button>'
-        "</div></div>"
-    )
-    md += ["Медиана в миллисекундах. Минимум в строке выделен жирным.", ""]
+            md.append("| " + " | ".join(md_parts) + " |")
+            data_attr = f' data-real="{"true" if is_real else "false"}"' if case_id else ""
+            tr_html.append(f"<tr{data_attr}>{''.join(tds)}</tr>")
+        md.append("")
+        body.append(
+            f'<section class="bench-step-section" id="{escape(sec_id)}">'
+            '<div class="bench-step-head">'
+            f'<h2 class="bench-step-title">{escape(heading)}</h2>'
+            f'<p class="bench-step-desc">{escape(note)}</p>'
+            "</div>"
+            '<div class="bench-table-scroll"><table class="bench-table">'
+            f'<thead><tr>{"".join(th_cells)}</tr></thead>'
+            f'<tbody>{"".join(tr_html)}</tbody>'
+            "</table></div></section>"
+        )
 
-    def cells(keys):
-        values = [med[key] for key in keys]
-        return [
-            (x, v[k], x == min(values), 100 * x / max(values))
-            for k, x in zip(keys, values)
-        ]
+    def make_cells(keys):
+        values = [med[k] for k in keys]
+        lo = min(values)
+        hi = max(values)
+        mark_worst = len(values) >= 3 and hi > lo
+        out_cells = []
+        for k, x in zip(keys, values):
+            rk = 1 + sum(y < x for y in values)
+            out_cells.append((x, v[k], rk, x / lo if lo else 1.0, x == lo, mark_worst and x == hi))
+        return out_cells
 
+    dcr_indices = [i for i, t in enumerate(tools) if t in builds and not variants]
     number = 0
     for step, (heading, note) in STEPS.items():
         cases = [c for c, s in info["tests"] if s == step]
         if not cases:
             continue
         number += 1
-        section(
+        render_metric_section(
+            f"step-{step}",
             f"{number:02} · {heading}",
             note,
             ["Проект"] + [label(t) for t in tools],
-            [(CASES.get(c, c), cells([(c, step, t) for t in tools])) for c in cases],
-            [i for i, t in enumerate(tools) if t in builds and not variants],
+            [
+                (c, CASES.get(c, c), make_cells([(c, step, t) for t in tools]))
+                for c in cases
+            ],
+            dcr_indices,
+            unit="мс",
         )
     extras = [
         (c, t)
@@ -484,17 +727,21 @@ def render(out, formats):
     ]
     if extras:
         number += 1
-        section(
+        render_metric_section(
+            "step-noop-steady",
             f"{number:02} · DCR без изменений",
             "Три последовательных запуска после первой сборки. В рейтинг входит только первый.",
             ["Проект", "Первый", "Второй", "Третий"],
             [
                 (
+                    c,
                     CASES.get(c, c) + (f" · {t}" if len(builds) > 1 else ""),
-                    cells([(c, s, t) for s in ("noop", "noop2", "noop3")]),
+                    make_cells([(c, s, t) for s in ("noop", "noop2", "noop3")]),
                 )
                 for c, t in extras
             ],
+            [],
+            unit="мс",
         )
     size_cases = [
         c
@@ -506,24 +753,29 @@ def render(out, formats):
 
         def size_cells(case):
             vals = [median(bin_sizes[(case, t)]) / 1024.0 for t in tools]
-            best = min(vals)
-            hi = max(vals) or 1.0
+            lo = min(vals)
+            hi = max(vals)
+            mark_worst = len(vals) >= 3 and hi > lo * 1.01
             return [
                 (
                     val,
                     [x / 1024.0 for x in bin_sizes[(case, t)]],
-                    val == best,
-                    100 * val / hi,
+                    1 + sum(y < val for y in vals),
+                    val / lo if lo else 1.0,
+                    val == lo,
+                    mark_worst and val == hi,
                 )
                 for t, val in zip(tools, vals)
             ]
 
-        section(
+        render_metric_section(
+            "step-binary-size",
             f"{number:02} · Размер итогового бинарника (КиБ)",
             "Размер исполняемого файла после первой сборки (clean). Подтверждает, что DCR собирает бинарники того же размера и с теми же флагами -O2 -DNDEBUG.",
             ["Проект"] + [label(t) for t in tools],
-            [(CASES.get(c, c), size_cells(c)) for c in size_cases],
-            [i for i, t in enumerate(tools) if t in builds and not variants],
+            [(c, CASES.get(c, c), size_cells(c)) for c in size_cases],
+            dcr_indices,
+            unit="КиБ",
         )
     run_cases = [
         c
@@ -535,25 +787,31 @@ def render(out, formats):
 
         def run_cells(case):
             vals = [median(run_times[(case, t)]) for t in tools]
-            best = min(vals)
-            hi = max(vals) or 1.0
+            lo = min(vals)
+            hi = max(vals)
+            mark_worst = len(vals) >= 3 and hi > lo * 1.05
             return [
                 (
                     val,
                     run_times[(case, t)],
-                    val == best,
-                    100 * val / hi,
+                    1 + sum(y < val for y in vals),
+                    val / lo if lo else 1.0,
+                    val == lo,
+                    mark_worst and val == hi,
                 )
                 for t, val in zip(tools, vals)
             ]
 
-        section(
+        render_metric_section(
+            "step-binary-runtime",
             f"{number:02} · Скорость работы собранного бинарника (мс)",
             "Медианное время выполнения итогового бинарника (замеряется вне таймера сборки). Для Lua, SQLite и Zstandard выполняется CPU-нагрузка (200k итераций / CTE 50k строк / сжатие+распаковка 512 КиБ), подтверждающая идентичный уровень оптимизаций -O2.",
             ["Проект"] + [label(t) for t in tools],
-            [(CASES.get(c, c), run_cells(c)) for c in run_cases],
-            [i for i, t in enumerate(tools) if t in builds and not variants],
+            [(c, CASES.get(c, c), run_cells(c)) for c in run_cases],
+            dcr_indices,
+            unit="мс",
         )
+
     notes = [
         "Каждая пара проекта и системы собирается в новом каталоге. Очерёдность пар перемешивается в каждом раунде. Системный кеш не сбрасывается.",
         "Проверка результата программы, подготовка исходников и готовых .a и .so не входят во время. Каждый показанный запуск проверен. Небольшие различия могут быть шумом.",
@@ -591,15 +849,47 @@ def render(out, formats):
         "",
         versions,
     ]
+
+    env_items = [
+        ("Процессор", info["cpu"]),
+        ("Ядра / потоки", f"CPU {', '.join(map(str, info['cpus']))}"),
+        ("Флаги сборки", f"{info.get('cc', 'gcc')} {info['flags']}"),
+        ("Платформа", f"{info['platform']} · {info['date'][:10]}"),
+    ]
+    for line in details:
+        env_items.append(("DCR сборка", line))
+    env_grid_html = "".join(
+        '<div class="env-item">'
+        f'<div class="env-item__label">{escape(k)}</div>'
+        f'<div class="env-item__value">{escape(val)}</div></div>'
+        for k, val in env_items
+    )
+    tool_ver_html = "".join(
+        '<div class="tool-ver">'
+        f'<span class="tool-ver__name">{escape(k)}</span>'
+        f'<span class="tool-ver__val">{escape(val)}</span></div>'
+        for k, val in info["versions"].items()
+    )
+    filter_js = (
+        "<script>"
+        "function filterSuite(mode, btn){"
+        "document.querySelectorAll('.suite-filter').forEach(b=>b.setAttribute('aria-pressed', String(b===btn)));"
+        "document.querySelectorAll('tr[data-real]').forEach(tr=>{"
+        "var r=tr.getAttribute('data-real')==='true';"
+        "var show=mode==='all'||(mode==='real'&&r)||(mode==='synthetic'&&!r);"
+        "tr.classList.toggle('tr-hidden', !show);"
+        "});}"
+        "</script>"
+    )
     body.append(
-        "<section>"
-        '<div class="sec-bar"><h2>Как читать результаты</h2>'
-        '<span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div>'
-        '<div class="sec-body"><ul>'
+        '<div class="bench-card env-card">'
+        '<div class="bench-card__head"><h2 class="bench-card__title bench-card__title--amber">Окружение и методология</h2></div>'
+        f'<div class="env-grid">{env_grid_html}</div>'
+        '<p class="tools-versions__label">Версии инструментов</p>'
+        f'<div class="tools-versions__grid">{tool_ver_html}</div>'
+        '<ul class="methodology-list">'
         + "".join(f"<li>{escape(note)}</li>" for note in notes)
-        + "</ul>"
-        + "".join(f'<p class="meta">{escape(line)}</p>' for line in details)
-        + f'<p class="meta">{escape(versions)}</p></div></section><div id="end"></div>'
+        + f'</ul></div><div id="end"></div>{filter_js}'
     )
     text = _wrap_html(title, tag, "".join(body))
     if "md" in formats:
@@ -733,39 +1023,44 @@ def render_compare(baseline_dir, candidate_dir, out, formats, tool=None):
             f"{sign}{dms:.2f} | {sign}{dpct:.1f}% | {spd:.2f}× |"
         )
 
+    cmp_pills = [
+        (f"{base_tag} → {cand_tag}", True),
+        (f"{len(rows)} сценариев", False),
+        (f"geomean {geo_speedup:.3f}×", False),
+    ]
     body = [
-        _hero_html(tag, title, subtitle, config),
+        _hero_html(cmp_pills, title, subtitle, config),
         _kpi_strip(
             [
                 (
                     "Общее ускорение",
                     f"{geo_speedup:.3f}×",
                     "среднее геометрическое",
-                    "good" if geo_speedup >= 1.0 else "bad",
+                    "green" if geo_speedup >= 1.0 else "bad",
                 ),
-                ("Быстрее (>5%)", f"{faster} / {len(rows)}", "улучшений", "good"),
+                ("Быстрее (>5%)", f"{faster} / {len(rows)}", "улучшений", "green"),
                 (
                     "Медленнее (>5%)",
                     f"{slower} / {len(rows)}",
                     "регрессий",
-                    "good" if slower == 0 else "bad",
+                    "green" if slower == 0 else "bad",
                 ),
                 (
                     "Лучший выигрыш",
                     f"{best_gain[5]:+.1f}%",
                     f"{CASES.get(best_gain[0], best_gain[0])} · {STEPS.get(best_gain[1], (best_gain[1], ''))[0]}",
-                    "accent",
+                    "amber",
                 ),
             ]
         ),
-        '<div class="legend"><span>Зелёным отмечены ускорения больше 5%, красным — замедления больше 5%.</span>'
+        '<div class="tables-toolbar"><div class="tables-header">'
+        "<span>Зелёным отмечены ускорения больше 5%, красным — замедления больше 5%.</span>"
         '<div class="legend-actions">'
-        '<button onclick="document.body.classList.toggle(\'light\')">Тема</button>'
-        "</div></div>",
-        "<section>"
-        '<div class="sec-bar"><h2>Детальная дельта по сценариям</h2>'
-        '<span class="dots"><i class="dot red"></i><i class="dot yellow"></i><i class="dot green"></i></span></div>'
-        '<div class="sec-body"><div class="scroll"><table><thead><tr>'
+        '<button class="tool-btn" onclick="document.body.classList.toggle(\'light\')">Светлая / тёмная</button>'
+        "</div></div></div>",
+        '<section class="bench-step-section">'
+        '<div class="bench-step-head"><h2 class="bench-step-title">Детальная дельта по сценариям</h2></div>'
+        '<div class="bench-table-scroll"><table class="bench-table"><thead><tr>'
         "<th>Сценарий</th><th>Было, мс</th><th>Стало, мс</th><th>Δ мс</th><th>Δ %</th><th>Ускорение</th>"
         "</tr></thead><tbody>",
     ]
@@ -775,14 +1070,14 @@ def render_compare(baseline_dir, candidate_dir, out, formats, tool=None):
         width = min(100.0, abs(dpct) / max_abs * 100.0)
         row_name = f"{CASES.get(c, c)} · {STEPS.get(s, (s, ''))[0]}"
         body.append(
-            f"<tr><th>{escape(row_name)}</th>"
-            f"<td>{old:.2f}</td>"
-            f"<td><b>{new:.2f}</b></td>"
-            f'<td class="{cls}">{dms:+.2f}</td>'
-            f'<td class="{cls}"><b>{dpct:+.1f}%</b><i style="width:{width:.1f}%"></i></td>'
-            f'<td class="{cls}">{spd:.2f}×</td></tr>'
+            f'<tr><th class="bench-td--project"><div class="project-name">{escape(row_name)}</div></th>'
+            f'<td class="plain-cell">{old:.2f}</td>'
+            f'<td class="plain-cell"><b>{new:.2f}</b></td>'
+            f'<td class="plain-cell {cls}">{dms:+.2f}</td>'
+            f'<td class="plain-cell {cls}"><b>{dpct:+.1f}%</b><i style="width:{width:.1f}%"></i></td>'
+            f'<td class="plain-cell {cls}">{spd:.2f}×</td></tr>'
         )
-    body.append("</tbody></table></div></div></section><div id=\"end\"></div>")
+    body.append('</tbody></table></div></section><div id="end"></div>')
 
     text = _wrap_html(title, tag, "".join(body))
     if "md" in formats:

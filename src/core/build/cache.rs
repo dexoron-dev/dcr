@@ -193,7 +193,9 @@ pub(crate) fn should_skip_build(ctx: &BuildContext, fingerprint: &str) -> bool {
 /// Persists the build fingerprint to the cache file on disk.
 pub(crate) fn write_build_fingerprint(ctx: &BuildContext, fingerprint: &str) -> Result<(), String> {
     let cache_path = build_cache_path(ctx.profile, ctx.target_dir, ctx.project_name);
-    if let Some(parent) = cache_path.parent() {
+    if let Some(parent) = cache_path.parent()
+        && !parent.is_dir()
+    {
         fs::create_dir_all(parent).map_err(|err| format!("Failed to create cache dir: {err}"))?;
     }
     fs::write(cache_path, format!("{fingerprint}\n"))
@@ -224,36 +226,45 @@ pub(crate) fn collect_header_files(
     project_root: &Path,
 ) -> Result<Headers, String> {
     let mut headers = Headers::new();
-    let mut raw_roots = Vec::new();
-    if ctx.source_roots.is_empty() {
-        raw_roots.push(project_root.join("src"));
-    } else {
-        raw_roots.extend(ctx.source_roots.iter().cloned());
-    }
     let abs_root = project_root
         .canonicalize()
         .unwrap_or_else(|_| project_root.to_path_buf());
     let generated_include = abs_root.join("target/include");
-    for dir in ctx.include_dirs {
-        let p = Path::new(dir).to_path_buf();
-        if let Ok(abs_p) = p.canonicalize() {
-            if abs_p.starts_with(&abs_root) {
-                raw_roots.push(abs_p);
+
+    // Canonicalize each unique root at most once while preserving precedence
+    // (later explicit include roots override enclosing source roots for library header packaging).
+    let mut seen_raw: std::collections::HashMap<PathBuf, PathBuf> =
+        std::collections::HashMap::with_capacity(ctx.source_roots.len() + ctx.include_dirs.len());
+    let mut canonical_roots: Vec<PathBuf> =
+        Vec::with_capacity(ctx.source_roots.len().max(1) + ctx.include_dirs.len());
+    let mut canon_cached = |p: &Path| -> PathBuf {
+        if let Some(existing) = seen_raw.get(p) {
+            return existing.clone();
+        }
+        let c = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        seen_raw.insert(p.to_path_buf(), c.clone());
+        c
+    };
+    if ctx.source_roots.is_empty() {
+        let src = abs_root.join("src");
+        let c = canon_cached(&src);
+        if !c.starts_with(&generated_include) {
+            canonical_roots.push(c);
+        }
+    } else {
+        for root in ctx.source_roots {
+            let c = canon_cached(root);
+            if !c.starts_with(&generated_include) {
+                canonical_roots.push(c);
             }
-        } else if p.starts_with(&abs_root) {
-            raw_roots.push(p);
         }
     }
-
-    // Canonicalize once and deduplicate while preserving precedence (later explicit
-    // include roots override enclosing source roots for library header packaging).
-    let mut canonical_roots: Vec<PathBuf> = Vec::with_capacity(raw_roots.len());
-    for root in raw_roots {
-        let c = root.canonicalize().unwrap_or(root);
-        if c.starts_with(&generated_include) {
-            continue;
+    for dir in ctx.include_dirs {
+        let p = Path::new(dir);
+        let c = canon_cached(p);
+        if c.starts_with(&abs_root) && !c.starts_with(&generated_include) {
+            canonical_roots.push(c);
         }
-        canonical_roots.push(c);
     }
 
     let is_library =
@@ -301,7 +312,7 @@ fn collect_header_files_rec(
     dir: &Path,
     generated_include: &Path,
     out: &mut Headers,
-    filter: &common::PathFilter<'_>,
+    filter: &common::PathFilter,
 ) -> Result<(), String> {
     if filter.can_skip_dir(dir) {
         return Ok(());

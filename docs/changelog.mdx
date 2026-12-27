@@ -6,11 +6,12 @@ sidebar_label: Changelog
 
 ## 0.10.2 (2026-12-27)
 
-- **Pipelined parallel compilation** — compile dirty object files across eligible workspace members and local DCR path libraries in a single shared parallel pool, then archive, link, and package in topological order.
+- **Pipelined parallel compilation & in-process ELF archiving** — compile dirty object files across eligible workspace members and local DCR path libraries in a single shared parallel pool with LPT (largest-file-first) scheduling and a shared `MtimeCache`, archive independent staticlibs in parallel, and write standard deterministic GNU `.a` ELF archives in-process on Linux (~0.1 ms, with automatic external archiver fallback for LTO/non-ELF/macOS/Windows).
+- **Leaner `noop` & incremental builds** — lazy `ctrlc` thread setup, fast `.dcr` metadata freshness check on `noop`, precompiled `PathFilter` without per-file `canonicalize()`, zero-thread single-file `parallel_build`, and zero-`fsync` `.dcr-headers.json` updates.
 - **CMake `noop` fast-skip** — skip spawning `ninja` on unchanged CMake dependencies by validating a source-tree, `build.ninja`, and output-artifact digest in `usage-cache.json`.
 - **Global `[build]` config** — configure default `compiler_cache`, `use_linker`, `pipe`, `jobs`, `compiler`, and `split_dwarf` in `~/.dcr/config.toml` (`$DCR_HOME/config.toml`), inspected via `dcr setup` and bypassed with `DCR_NO_GLOBAL_CONFIG=1`.
 - **New `dcr.toml` build options** — added `compiler_cache` (`auto`/`sccache`/`ccache`/`none`), `pch` (precompiled headers for Clang/GCC), `unity` & `unity_batch_size` (unity builds), `lto = "thin" | "full" | "off"`, `sanitizers`, and `split_dwarf`.
-- **CI & benchmark polish** — added output binary size (KiB) and compiled binary runtime (ms) tables (`artifacts.csv`, `results.md`, `index.html`), isolated benchmarks from global config (`DCR_NO_GLOBAL_CONFIG=1`), added cross-platform DCR binary/tool caching with `cache_mode` (`use`/`refresh`/`off`), switched macOS benchmark runner to `macos-15-intel`, and fixed the `workflow_run` condition in `dexoron-packages-index.yml`.
+- **CI, Cargo profiles & benchmark report polish** — added output binary size (KiB) and compiled binary runtime (ms) tables (`artifacts.csv`, `results.md`, `index.html`), redesigned the HTML report after `dcr-tool.ru`, added `[profile.release-max]` and tuned `[profile.release-small]` (`opt-level = "s"`), isolated benchmarks from global config (`DCR_NO_GLOBAL_CONFIG=1`), split Linux CI benchmarks into `Linux · clang (musl)` and `Linux · gcc (gnu)` with cross-platform caching (`cache_mode`: `use`/`refresh`/`off`), switched macOS benchmark runner to `macos-15-intel`, and fixed the `workflow_run` condition in `dexoron-packages-index.yml`.
 
 ## 0.10.1 (2026-12-25)
 

@@ -48,30 +48,36 @@ use crate::utils::build::{
     parse_version_info, prepend_clang_target_flag, primary_language, resolve_artifact_target_dir,
     resolve_pkg_config_cached, resolve_tool, substitute_vars,
 };
-use crate::utils::fs::check_dir;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-/// Ensures that target directories exist for the build output.
+/// Ensures that target directories exist for the build output without scanning
+/// the entire project root directory on every no-op build.
 fn ensure_target_dirs(
     project_root: &Path,
-    items: &[String],
     profile: &str,
-    target_dir: Option<String>,
+    target_dir: Option<&str>,
     skip_local_target: bool,
 ) {
-    if !skip_local_target && !items.contains(&"target".to_string()) {
-        let _ = fs::create_dir_all(project_root.join("target"));
+    if !skip_local_target {
+        let local_target = project_root.join("target");
+        if !local_target.is_dir() {
+            let _ = fs::create_dir_all(&local_target);
+        }
     }
-    if let Some(dir) = &target_dir {
-        let _ = fs::create_dir_all(dir);
+    if let Some(dir) = target_dir {
+        let p = Path::new(dir);
+        if !p.is_dir() {
+            let _ = fs::create_dir_all(p);
+        }
     } else {
-        let _ = fs::create_dir_all(
-            project_root.join(crate::utils::build::native_host_target_rel(profile)),
-        );
+        let p = project_root.join(crate::utils::build::native_host_target_rel(profile));
+        if !p.is_dir() {
+            let _ = fs::create_dir_all(&p);
+        }
     }
 }
 
@@ -81,6 +87,7 @@ fn run_compile(
     _cancel: &Arc<AtomicBool>,
     _rep: &mut dyn BuildReporter,
 ) -> Result<f64, String> {
+    common::ensure_ctrlc_installed();
     let start_time = Instant::now();
     let result = build_project(ctx);
     common::finish_progress_line();
@@ -125,7 +132,7 @@ pub fn run_build_with_config(
     req: &BuildRequest,
     rep: &mut dyn BuildReporter,
 ) -> Result<BuildOutcome, BuildError> {
-    let secs = build_all(
+    let (secs, skipped) = build_all(
         root,
         config,
         &req.profile,
@@ -143,10 +150,11 @@ pub fn run_build_with_config(
         rep,
     )
     .map_err(BuildError::from)?;
-    Ok(BuildOutcome { secs })
+    Ok(BuildOutcome { secs, skipped })
 }
 
 /// Orchestrates the build for the specified profile and target, handling workspaces and projects.
+/// Returns `(elapsed_secs, skipped)` where `skipped` is true when all packages were up to date.
 #[allow(unused_variables, clippy::too_many_arguments)]
 fn build_all(
     root: &Path,
@@ -159,7 +167,7 @@ fn build_all(
     resolve_options: ResolveOptions,
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
-) -> Result<f64, String> {
+) -> Result<(f64, bool), String> {
     let global_build = load_global_build_config();
     if config.is_workspace_only() {
         let ws = parse_workspace(config, profile, target, root)?
@@ -182,9 +190,10 @@ fn build_all(
             root_config: config,
         };
         let explicit_target = target.is_some_and(|t| !t.trim().is_empty());
+        let mut any_rebuilt = false;
         if workspace.is_none()
             && members.len() > 1
-            && try_build_workspace_pipelined(
+            && let Some(rebuilt) = try_build_workspace_pipelined(
                 &ws_ctx,
                 &global_build,
                 profile,
@@ -196,10 +205,10 @@ fn build_all(
                 &mut *rep,
             )?
         {
-            // Pipelined compile + topological archive/link completed all members.
+            any_rebuilt |= rebuilt;
         } else {
             for member in &members {
-                build_project_at(
+                any_rebuilt |= build_project_at(
                     &member.path,
                     None,
                     &global_build,
@@ -219,6 +228,7 @@ fn build_all(
         if let Some(archive) = &config.typed().archive {
             #[cfg(feature = "archive")]
             {
+                any_rebuilt = true;
                 super::archive::pack_archive(root, archive, profile)?;
             }
             #[cfg(not(feature = "archive"))]
@@ -229,7 +239,7 @@ fn build_all(
                 );
             }
         }
-        return Ok(0.0);
+        return Ok((0.0, !any_rebuilt));
     }
 
     let project_name = get_config_str(config, "package.name");
@@ -262,6 +272,7 @@ fn build_all(
     };
 
     let start_time = Instant::now();
+    let mut any_rebuilt = false;
     for (i, (build_target, explicit_target)) in targets_to_build.iter().enumerate() {
         if cancel.load(Ordering::SeqCst) {
             return Err("Build interrupted".to_string());
@@ -288,7 +299,7 @@ fn build_all(
             };
             if let Some(filter_name) = workspace {
                 for member in ws.members.iter().filter(|m| m.name == filter_name) {
-                    build_project_at(
+                    any_rebuilt |= build_project_at(
                         &member.path,
                         None,
                         &global_build,
@@ -305,7 +316,7 @@ fn build_all(
                     )?;
                 }
             } else {
-                build_workspace(
+                any_rebuilt |= build_workspace(
                     &ws_ctx,
                     &global_build,
                     profile,
@@ -319,7 +330,7 @@ fn build_all(
                 )?;
                 let excludes: Vec<std::path::PathBuf> =
                     ws.members.iter().map(|m| m.path.clone()).collect();
-                build_project_at(
+                any_rebuilt |= build_project_at(
                     root,
                     Some(config),
                     &global_build,
@@ -336,7 +347,7 @@ fn build_all(
                 )?;
             }
         } else {
-            build_project_at(
+            any_rebuilt |= build_project_at(
                 root,
                 Some(config),
                 &global_build,
@@ -355,7 +366,7 @@ fn build_all(
     }
     let elapsed = ((start_time.elapsed().as_secs_f64() * 100.0).trunc()) / 100.0;
     rep.on_event(BuildEvent::Finished { secs: elapsed });
-    Ok(elapsed)
+    Ok((elapsed, !any_rebuilt))
 }
 
 /// Shared pre-parsed workspace context passed to every member build so the
@@ -367,6 +378,7 @@ struct WorkspaceBuildContext<'a> {
 }
 
 /// Builds each workspace member in order (pipelined object compilation when eligible).
+/// Returns `Ok(true)` if any member performed build work, `Ok(false)` on full no-op.
 #[allow(clippy::too_many_arguments)]
 fn build_workspace(
     ws_ctx: &WorkspaceBuildContext<'_>,
@@ -379,9 +391,9 @@ fn build_workspace(
     resolve_options: ResolveOptions,
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     if ws_ctx.workspace.members.len() > 1
-        && try_build_workspace_pipelined(
+        && let Some(rebuilt) = try_build_workspace_pipelined(
             ws_ctx,
             global_build,
             profile,
@@ -393,10 +405,11 @@ fn build_workspace(
             &mut *rep,
         )?
     {
-        return Ok(());
+        return Ok(rebuilt);
     }
+    let mut any_rebuilt = false;
     for member in &ws_ctx.workspace.members {
-        build_project_at(
+        any_rebuilt |= build_project_at(
             &member.path,
             None,
             global_build,
@@ -412,10 +425,11 @@ fn build_workspace(
             &mut *rep,
         )?;
     }
-    Ok(())
+    Ok(any_rebuilt)
 }
 
 /// Builds a single project at the given root, handling configuration and steps.
+/// Returns `Ok(true)` if any build work ran, `Ok(false)` if skipped as up to date.
 #[allow(clippy::too_many_arguments)]
 fn build_project_at(
     project_root: &Path,
@@ -431,7 +445,7 @@ fn build_project_at(
     resolve_options: ResolveOptions,
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let mut dependency_stack = Vec::new();
     build_project_at_with_stack(
         project_root,
@@ -468,7 +482,7 @@ fn build_project_at_with_stack(
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
     dependency_stack: &mut Vec<PathBuf>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let root = project_root
         .canonicalize()
         .unwrap_or_else(|_| project_root.to_path_buf());
@@ -518,17 +532,15 @@ fn build_project_at_inner(
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
     dependency_stack: &mut Vec<PathBuf>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     if cancel.load(Ordering::SeqCst) {
         return Err("Build interrupted".to_string());
     }
     let workspace_root = workspace_ctx.map(|ctx| ctx.root);
-    let items = check_dir(project_root.to_str())
-        .map_err(|_| "Failed to read project directory".to_string())?;
-    if !items.contains(&"dcr.toml".to_string()) {
+    let config_path = project_root.join("dcr.toml");
+    if !config_path.is_file() {
         return Err("dcr.toml file not found".to_string());
     }
-    let config_path = project_root.join("dcr.toml");
     let mut owned_config: Option<Config> = if preloaded_config.is_some() && workspace_ctx.is_none()
     {
         None
@@ -765,16 +777,10 @@ fn build_project_at_inner(
         &out_dir_config,
         has_explicit_target,
     );
-    let target_dir = if target_dir_binding.is_empty() {
-        None
-    } else {
-        Some(target_dir_binding.clone())
-    };
     ensure_target_dirs(
         project_root,
-        &items,
         profile,
-        target_dir,
+        (!target_dir_binding.is_empty()).then_some(target_dir_binding.as_str()),
         workspace_root.is_some(),
     );
 
@@ -851,13 +857,24 @@ fn build_project_at_inner(
                             let dep_lib_root =
                                 find_target_root(&dep_target_dir, &dep_member.path.join("target"))
                                     .join("lib");
-                            ws_libs.push(crate::core::deps::package_link_name(
-                                &dep_member.path,
-                                &dep_member.name,
-                                profile,
-                                build_target,
-                                Some(&dep_lib_root),
-                            ));
+                            if let Some(ref dep_cfg) = dep_config {
+                                ws_libs.push(crate::core::deps::package_link_name_from_config(
+                                    dep_cfg,
+                                    &dep_member.path,
+                                    &dep_member.name,
+                                    profile,
+                                    build_target,
+                                    Some(&dep_lib_root),
+                                ));
+                            } else {
+                                ws_libs.push(crate::core::deps::package_link_name(
+                                    &dep_member.path,
+                                    &dep_member.name,
+                                    profile,
+                                    build_target,
+                                    Some(&dep_lib_root),
+                                ));
+                            }
                         }
                     }
                 }
@@ -886,7 +903,7 @@ fn build_project_at_inner(
         && !unity
         && !crate::utils::build::is_compile_only(normalize_kind(&build_kind))
         && !crate::utils::build::is_flat_bin(normalize_kind(&build_kind))
-        && try_build_with_local_deps_pipelined(
+        && let Some(rebuilt) = try_build_with_local_deps_pipelined(
             project_root,
             config,
             global_build,
@@ -902,7 +919,7 @@ fn build_project_at_inner(
             dependency_stack,
         )?
     {
-        return Ok(());
+        return Ok(rebuilt);
     }
 
     let mut built_roots = std::collections::HashSet::new();
@@ -1143,6 +1160,7 @@ fn build_project_at_inner(
         steps_dirty = true;
     }
     if steps_dirty {
+        common::ensure_ctrlc_installed();
         clean_generated_files(&build_generated)?;
         run_build_steps(
             &build_steps,
@@ -1156,13 +1174,31 @@ fn build_project_at_inner(
     let sources = collect_sources(&ctx)?;
     let headers = collect_header_files(&ctx, project_root)?;
     let lib_files = collect_lib_files(&ctx);
-    let abs_project_root = crate::utils::fs::canonicalize_path(project_root);
-    let external_include_roots: Vec<PathBuf> = ctx
-        .include_dirs
-        .iter()
-        .map(|d| crate::utils::fs::absolute_join(&abs_project_root, Path::new(d)))
-        .filter(|p| !common::path_is_under_normalized(p, &abs_project_root))
-        .collect();
+    let mut abs_project_root_cache: Option<PathBuf> = None;
+    let external_include_roots: Vec<PathBuf> = if ctx.include_dirs.is_empty() {
+        Vec::new()
+    } else {
+        let mut out = Vec::new();
+        for d in ctx.include_dirs {
+            let p = Path::new(d);
+            // Fast path: include dirs constructed inside `project_root` without `..`
+            // are already inside the project and need no `canonicalize()` syscall.
+            let clearly_internal = p.starts_with(project_root)
+                && !p
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir));
+            if clearly_internal {
+                continue;
+            }
+            let abs_root = abs_project_root_cache
+                .get_or_insert_with(|| crate::utils::fs::canonicalize_path(project_root));
+            let abs_dir = crate::utils::fs::absolute_join(abs_root, p);
+            if !common::path_is_under_normalized(&abs_dir, abs_root) {
+                out.push(abs_dir);
+            }
+        }
+        out
+    };
     let tracks_ext_headers = !external_include_roots.is_empty()
         && crate::core::build::builder::builder_for(&resolved_compiler).id() == "cc";
     let tracked_ext_headers = if tracks_ext_headers {
@@ -1205,7 +1241,7 @@ fn build_project_at_inner(
         skip = false;
     }
     if skip && !debug_enabled {
-        return Ok(());
+        return Ok(false);
     }
     ctx.precollected_sources = Some(&sources);
     ctx.precollected_libs = Some(&lib_files);
@@ -1234,11 +1270,13 @@ fn build_project_at_inner(
                 Some(dir) => Path::new(dir).join("obj"),
                 None => project_root.join("target").join(ctx.profile).join("obj"),
             };
+            let abs_project_root = abs_project_root_cache
+                .get_or_insert_with(|| crate::utils::fs::canonicalize_path(project_root));
             if let Some(discovered) = common::collect_external_dep_headers(
                 &obj_dir,
                 &sources,
                 "o",
-                &abs_project_root,
+                abs_project_root,
                 &external_include_roots,
             ) {
                 write_external_headers(ctx.profile, ctx.target_dir, ctx.project_name, &discovered)?;
@@ -1294,7 +1332,7 @@ fn build_project_at_inner(
             );
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Adds link flags needed by dependencies of a static DCR library.
@@ -1384,19 +1422,32 @@ fn package_library(
     target_root: &Path,
     workspace_member: Option<&Path>,
 ) -> Result<(), String> {
+    package_library_headers(headers, target_root, workspace_member)?;
+    package_library_artifacts(ctx, target_root)
+}
+
+/// Syncs only the public headers of a library into `<target_root>/include`.
+fn package_library_headers(
+    headers: &super::cache::Headers,
+    target_root: &Path,
+    workspace_member: Option<&Path>,
+) -> Result<(), String> {
     let include_dir = target_root.join("include");
-    let lib_dir = target_root.join("lib");
-
-    // A standalone package owns its entire include directory. Sync
-    // incrementally so unchanged headers keep their mtime and do not trigger
-    // unnecessary recompilation of downstream consumers.
-    fs::create_dir_all(&include_dir).map_err(|e| e.to_string())?;
-    fs::create_dir_all(&lib_dir).map_err(|e| e.to_string())?;
-
+    if !include_dir.is_dir() {
+        fs::create_dir_all(&include_dir).map_err(|e| e.to_string())?;
+    }
     if let Some(member) = workspace_member {
-        package_workspace_headers(target_root, member, headers)?;
+        package_workspace_headers(target_root, member, headers)
     } else {
-        sync_standalone_headers(&include_dir, headers)?;
+        sync_standalone_headers(&include_dir, headers)
+    }
+}
+
+/// Copies only the compiled library binary artifact(s) into `<target_root>/lib`.
+fn package_library_artifacts(ctx: &BuildContext, target_root: &Path) -> Result<(), String> {
+    let lib_dir = target_root.join("lib");
+    if !lib_dir.is_dir() {
+        fs::create_dir_all(&lib_dir).map_err(|e| e.to_string())?;
     }
 
     let mut outputs = Vec::new();
@@ -1522,12 +1573,16 @@ fn package_workspace_headers(
     let lock =
         fs::File::create(target_root.join(".dcr-headers.lock")).map_err(|e| e.to_string())?;
     lock.lock().map_err(|e| e.to_string())?;
-    let mut owners: BTreeMap<PathBuf, PathBuf> = match fs::read(&index) {
-        Ok(data) => {
-            serde_json::from_slice(&data).map_err(|e| format!("Invalid header index: {e}"))?
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+    let existing_bytes = match fs::read(&index) {
+        Ok(data) => Some(data),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.to_string()),
+    };
+    let mut owners: BTreeMap<PathBuf, PathBuf> = match &existing_bytes {
+        Some(data) => {
+            serde_json::from_slice(data).map_err(|e| format!("Invalid header index: {e}"))?
+        }
+        None => BTreeMap::new(),
     };
     let member = crate::utils::fs::canonicalize_path(member);
     let base = crate::utils::fs::canonicalize_path(target_root);
@@ -1574,7 +1629,10 @@ fn package_workspace_headers(
         owners.remove(&path);
     }
     let data = serde_json::to_vec(&owners).map_err(|e| e.to_string())?;
-    crate::utils::fs::atomic_write(&index, data).map_err(|e| e.to_string())
+    if existing_bytes.as_deref() == Some(data.as_slice()) {
+        return Ok(());
+    }
+    crate::utils::fs::atomic_write_no_sync(&index, data).map_err(|e| e.to_string())
 }
 
 /// Holds the resolved executable paths for Qt tools.
@@ -1939,6 +1997,7 @@ struct PipelinedMember {
     is_library: bool,
     package_root: PathBuf,
     workspace_member: bool,
+    headers_synced: bool,
     skip: bool,
     force_relink: bool,
     objects: Vec<String>,
@@ -2219,12 +2278,10 @@ fn prepare_pipelined_member(
         has_explicit_target,
     );
     let target_dir = (!target_dir_binding.is_empty()).then_some(target_dir_binding);
-    let items = check_dir(project_root.to_str()).unwrap_or_default();
     ensure_target_dirs(
         project_root,
-        &items,
         profile,
-        target_dir.clone(),
+        target_dir.as_deref(),
         workspace_root.is_some(),
     );
 
@@ -2344,6 +2401,7 @@ fn prepare_pipelined_member(
         is_library,
         package_root,
         workspace_member: workspace_root.is_some(),
+        headers_synced: false,
         skip: false,
         force_relink: false,
         objects: Vec::new(),
@@ -2365,7 +2423,8 @@ fn prepare_pipelined_member(
 
 /// Pipelined build for pure `cc` workspaces: compiles dirty objects across all
 /// members in a single thread pool, then archives/links/packages in topological order.
-/// Returns `Ok(false)` to fall back to the sequential builder if any member is ineligible.
+/// Returns `Ok(None)` to fall back to the sequential builder if any member is ineligible,
+/// or `Ok(Some(rebuilt))` when all members were handled.
 #[allow(clippy::too_many_arguments)]
 fn try_build_workspace_pipelined(
     ws_ctx: &WorkspaceBuildContext<'_>,
@@ -2377,7 +2436,7 @@ fn try_build_workspace_pipelined(
     verbose: bool,
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
-) -> Result<bool, String> {
+) -> Result<Option<bool>, String> {
     if cancel.load(Ordering::SeqCst) {
         return Err("Build interrupted".to_string());
     }
@@ -2397,14 +2456,21 @@ fn try_build_workspace_pipelined(
         .unwrap_or(host_target);
     let build_target = Some(target_owned.as_str());
 
-    // Pre-load every member's config once and check workspace-wide eligibility.
+    struct MemberDepMeta {
+        dep_lib_root: PathBuf,
+        link_name: Option<String>,
+    }
+
+    // Pre-load every member's config once and extract dependency link metadata
+    // in memory (no `clone_for_pipeline()` and no redundant `dcr.toml` disk reads).
     let mut member_configs: Vec<Config> = Vec::with_capacity(ws.members.len());
-    let mut member_is_lib: std::collections::HashMap<&str, bool> =
+    let mut member_meta: Vec<MemberDepMeta> = Vec::with_capacity(ws.members.len());
+    let mut name_to_idx: std::collections::HashMap<&str, usize> =
         std::collections::HashMap::with_capacity(ws.members.len());
-    for m in &ws.members {
+    for (idx, m) in ws.members.iter().enumerate() {
         let toml_path = m.path.join("dcr.toml");
         if !toml_path.is_file() {
-            return Ok(false);
+            return Ok(None);
         }
         let mut cfg = Config::open(&toml_path.to_string_lossy()).map_err(|e| e.to_string())?;
         if cfg
@@ -2415,75 +2481,91 @@ fn try_build_workspace_pipelined(
             cfg.merge_parent(ws_ctx.root_config);
         }
         let kind = get_string_with_profile_and_target(&cfg, "kind", profile, build_target);
-        member_is_lib.insert(m.name.as_str(), kind == "staticlib" || kind == "sharedlib");
+        let is_lib = kind == "staticlib" || kind == "sharedlib";
+        let dep_out_dir = get_build_string_with_profile(&cfg, "out_dir", profile);
+        let dep_target_dir = resolve_artifact_target_dir(
+            &m.path,
+            Some(wroot),
+            profile,
+            &target_owned,
+            &dep_out_dir,
+            explicit_target,
+        );
+        let dep_lib_root = find_target_root(&dep_target_dir, &m.path.join("target")).join("lib");
+        let link_name = is_lib.then(|| {
+            crate::core::deps::package_link_name_from_config(
+                &cfg,
+                &m.path,
+                &m.name,
+                profile,
+                build_target,
+                Some(&dep_lib_root),
+            )
+        });
+        name_to_idx.insert(m.name.as_str(), idx);
+        member_meta.push(MemberDepMeta {
+            dep_lib_root,
+            link_name,
+        });
         member_configs.push(cfg);
     }
 
     // Ensure shared workspace target/lib and target/include exist upfront so
     // downstream members see them during lib-dir resolution.
-    let _ = fs::create_dir_all(wroot.join("target").join("lib"));
-    let _ = fs::create_dir_all(wroot.join("target").join("include"));
+    let ws_lib_dir = wroot.join("target").join("lib");
+    let ws_inc_dir = wroot.join("target").join("include");
+    if !ws_lib_dir.is_dir() {
+        let _ = fs::create_dir_all(&ws_lib_dir);
+    }
+    if !ws_inc_dir.is_dir() {
+        let _ = fs::create_dir_all(&ws_inc_dir);
+    }
+
+    let rel = match build_target
+        .map(normalize_target_os)
+        .filter(|t| !t.is_empty())
+    {
+        Some(t) => Path::new("target").join(t).join(profile),
+        None => crate::utils::build::native_host_target_rel(profile),
+    };
+    let dep_build_lib2 = wroot.join(&rel);
+    if !dep_build_lib2.is_dir() {
+        let _ = fs::create_dir_all(&dep_build_lib2);
+    }
+    let dep_build_lib2_exists = dep_build_lib2.is_dir();
 
     let mut prepared: Vec<PipelinedMember> = Vec::with_capacity(ws.members.len());
-    for (idx, m) in ws.members.iter().enumerate() {
-        let cfg = member_configs[idx].clone_for_pipeline()?;
+    for (m, cfg) in ws.members.iter().zip(member_configs) {
         let ws_include_dirs = ws.include_dirs(m, wroot);
         let mut ws_lib_dirs = Vec::new();
         let mut ws_libs = Vec::new();
         for dep_name in &m.deps {
-            if let Some((dep_idx, dep_member)) = ws
-                .members
-                .iter()
-                .enumerate()
-                .find(|(_, cand)| &cand.name == dep_name)
-            {
-                let dep_cfg = &member_configs[dep_idx];
-                let dep_out_dir = get_build_string_with_profile(dep_cfg, "out_dir", profile);
-                let dep_target_dir = resolve_artifact_target_dir(
-                    &dep_member.path,
-                    Some(wroot),
-                    profile,
-                    &target_owned,
-                    &dep_out_dir,
-                    explicit_target,
-                );
-                let dep_lib_root =
-                    find_target_root(&dep_target_dir, &dep_member.path.join("target")).join("lib");
-                let _ = fs::create_dir_all(&dep_lib_root);
-                let mut push_lib_dir = |p: PathBuf| {
+            if let Some(&dep_idx) = name_to_idx.get(dep_name.as_str()) {
+                let dep_member = &ws.members[dep_idx];
+                let meta = &member_meta[dep_idx];
+                if !meta.dep_lib_root.is_dir() {
+                    let _ = fs::create_dir_all(&meta.dep_lib_root);
+                }
+                let mut push_lib_dir = |p: &Path| {
                     let s = p.to_string_lossy().into_owned();
                     if !ws_lib_dirs.contains(&s) {
                         ws_lib_dirs.push(s);
                     }
                 };
-                push_lib_dir(dep_lib_root.clone());
+                push_lib_dir(&meta.dep_lib_root);
                 let dep_member_lib = dep_member.path.join("target").join("lib");
                 if dep_member_lib.is_dir() {
-                    push_lib_dir(dep_member_lib);
+                    push_lib_dir(&dep_member_lib);
                 }
-                let rel = match build_target
-                    .map(normalize_target_os)
-                    .filter(|t| !t.is_empty())
-                {
-                    Some(t) => Path::new("target").join(t).join(profile),
-                    None => crate::utils::build::native_host_target_rel(profile),
-                };
                 let dep_build_lib1 = dep_member.path.join(&rel);
-                let dep_build_lib2 = wroot.join(&rel);
                 if dep_build_lib1.is_dir() {
-                    push_lib_dir(dep_build_lib1);
+                    push_lib_dir(&dep_build_lib1);
                 }
-                if dep_build_lib2.is_dir() {
-                    push_lib_dir(dep_build_lib2);
+                if dep_build_lib2_exists {
+                    push_lib_dir(&dep_build_lib2);
                 }
-                if *member_is_lib.get(dep_name.as_str()).unwrap_or(&false) {
-                    ws_libs.push(crate::core::deps::package_link_name(
-                        &dep_member.path,
-                        &dep_member.name,
-                        profile,
-                        build_target,
-                        Some(&dep_lib_root),
-                    ));
+                if let Some(ref link_name) = meta.link_name {
+                    ws_libs.push(link_name.clone());
                 }
             }
         }
@@ -2506,12 +2588,12 @@ fn try_build_workspace_pipelined(
             false,
         )?
         else {
-            return Ok(false);
+            return Ok(None);
         };
         prepared.push(member);
     }
 
-    run_pipelined_plan(
+    let rebuilt = run_pipelined_plan(
         &mut prepared,
         &ws.members,
         profile,
@@ -2520,10 +2602,12 @@ fn try_build_workspace_pipelined(
         cancel,
         rep,
     )?;
-    Ok(true)
+    Ok(Some(rebuilt))
 }
 
 /// Pipelined build for a standalone `cc` project with simple local DCR path dependencies.
+/// Returns `Ok(None)` to fall back to the sequential builder if ineligible,
+/// or `Ok(Some(rebuilt))` when handled.
 #[allow(clippy::too_many_arguments)]
 fn try_build_with_local_deps_pipelined(
     project_root: &Path,
@@ -2539,7 +2623,7 @@ fn try_build_with_local_deps_pipelined(
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
     dependency_stack: &[PathBuf],
-) -> Result<bool, String> {
+) -> Result<Option<bool>, String> {
     if cancel.load(Ordering::SeqCst) {
         return Err("Build interrupted".to_string());
     }
@@ -2556,14 +2640,14 @@ fn try_build_with_local_deps_pipelined(
             .canonicalize()
             .unwrap_or_else(|_| dep_root.to_path_buf());
         if dependency_stack.iter().any(|item| item == &canon) {
-            return Ok(false);
+            return Ok(None);
         }
         let dep_toml = dep_root.join("dcr.toml");
         if !dep_toml.is_file() {
-            return Ok(false);
+            return Ok(None);
         }
         let dep_config = Config::open(&dep_toml.to_string_lossy()).map_err(|e| e.to_string())?;
-        let Some(member) = prepare_pipelined_member(
+        let Some(mut member) = prepare_pipelined_member(
             dep_root,
             dep_config,
             dep_root_str.clone(),
@@ -2581,23 +2665,29 @@ fn try_build_with_local_deps_pipelined(
             false,
         )?
         else {
-            return Ok(false);
+            return Ok(None);
         };
         if !member.is_library {
-            return Ok(false);
+            return Ok(None);
         }
-        // Sync dependency headers upfront so the consumer can compile against them
-        // in the same parallel wave as the dependency's own object files.
+        // Sync dependency headers once upfront so the consumer's fingerprint and
+        // parallel compile wave see up-to-date headers without re-syncing later.
         let include_dir = member.package_root.join("include");
-        let _ = fs::create_dir_all(&include_dir);
-        let _ = fs::create_dir_all(member.package_root.join("lib"));
+        let lib_dir = member.package_root.join("lib");
+        if !include_dir.is_dir() {
+            let _ = fs::create_dir_all(&include_dir);
+        }
+        if !lib_dir.is_dir() {
+            let _ = fs::create_dir_all(&lib_dir);
+        }
         sync_standalone_headers(&include_dir, &member.headers)?;
+        member.headers_synced = true;
         dep_names.push(member.ws_name.clone());
         prepared.push(member);
     }
 
     if prepared.is_empty() {
-        return Ok(false);
+        return Ok(None);
     }
 
     let consumer_cfg = config.clone_for_pipeline()?;
@@ -2619,12 +2709,12 @@ fn try_build_with_local_deps_pipelined(
         true,
     )?
     else {
-        return Ok(false);
+        return Ok(None);
     };
     prepared.push(consumer);
 
     // Build synthetic dependency graph: every dep has no deps; consumer depends on all deps.
-    let mut graph_members: Vec<crate::core::workspace::WorkspaceMember> = prepared
+    let graph_members: Vec<crate::core::workspace::WorkspaceMember> = prepared
         .iter()
         .enumerate()
         .map(|(idx, m)| crate::core::workspace::WorkspaceMember {
@@ -2638,10 +2728,8 @@ fn try_build_with_local_deps_pipelined(
             main: idx + 1 == prepared.len(),
         })
         .collect();
-    // Keep member names aligned 1:1 with `prepared`.
-    let _ = &mut graph_members;
 
-    run_pipelined_plan(
+    let rebuilt = run_pipelined_plan(
         &mut prepared,
         &graph_members,
         profile,
@@ -2651,14 +2739,18 @@ fn try_build_with_local_deps_pipelined(
         rep,
     )?;
     resolved.validate_built_dirs()?;
-    Ok(true)
+    Ok(Some(rebuilt))
 }
 
 /// Executes a prepared pipelined build plan:
 /// 1. Checks per-package fingerprints (propagating dirtiness along `deps`).
-/// 2. Syncs workspace library headers upfront and collects all dirty compile jobs.
-/// 3. Compiles ALL dirty objects across ALL packages in ONE shared parallel pool.
-/// 4. Archives/links, packages libraries, and writes fingerprints in topological order.
+/// 2. Syncs workspace library headers once upfront and collects all dirty compile jobs
+///    using one shared `MtimeCache` across all members.
+/// 3. Compiles ALL dirty objects across ALL packages in ONE shared parallel pool (LPT ordered).
+/// 4. Archives dirty staticlibs (in parallel when >= 2), packages library artifacts,
+///    links remaining members in topological order, and persists updated fingerprints.
+///
+/// Returns `Ok(true)` if any member rebuilt, `Ok(false)` on a full no-op.
 fn run_pipelined_plan(
     prepared: &mut [PipelinedMember],
     graph: &[crate::core::workspace::WorkspaceMember],
@@ -2667,11 +2759,12 @@ fn run_pipelined_plan(
     verbose: bool,
     cancel: &Arc<AtomicBool>,
     rep: &mut dyn BuildReporter,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let debug_enabled = std::env::var("DCR_DEBUG").is_ok();
     let mut dirty_members = std::collections::HashSet::new();
     let mut all_jobs: Vec<cc_common::CompileJob> = Vec::new();
     let mut max_jobs: usize = 0;
+    let shared_mtime_cache = common::MtimeCache::default();
 
     for (idx, member) in prepared.iter_mut().enumerate() {
         let dep_dirty = graph[idx]
@@ -2705,16 +2798,15 @@ fn run_pipelined_plan(
 
         if !skip {
             dirty_members.insert(member.ws_name.clone());
-            // Ensure library headers are fresh on disk before downstream members
-            // inspect `.d` mtimes and compile in the shared wave.
-            if member.is_library {
-                let include_dir = member.package_root.join("include");
-                let _ = fs::create_dir_all(&include_dir);
-                if member.workspace_member {
-                    package_workspace_headers(&member.package_root, &member.root, &member.headers)?;
-                } else {
-                    sync_standalone_headers(&include_dir, &member.headers)?;
-                }
+            // Sync library headers once before downstream members inspect `.d`
+            // mtimes and compile in the shared parallel wave.
+            if member.is_library && !member.headers_synced {
+                package_library_headers(
+                    &member.headers,
+                    &member.package_root,
+                    member.workspace_member.then_some(member.root.as_path()),
+                )?;
+                member.headers_synced = true;
             }
             if member.codegen_units > 0 {
                 max_jobs = if max_jobs == 0 {
@@ -2724,11 +2816,17 @@ fn run_pipelined_plan(
                 };
             }
             let ctx = member.as_context(profile, verbose);
-            let plan = cc_common::prepare_package_compile(&ctx)?;
+            let plan = cc_common::prepare_package_compile_with_cache(&ctx, &shared_mtime_cache)?;
             member.objects = plan.objects;
             all_jobs.extend(plan.jobs);
         }
     }
+
+    if dirty_members.is_empty() {
+        return Ok(false);
+    }
+
+    common::ensure_ctrlc_installed();
 
     if !all_jobs.is_empty() {
         if let Some(last) = prepared.iter().rev().find(|m| !m.skip) {
@@ -2744,7 +2842,38 @@ fn run_pipelined_plan(
         }
     }
 
-    // Phase 3: archive / link / package / persist fingerprints in topological order.
+    // Phase 3a: staticlib archiving only reads its own `.o` files and writes its
+    // own `.a`/`.lib`, so multiple dirty staticlibs can be archived concurrently
+    // (especially beneficial on macOS/Windows where external `ar`/`llvm-ar`/`lib` runs).
+    let dirty_staticlibs: Vec<usize> = prepared
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| !m.skip && normalize_kind(&m.kind) == "staticlib")
+        .map(|(idx, _)| idx)
+        .collect();
+    let parallel_archived = dirty_staticlibs.len() >= 2;
+    if parallel_archived {
+        let prepared_ref: &[PipelinedMember] = prepared;
+        common::parallel_build(
+            dirty_staticlibs.len(),
+            |slot| {
+                let idx = dirty_staticlibs[slot];
+                let member = &prepared_ref[idx];
+                let compiler = if member.compiler.is_empty() {
+                    "cc"
+                } else {
+                    member.compiler.as_str()
+                };
+                let ctx = member.as_context(profile, verbose);
+                cc_common::finish_package_build(&ctx, &member.objects, compiler, Instant::now())?;
+                Ok(())
+            },
+            max_jobs,
+        )?;
+    }
+
+    // Phase 3b: finish remaining archives/links, package library artifacts, and
+    // persist fingerprints in topological order.
     for (idx, member) in prepared.iter_mut().enumerate() {
         if member.skip {
             continue;
@@ -2761,32 +2890,36 @@ fn run_pipelined_plan(
             .any(|d| dirty_members.contains(d.as_str()));
         member.force_relink = force || dep_dirty || member.force_relink;
         let ctx = member.as_context(profile, verbose);
-        cc_common::finish_package_build(&ctx, &member.objects, compiler, start)?;
-        if member.is_library {
-            package_library(
-                &ctx,
-                &member.headers,
-                &member.package_root,
-                member.workspace_member.then_some(member.root.as_path()),
-            )?;
+        let already_archived = parallel_archived && normalize_kind(&member.kind) == "staticlib";
+        if !already_archived {
+            cc_common::finish_package_build(&ctx, &member.objects, compiler, start)?;
         }
-        // Recompute fingerprint after upstream libraries have been archived/packaged
-        // so the saved hash matches the exact library mtimes present on the next noop.
-        let lib_files = collect_lib_files(&ctx);
-        let lock_path = member.root.join("dcr.lock");
-        let final_fp = compute_build_fingerprint(
-            &ctx,
-            member.config.raw_text(),
-            &lock_path,
-            &member.sources,
-            &member.headers,
-            &[],
-            &lib_files,
-        )?;
-        write_build_fingerprint(&ctx, &final_fp)?;
+        if member.is_library {
+            package_library_artifacts(&ctx, &member.package_root)?;
+        }
+        // Only recompute the fingerprint when this member links external/upstream
+        // libraries whose mtimes may have just changed in Phase 3.
+        let has_lib_inputs =
+            !member.libs.is_empty() || member.ldflags.iter().any(|f| Path::new(f).is_absolute());
+        if has_lib_inputs {
+            let lib_files = collect_lib_files(&ctx);
+            let lock_path = member.root.join("dcr.lock");
+            let final_fp = compute_build_fingerprint(
+                &ctx,
+                member.config.raw_text(),
+                &lock_path,
+                &member.sources,
+                &member.headers,
+                &[],
+                &lib_files,
+            )?;
+            write_build_fingerprint(&ctx, &final_fp)?;
+        } else {
+            write_build_fingerprint(&ctx, &member.fingerprint)?;
+        }
     }
 
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]

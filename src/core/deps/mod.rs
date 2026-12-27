@@ -663,12 +663,25 @@ pub(crate) fn package_link_name(
     let Ok(config) = Config::open(&path.join("dcr.toml").to_string_lossy()) else {
         return fallback.to_string();
     };
-    let kind = get_string_with_profile_and_target(&config, "kind", profile, target);
+    package_link_name_from_config(&config, path, fallback, profile, target, lib_root)
+}
+
+/// Same as [`package_link_name`], reusing an already-loaded [`Config`] to avoid
+/// re-reading and re-parsing `dcr.toml` from disk.
+pub(crate) fn package_link_name_from_config(
+    config: &Config,
+    path: &Path,
+    fallback: &str,
+    profile: &str,
+    target: Option<&str>,
+    lib_root: Option<&Path>,
+) -> String {
+    let kind = get_string_with_profile_and_target(config, "kind", profile, target);
     if kind.as_str() != "staticlib" && kind.as_str() != "sharedlib" {
         return fallback.to_string();
     }
-    let filename = get_string_with_profile_and_target(&config, "filename", profile, target);
-    let extension = get_string_with_profile_and_target(&config, "extension", profile, target);
+    let filename = get_string_with_profile_and_target(config, "filename", profile, target);
+    let extension = get_string_with_profile_and_target(config, "extension", profile, target);
     let filename = filename.trim();
     let extension = extension.trim();
     if filename.is_empty() && extension.is_empty() {

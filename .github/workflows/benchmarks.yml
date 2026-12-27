@@ -151,14 +151,20 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
   bench-linux:
-    name: Linux · ${{ matrix.compiler }}
+    name: Linux · ${{ matrix.compiler }} (${{ matrix.abi }})
     needs: config
     if: ${{ needs.config.outputs.run_linux == 'true' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        compiler: [clang, gcc]
+        include:
+          - compiler: clang
+            abi: musl
+            rust_target: x86_64-unknown-linux-musl
+          - compiler: gcc
+            abi: gnu
+            rust_target: x86_64-unknown-linux-gnu
     steps:
       - name: Check compiler selection
         id: gate
@@ -181,16 +187,18 @@ jobs:
         uses: actions/cache@v4
         with:
           path: target/release/dcr
-          key: bench-dcr-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'build.rs', 'src/**') }}
+          key: bench-dcr-bin-${{ runner.os }}-${{ runner.arch }}-${{ matrix.abi }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'build.rs', 'src/**') }}
 
       - name: Setup Rust
         if: steps.gate.outputs.enabled == 'true' && steps.dcr-bin.outputs.cache-hit != 'true'
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
 
       - uses: Swatinem/rust-cache@v2
         if: steps.gate.outputs.enabled == 'true' && needs.config.outputs.use_cache == 'true' && steps.dcr-bin.outputs.cache-hit != 'true'
         with:
-          shared-key: dcr-bench-linux
+          shared-key: dcr-bench-linux-${{ matrix.abi }}
           cache-all-crates: true
 
       - name: Cache apt packages
@@ -221,9 +229,17 @@ jobs:
           path: target/benchmarks-cache
           key: bench-real-sources-${{ hashFiles('benchmarks/fetch_real.py') }}
 
-      - name: Build DCR (release)
+      - name: Build DCR (release, ${{ matrix.abi }})
         if: steps.gate.outputs.enabled == 'true' && steps.dcr-bin.outputs.cache-hit != 'true'
-        run: cargo build --release --locked
+        shell: bash
+        run: |
+          if [[ "${{ matrix.abi }}" == "musl" ]]; then
+            RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --locked --target "${{ matrix.rust_target }}"
+            mkdir -p target/release
+            cp "target/${{ matrix.rust_target }}/release/dcr" target/release/dcr
+          else
+            cargo build --release --locked
+          fi
 
       - name: Ensure cached DCR binary is executable
         if: steps.gate.outputs.enabled == 'true' && steps.dcr-bin.outputs.cache-hit == 'true'
@@ -505,7 +521,7 @@ jobs:
               )
               target_sub = out_dir / d.name
               target_sub.mkdir(exist_ok=True)
-              for fname in ("badge.json", "results.md", "ranking.csv", "summary.csv", "artifacts.csv", "index.html"):
+              for fname in ("badge.json", "environment.json", "results.md", "ranking.csv", "summary.csv", "artifacts.csv", "index.html"):
                   src = d / fname
                   if src.is_file():
                       shutil.copy2(src, target_sub / fname)

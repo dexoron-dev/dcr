@@ -78,16 +78,19 @@ python benchmarks/bench.py --mode builds --dcr release fast --tests tiny:clean c
 
 | Имя | Путь относительно корня | Параметры Cargo в этой ревизии |
 |---|---|---|
-| `release` | `target/release/dcr` | opt-level=z, thin LTO, 1 codegen unit |
-| `fast` | `target/fast/dcr` | opt-level=1, без LTO, 16 codegen units |
-| `o3` | `target/bench-o3/release/dcr` | release с opt-level=3 |
+| `release` | `target/release/dcr` | `opt-level=3`, `lto="thin"`, `codegen-units=4`, `panic="abort"`, `strip=true` |
+| `release-max` | `target/release-max/dcr` | `opt-level=3`, `lto="fat"`, `codegen-units=1`, `panic="abort"`, `strip=true` (максимум для локальной сборки) |
+| `release-small` | `target/release-small/dcr` | `opt-level="s"`, `lto="thin"`, `codegen-units=1` |
+| `fast` | `target/fast/dcr` | `opt-level=1`, без LTO, `codegen-units=16` |
 | `dev` | `target/debug/dcr` | Профиль dev, только при явном выборе |
 
-По умолчанию `--mode builds` сравнивает первые три пресета. Для уже собранного DCR задайте метку и путь под `target/` без `--build`. Например, для проверки своей сборки с настройкой CPU:
+Для максимальной нативной производительности на своей машине (fat LTO + `codegen-units=1` + инструкции текущего CPU, а на Linux ещё и статический `musl` без накладных расходов `ld-linux.so`):
 
 ```sh
-RUSTFLAGS="-C target-cpu=native" cargo build --locked --release --target-dir target/native
-python benchmarks/bench.py --mode builds --dcr release native=target/native/release/dcr --cases c cpp cmake
+RUSTFLAGS="-C target-cpu=native" cargo build --locked --profile release-max
+# На Linux (максимально быстрый старт / noop через статический musl):
+RUSTFLAGS="-C target-cpu=native -C target-feature=+crt-static" cargo build --locked --profile release-max --target x86_64-unknown-linux-musl
+```
 ```
 
 ### Собственная матрица Cargo

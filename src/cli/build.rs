@@ -181,13 +181,9 @@ pub fn build(args: &[String]) -> i32 {
         return 0;
     }
 
-    // Shared cancel flag so Ctrl-C can stop an in-progress build cooperatively.
+    // Register cancel flag lazily so no-op builds avoid spawning a ctrl-c thread.
     let cancel = Arc::new(AtomicBool::new(false));
-    let cancel_clone = cancel.clone();
-    ctrlc::set_handler(move || {
-        cancel_clone.store(true, std::sync::atomic::Ordering::SeqCst);
-    })
-    .ok();
+    common::arm_ctrlc_for_cancel(&cancel);
     let start_dir = match std::env::current_dir() {
         Ok(dir) => dir,
         Err(_) => {
@@ -245,7 +241,20 @@ pub fn build(args: &[String]) -> i32 {
     };
     let mut reporter = CliReporter;
     match run_build_with_config(&root, &config, &req, &mut reporter) {
-        Ok(_) => {
+        Ok(outcome) => {
+            // Fast path on no-op builds: if nothing was rebuilt, no artifact path
+            // was requested, no explicit CLI target override was given, and
+            // `.dcr/{build-info,toolchain}.json` already exist for this profile
+            // and are newer than `dcr.toml`, skip redundant metadata resolution
+            // and JSON parsing.
+            if outcome.skipped
+                && !flags.print_artifact_path
+                && flags.target.is_none()
+                && !config.is_workspace_only()
+                && dcr_metadata_is_fresh(&root, &config_path, &flags.profile)
+            {
+                return 0;
+            }
             // Persist IDE/metadata and optionally echo the main artifact path.
             let post_info = (!config.is_workspace_only())
                 .then(|| {
@@ -287,6 +296,33 @@ pub fn build(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+/// Cheap freshness check for `.dcr/build-info.json` and `.dcr/toolchain.json`
+/// on no-op builds: avoids `canonicalize`, compiler lookup, and JSON parsing
+/// when the metadata files already exist, match the requested profile, and are
+/// at least as new as `dcr.toml`.
+fn dcr_metadata_is_fresh(root: &Path, config_path: &Path, profile: &str) -> bool {
+    let dcr = root.join(".dcr");
+    let build_info = dcr.join("build-info.json");
+    let toolchain = dcr.join("toolchain.json");
+    let Ok(info_meta) = std::fs::metadata(&build_info) else {
+        return false;
+    };
+    if !toolchain.is_file() {
+        return false;
+    }
+    if let (Ok(info_mtime), Ok(cfg_mtime)) = (
+        info_meta.modified(),
+        std::fs::metadata(config_path).and_then(|m| m.modified()),
+    ) && cfg_mtime > info_mtime
+    {
+        return false;
+    }
+    let Ok(text) = std::fs::read_to_string(&build_info) else {
+        return false;
+    };
+    text.contains(&format!("\"profile\": \"{profile}\""))
 }
 
 /// Resolve the same artifact for build metadata and installation.

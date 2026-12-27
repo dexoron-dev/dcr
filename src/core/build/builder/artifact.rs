@@ -338,6 +338,20 @@ pub(crate) fn archive_static(
         return Ok(common::elapsed_secs(start_time));
     }
 
+    // Fast path on ELF Unix hosts when no custom archiver is configured: build
+    // a standard deterministic GNU `.a` archive with `/` symbol index in-process,
+    // avoiding external `ar` startup and `bfd-plugins` (e.g. `LLVMgold.so`) loading.
+    // Non-ELF inputs (such as LLVM LTO bitcode or GCC slim LTO objects) return
+    // `Ok(false)` and fall back transparently to the external archiver.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if ctx.archiver.is_none() && !objects.is_empty() && try_archive_elf_static(objects, &lib_path)?
+    {
+        if ctx.verbose || std::env::var("DCR_DEBUG").is_ok() {
+            eprintln!("[dcr] archive (elf) {lib_path} ({} objects)", objects.len());
+        }
+        return Ok(common::elapsed_secs(start_time));
+    }
+
     let archiver = ctx
         .archiver
         .unwrap_or_else(|| default_archiver(ctx.compiler));
@@ -415,9 +429,387 @@ fn default_archiver(compiler: &str) -> &'static str {
         } else {
             "ar"
         }
+    } else if cfg!(all(unix, not(target_os = "macos"))) {
+        if c.contains("clang") && tool_on_path_cached("llvm-ar") {
+            "llvm-ar"
+        } else if (c.contains("gcc") || c.contains("g++")) && tool_on_path_cached("gcc-ar") {
+            "gcc-ar"
+        } else {
+            "ar"
+        }
     } else {
         "ar"
     }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn tool_on_path_cached(name: &str) -> bool {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+    let map = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = map.lock()
+        && let Some(&present) = guard.get(name)
+    {
+        return present;
+    }
+    let found = std::env::var_os("PATH")
+        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(name).is_file()));
+    if let Ok(mut guard) = map.lock() {
+        guard.insert(name.to_string(), found);
+    }
+    found
+}
+
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+fn tool_on_path_cached(_name: &str) -> bool {
+    false
+}
+
+/// Builds a standard deterministic GNU static archive (`!<arch>\n` with `/`
+/// symbol index and optional `//` long filename table) directly in memory from
+/// little-endian ELF32/ELF64 relocatable object files.
+///
+/// Returns `Ok(true)` if the archive was written, or `Ok(false)` to fall back
+/// to the external archiver (e.g. LTO bitcode, GCC slim LTO, big-endian,
+/// non-ELF objects, or archives exceeding 32-bit GNU `/` symbol table offsets).
+#[cfg(all(unix, not(target_os = "macos")))]
+fn try_archive_elf_static(objects: &[String], lib_path: &str) -> Result<bool, String> {
+    struct ElfMember {
+        name: String,
+        data: Vec<u8>,
+        symbols: Vec<Vec<u8>>,
+    }
+
+    let mut members: Vec<ElfMember> = Vec::with_capacity(objects.len());
+    let mut total_syms: usize = 0;
+
+    for obj_path in objects {
+        let data = std::fs::read(obj_path)
+            .map_err(|e| format!("Failed to read object {obj_path}: {e}"))?;
+        let Some(symbols) = extract_elf_defined_symbols(&data) else {
+            return Ok(false);
+        };
+        let name = Path::new(obj_path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| format!("Invalid object filename: {obj_path}"))?
+            .to_string();
+        total_syms = total_syms.saturating_add(symbols.len());
+        members.push(ElfMember {
+            name,
+            data,
+            symbols,
+        });
+    }
+
+    // Build GNU `//` extended filename table for member names longer than 15 bytes.
+    let mut long_names = Vec::new();
+    let mut header_names: Vec<[u8; 16]> = Vec::with_capacity(members.len());
+    for m in &members {
+        let mut field = [b' '; 16];
+        if m.name.len() <= 15 {
+            field[..m.name.len()].copy_from_slice(m.name.as_bytes());
+            field[m.name.len()] = b'/';
+        } else {
+            let offset = long_names.len();
+            long_names.extend_from_slice(m.name.as_bytes());
+            long_names.extend_from_slice(b"/\n");
+            let tag = format!("/{offset}");
+            if tag.len() > 16 {
+                return Ok(false);
+            }
+            field[..tag.len()].copy_from_slice(tag.as_bytes());
+        }
+        header_names.push(field);
+    }
+
+    // Compute symbol table size and exact byte offset of each member header.
+    let sym_names_bytes: usize = members
+        .iter()
+        .flat_map(|m| m.symbols.iter())
+        .map(|s| s.len() + 1)
+        .sum();
+    let sym_body_len: usize = if total_syms > 0 {
+        4usize
+            .checked_add(total_syms.saturating_mul(4))
+            .and_then(|n| n.checked_add(sym_names_bytes))
+            .unwrap_or(usize::MAX)
+    } else {
+        0
+    };
+    if sym_body_len == usize::MAX || u32::try_from(total_syms).is_err() {
+        return Ok(false);
+    }
+
+    let mut offset: usize = 8; // "!<arch>\n"
+    if total_syms > 0 {
+        offset = offset
+            .saturating_add(60)
+            .saturating_add(sym_body_len)
+            .saturating_add(sym_body_len & 1);
+    }
+    if !long_names.is_empty() {
+        offset = offset
+            .saturating_add(60)
+            .saturating_add(long_names.len())
+            .saturating_add(long_names.len() & 1);
+    }
+
+    let mut member_offsets: Vec<u32> = Vec::with_capacity(members.len());
+    for m in &members {
+        let Ok(off32) = u32::try_from(offset) else {
+            return Ok(false);
+        };
+        member_offsets.push(off32);
+        let Some(next) = offset
+            .checked_add(60)
+            .and_then(|n| n.checked_add(m.data.len()))
+            .and_then(|n| n.checked_add(m.data.len() & 1))
+        else {
+            return Ok(false);
+        };
+        offset = next;
+    }
+
+    let mut out = Vec::with_capacity(offset);
+    out.extend_from_slice(b"!<arch>\n");
+
+    if total_syms > 0 {
+        write_ar_header(&mut out, b"/               ", false, sym_body_len);
+        out.extend_from_slice(&(total_syms as u32).to_be_bytes());
+        for (idx, m) in members.iter().enumerate() {
+            let off_be = member_offsets[idx].to_be_bytes();
+            for _ in &m.symbols {
+                out.extend_from_slice(&off_be);
+            }
+        }
+        for m in &members {
+            for sym in &m.symbols {
+                out.extend_from_slice(sym);
+                out.push(0);
+            }
+        }
+        if sym_body_len & 1 == 1 {
+            out.push(b'\n');
+        }
+    }
+
+    if !long_names.is_empty() {
+        write_ar_header(&mut out, b"//              ", false, long_names.len());
+        out.extend_from_slice(&long_names);
+        if long_names.len() & 1 == 1 {
+            out.push(b'\n');
+        }
+    }
+
+    for (idx, m) in members.iter().enumerate() {
+        write_ar_header(&mut out, &header_names[idx], true, m.data.len());
+        out.extend_from_slice(&m.data);
+        if m.data.len() & 1 == 1 {
+            out.push(b'\n');
+        }
+    }
+
+    crate::utils::fs::atomic_write_no_sync(Path::new(lib_path), &out)
+        .map_err(|e| format!("Failed to write static archive {lib_path}: {e}"))?;
+    Ok(true)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn write_ar_header(out: &mut Vec<u8>, name: &[u8; 16], is_file: bool, size: usize) {
+    use std::io::Write;
+    out.extend_from_slice(name);
+    if is_file {
+        // Deterministic archive header (matches `ar rcsD`): mtime=0, uid=0, gid=0, mode=100644.
+        out.extend_from_slice(b"0           0     0     100644  ");
+    } else {
+        out.extend_from_slice(b"0           0     0     0       ");
+    }
+    let mut size_buf = [b' '; 10];
+    let _ = write!(&mut size_buf[..], "{size}");
+    out.extend_from_slice(&size_buf);
+    out.extend_from_slice(b"`\n");
+}
+
+/// Extracts all defined non-local symbol names from a little-endian ELF32/ELF64
+/// relocatable object file. Returns `None` if the file is not a standard ELF
+/// relocatable object or contains LTO bitcode/sections.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn extract_elf_defined_symbols(bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
+    if bytes.len() < 64 || &bytes[0..4] != b"\x7fELF" {
+        return None;
+    }
+    let ei_class = bytes[4]; // 1 = ELF32, 2 = ELF64
+    let ei_data = bytes[5]; // 1 = little-endian
+    if ei_data != 1 || (ei_class != 1 && ei_class != 2) {
+        return None;
+    }
+
+    let read_u16 = |off: usize| -> Option<u16> {
+        Some(u16::from_le_bytes(
+            bytes.get(off..off + 2)?.try_into().ok()?,
+        ))
+    };
+    let read_u32 = |off: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(
+            bytes.get(off..off + 4)?.try_into().ok()?,
+        ))
+    };
+    let read_u64 = |off: usize| -> Option<u64> {
+        Some(u64::from_le_bytes(
+            bytes.get(off..off + 8)?.try_into().ok()?,
+        ))
+    };
+
+    let e_type = read_u16(16)?;
+    if e_type != 1 {
+        // Not ET_REL.
+        return None;
+    }
+
+    let (e_shoff, e_shentsize, e_shnum, e_shstrndx) = if ei_class == 2 {
+        (
+            usize::try_from(read_u64(40)?).ok()?,
+            usize::from(read_u16(58)?),
+            usize::from(read_u16(60)?),
+            usize::from(read_u16(62)?),
+        )
+    } else {
+        (
+            usize::try_from(read_u32(32)?).ok()?,
+            usize::from(read_u16(46)?),
+            usize::from(read_u16(48)?),
+            usize::from(read_u16(50)?),
+        )
+    };
+
+    // Extended section numbering (>= 0xff00 sections) or missing section table -> fall back.
+    if e_shoff == 0 || e_shnum == 0 || e_shstrndx >= e_shnum || e_shstrndx == 0xffff {
+        return None;
+    }
+    let min_shent = if ei_class == 2 { 64 } else { 40 };
+    if e_shentsize < min_shent {
+        return None;
+    }
+    let sh_table_end = e_shoff.checked_add(e_shnum.checked_mul(e_shentsize)?)?;
+    if sh_table_end > bytes.len() {
+        return None;
+    }
+
+    let section_slice = |idx: usize| -> Option<(usize, usize)> {
+        let base = e_shoff + idx * e_shentsize;
+        let (off, size) = if ei_class == 2 {
+            (
+                usize::try_from(read_u64(base + 24)?).ok()?,
+                usize::try_from(read_u64(base + 32)?).ok()?,
+            )
+        } else {
+            (
+                usize::try_from(read_u32(base + 16)?).ok()?,
+                usize::try_from(read_u32(base + 20)?).ok()?,
+            )
+        };
+        let end = off.checked_add(size)?;
+        if end > bytes.len() {
+            return None;
+        }
+        Some((off, size))
+    };
+
+    let (shstr_off, shstr_size) = section_slice(e_shstrndx)?;
+    let shstrtab = &bytes[shstr_off..shstr_off + shstr_size];
+
+    let mut symbols = Vec::new();
+    for idx in 0..e_shnum {
+        let base = e_shoff + idx * e_shentsize;
+        let sh_name = usize::try_from(read_u32(base)?).ok()?;
+        let sh_type = read_u32(base + 4)?;
+
+        if sh_name < shstrtab.len() {
+            let name_tail = &shstrtab[sh_name..];
+            let name_end = name_tail
+                .iter()
+                .position(|&b| b == 0)
+                .unwrap_or(name_tail.len());
+            let sec_name = &name_tail[..name_end];
+            if sec_name.starts_with(b".gnu.lto_")
+                || sec_name.starts_with(b".llvm.lto")
+                || sec_name == b".llvmbc"
+            {
+                return None;
+            }
+        }
+
+        // SHT_SYMTAB == 2
+        if sh_type != 2 {
+            continue;
+        }
+        let (sym_off, sym_size) = section_slice(idx)?;
+        let (sh_link, sh_info, sh_entsize) = if ei_class == 2 {
+            (
+                usize::try_from(read_u32(base + 40)?).ok()?,
+                usize::try_from(read_u32(base + 44)?).ok()?,
+                usize::try_from(read_u64(base + 56)?).ok()?,
+            )
+        } else {
+            (
+                usize::try_from(read_u32(base + 24)?).ok()?,
+                usize::try_from(read_u32(base + 28)?).ok()?,
+                usize::try_from(read_u32(base + 36)?).ok()?,
+            )
+        };
+        let min_sym = if ei_class == 2 { 24 } else { 16 };
+        if sh_entsize < min_sym || sh_link >= e_shnum {
+            return None;
+        }
+        let (str_off, str_size) = section_slice(sh_link)?;
+        let strtab = &bytes[str_off..str_off + str_size];
+
+        let sym_count = sym_size / sh_entsize;
+        let start_idx = sh_info.min(sym_count);
+        for s_idx in start_idx..sym_count {
+            let s_base = sym_off + s_idx * sh_entsize;
+            let (st_name, st_info, st_shndx) = if ei_class == 2 {
+                (
+                    usize::try_from(read_u32(s_base)?).ok()?,
+                    bytes[s_base + 4],
+                    read_u16(s_base + 6)?,
+                )
+            } else {
+                (
+                    usize::try_from(read_u32(s_base)?).ok()?,
+                    bytes[s_base + 12],
+                    read_u16(s_base + 14)?,
+                )
+            };
+            // SHN_UNDEF == 0 -> undefined reference, not exported by this object.
+            if st_shndx == 0 {
+                continue;
+            }
+            let bind = st_info >> 4;
+            let st_type = st_info & 0x0f;
+            // Include STB_GLOBAL (1), STB_WEAK (2), STB_GNU_UNIQUE (10); skip STT_SECTION (3), STT_FILE (4).
+            if !matches!(bind, 1 | 2 | 10) || matches!(st_type, 3 | 4) {
+                continue;
+            }
+            if st_name >= strtab.len() {
+                return None;
+            }
+            let tail = &strtab[st_name..];
+            let end = tail.iter().position(|&b| b == 0)?;
+            let name = &tail[..end];
+            if name.is_empty() {
+                continue;
+            }
+            if name == b"__gnu_lto_slim" || name == b"__gnu_lto_v1" {
+                return None;
+            }
+            symbols.push(name.to_vec());
+        }
+    }
+
+    Some(symbols)
 }
 
 /// Checks if the archiver is an MSVC lib tool.
@@ -563,5 +955,112 @@ mod tests {
     #[test]
     fn resolve_none_kind() {
         assert!(resolve_artifact_path("none", "debug", "x", None, None, None).is_none());
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn elf_in_process_archiver_links_and_handles_long_names() {
+        let dir = std::env::temp_dir().join(format!("dcr_elf_ar_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let compiler = if tool_on_path_cached("cc") {
+            "cc"
+        } else if tool_on_path_cached("gcc") {
+            "gcc"
+        } else if tool_on_path_cached("clang") {
+            "clang"
+        } else {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        };
+
+        let src_short = dir.join("a.c");
+        let src_long = dir.join("very_long_object_unit_name_12345.c");
+        let src_main = dir.join("main.c");
+        std::fs::write(&src_short, "int add_a(int x) { return x + 1; }\n").unwrap();
+        std::fs::write(
+            &src_long,
+            "__attribute__((weak)) int weak_b(int x) { return x * 2; }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &src_main,
+            "int add_a(int); int weak_b(int); int main(void) { return add_a(2) + weak_b(3) == 9 ? 0 : 1; }\n",
+        )
+        .unwrap();
+
+        let obj_short = dir.join("a.c.o");
+        let obj_long = dir.join("very_long_object_unit_name_12345.c.o");
+        for (src, obj) in [(&src_short, &obj_short), (&src_long, &obj_long)] {
+            let status = Command::new(compiler)
+                .args(["-c", "-O2"])
+                .arg(src)
+                .arg("-o")
+                .arg(obj)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+
+        let archive_path = dir.join("libtestar.a");
+        let objs = vec![
+            obj_short.to_string_lossy().into_owned(),
+            obj_long.to_string_lossy().into_owned(),
+        ];
+        assert!(try_archive_elf_static(&objs, &archive_path.to_string_lossy()).unwrap());
+
+        // Link a real binary against the archive and execute it.
+        let bin_path = dir.join("app");
+        let link = Command::new(compiler)
+            .arg(&src_main)
+            .arg(&archive_path)
+            .arg("-o")
+            .arg(&bin_path)
+            .output()
+            .unwrap();
+        assert!(
+            link.status.success(),
+            "link failed: {}",
+            String::from_utf8_lossy(&link.stderr)
+        );
+        let run_status = Command::new(&bin_path).status().unwrap();
+        assert!(run_status.success());
+
+        // Verify `ar -t` parses both short and >15-char member names cleanly.
+        if tool_on_path_cached("ar") {
+            let list = Command::new("ar")
+                .args(["-t"])
+                .arg(&archive_path)
+                .output()
+                .unwrap();
+            assert!(list.status.success());
+            let stdout = String::from_utf8_lossy(&list.stdout);
+            assert!(stdout.contains("a.c.o"), "stdout: {stdout}");
+            assert!(
+                stdout.contains("very_long_object_unit_name_12345.c.o"),
+                "stdout: {stdout}"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn elf_in_process_archiver_falls_back_on_non_elf_bitcode() {
+        let dir = std::env::temp_dir().join(format!("dcr_elf_ar_bc_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake_bc = dir.join("fake.o");
+        std::fs::write(&fake_bc, b"BC\xc0\xdeLLVM_BITCODE_PLACEHOLDER").unwrap();
+        let out = dir.join("libfake.a");
+        let handled = try_archive_elf_static(
+            &[fake_bc.to_string_lossy().into_owned()],
+            &out.to_string_lossy(),
+        )
+        .unwrap();
+        assert!(!handled, "LLVM bitcode must fall back to external archiver");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -627,6 +627,7 @@ fn write_changed(path: &Path, data: &str) -> Result<(), String> {
     Ok(())
 }
 fn run(cmd: &mut Command) -> Result<(), String> {
+    crate::core::build::common::ensure_ctrlc_installed();
     let out = cmd.output().map_err(|e| format!("cannot run cmake: {e}"))?;
     if !out.status.success() {
         return Err(format!(

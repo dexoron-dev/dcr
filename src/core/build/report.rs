@@ -33,10 +33,12 @@ pub struct BuildRequest {
     pub cancel: Arc<AtomicBool>,
 }
 
-/// Contains the result of a build operation, specifically the duration in seconds.
+/// Contains the result of a build operation, specifically the duration in seconds
+/// and whether all targets/members were up to date (no-op skip).
 #[allow(dead_code)]
 pub struct BuildOutcome {
     pub secs: f64,
+    pub skipped: bool,
 }
 
 /// Wraps a string message as a build error.

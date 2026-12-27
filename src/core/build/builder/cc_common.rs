@@ -29,6 +29,8 @@ pub(crate) struct CompileJob {
     pub(crate) stamp: PathBuf,
     pub(crate) hash: String,
     pub(crate) verbose: bool,
+    /// Source file size in bytes, used for LPT (largest-first) parallel scheduling.
+    pub(crate) file_size: u64,
 }
 
 /// Prepared compilation plan for a single `cc` package.
@@ -60,6 +62,16 @@ pub fn build(ctx: &BuildContext) -> Result<f64, String> {
 /// unity batching, and precompiled header build).
 pub(crate) fn prepare_package_compile(
     ctx: &BuildContext,
+) -> Result<PreparedPackageCompile, String> {
+    let mtime_cache = common::MtimeCache::default();
+    prepare_package_compile_with_cache(ctx, &mtime_cache)
+}
+
+/// Same as [`prepare_package_compile`], reusing a shared [`common::MtimeCache`]
+/// across workspace members to avoid re-stat'ing shared/system headers.
+pub(crate) fn prepare_package_compile_with_cache(
+    ctx: &BuildContext,
+    mtime_cache: &common::MtimeCache,
 ) -> Result<PreparedPackageCompile, String> {
     let compiler = if ctx.compiler.is_empty() {
         "cc"
@@ -125,12 +137,12 @@ pub(crate) fn prepare_package_compile(
     for obj in &objects {
         if let Some(parent) = Path::new(obj).parent()
             && created_dirs.insert(parent.to_path_buf())
+            && !parent.is_dir()
         {
             fs::create_dir_all(parent).map_err(|err| format!("obj dir error: {err}"))?;
         }
     }
 
-    let mtime_cache = common::MtimeCache::default();
     let verbose = ctx.verbose || std::env::var("DCR_DEBUG").is_ok();
     let mut jobs = Vec::new();
     for (source, obj_path) in sources.iter().zip(objects.iter()) {
@@ -141,7 +153,7 @@ pub(crate) fn prepare_package_compile(
             ctx,
             qt_include_path.as_deref(),
             pch_info.as_ref(),
-            &mtime_cache,
+            mtime_cache,
             verbose,
         ) {
             jobs.push(job);
@@ -152,9 +164,19 @@ pub(crate) fn prepare_package_compile(
 }
 
 /// Runs a batch of dirty compile jobs across a single parallel worker pool.
-pub(crate) fn execute_compile_jobs(jobs: Vec<CompileJob>, max_jobs: usize) -> Result<(), String> {
+pub(crate) fn execute_compile_jobs(
+    mut jobs: Vec<CompileJob>,
+    max_jobs: usize,
+) -> Result<(), String> {
     if jobs.is_empty() {
         return Ok(());
+    }
+    common::ensure_ctrlc_installed();
+    // LPT (Longest Processing Time first) scheduling: launch the largest
+    // translation units first so small files backfill the tail instead of
+    // leaving one heavy TU running alone at the end of the build.
+    if jobs.len() > 1 {
+        jobs.sort_by_key(|j| std::cmp::Reverse(j.file_size));
     }
     let slots: Vec<std::sync::Mutex<Option<CompileJob>>> = jobs
         .into_iter()
@@ -539,6 +561,7 @@ fn prepare_object_job(
         stamp,
         hash,
         verbose,
+        file_size: mtime_cache.file_len(Path::new(source)),
     })
 }
 
