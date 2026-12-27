@@ -68,6 +68,7 @@ jobs:
             "$key=$([Environment]::GetEnvironmentVariable($key))" >> $env:GITHUB_ENV
           }
           Split-Path (Get-Command cl.exe).Source >> $env:GITHUB_PATH
+          Split-Path (Get-Command rc.exe).Source >> $env:GITHUB_PATH
 
           if ("${{ matrix.mode }}" -eq "new-ci") {
             if (Test-Path "$vs\VC\Tools\Llvm\x64\bin") {
